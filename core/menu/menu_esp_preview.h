@@ -1,11 +1,16 @@
 #pragma once
 #include "menu_internal.h"
+#include "../features/esp/esp.h"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 {
 	const ImVec2 body_size( 260.f, 400.f );
 	const ImGuiStyle& style = ImGui::GetStyle( );
-	const float padding = style.WindowPadding.x;
+	const float padding     = style.WindowPadding.x;
 	const ImVec2 size( body_size.x + 2.f * padding, menu_band_height + body_size.y + 2.f * padding );
 	ImGui::SetNextWindowPos( anchor, ImGuiCond_Always );
 	ImGui::SetNextWindowSize( size, ImGuiCond_Always );
@@ -15,7 +20,7 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 	                               ImGuiWindowFlags_NoSavedSettings | ( interactive ? 0 : ImGuiWindowFlags_NoInputs );
 	if ( ImGui::Begin( "botox-esp-preview", nullptr, flags ) ) {
 		ImDrawList* const list = ImGui::GetWindowDrawList( );
-		const ImVec2 pos = ImGui::GetWindowPos( );
+		const ImVec2 pos       = ImGui::GetWindowPos( );
 		const ImVec2 end( pos.x + size.x, pos.y + size.y );
 		ImGui::PushClipRect( pos, end, false );
 		list->AddRectFilled( pos, ImVec2( end.x, pos.y + menu_band_height ), ImGui::GetColorU32( ImGuiCol_MenuBand ),
@@ -23,21 +28,151 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		RenderFadedGradientLine( list, ImVec2( pos.x, pos.y + menu_band_height - 1.f ), ImVec2( size.x, 1.f ),
 		                         ImGui::GetColorU32( ImGuiCol_Accent ) );
 
-		ImFont* const font = g_render.menu_font( true );
+		ImFont* const font      = g_render.menu_font( true );
 		const char* const title = "esp preview";
 		const ImVec2 title_size = font->CalcTextSizeA( font->FontSize, FLT_MAX, 0.f, title );
-		list->AddText( font, font->FontSize, ImVec2( pos.x + ( size.x - title_size.x ) * 0.5f,
-		                                              pos.y + ( menu_band_height - title_size.y ) * 0.5f ),
+		list->AddText( font, font->FontSize,
+		               ImVec2( pos.x + ( size.x - title_size.x ) * 0.5f, pos.y + ( menu_band_height - title_size.y ) * 0.5f ),
 		               ImGui::GetColorU32( ImGuiCol_Text ), title );
 
 		const ImVec2 body( pos.x + padding, pos.y + menu_band_height + padding );
 		const ImVec2 body_end( body.x + body_size.x, body.y + body_size.y );
 		const float rounding = ImMax( style.WindowRounding - 2.f, 0.f );
 		list->AddRectFilled( body, body_end, ImGui::GetColorU32( ImGuiCol_ChildBg ) | IM_COL32_A_MASK, rounding );
-		const char* const status = "preview unavailable";
-		const ImVec2 text_size = ImGui::CalcTextSize( status );
-		list->AddText( ImVec2( body.x + ( body_size.x - text_size.x ) * 0.5f, body.y + ( body_size.y - text_size.y ) * 0.5f ),
-		               ImGui::GetColorU32( ImGuiCol_TextDisabled ), status );
+
+		static float s_yaw   = 0.f;
+		static float s_split = 0.96f;
+		static int s_drag    = 0; // 0 = none, 1 = rotate, 2 = split
+
+		const float split_x = body.x + body_size.x * s_split;
+		if ( interactive ) {
+			const ImVec2 mouse = ImGui::GetIO( ).MousePos;
+			const bool hovered = mouse.x >= body.x && mouse.x <= body_end.x && mouse.y >= body.y && mouse.y <= body_end.y;
+			if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) && hovered ) {
+				s_drag = std::fabs( mouse.x - split_x ) <= 8.f ? 2 : 1;
+			} else if ( !ImGui::IsMouseDown( ImGuiMouseButton_Left ) ) {
+				s_drag = 0;
+			}
+			if ( s_drag == 1 )
+				s_yaw += ImGui::GetIO( ).MouseDelta.x * 0.015f;
+			else if ( s_drag == 2 )
+				s_split = std::clamp( ( mouse.x - body.x ) / body_size.x, 0.04f, 0.96f );
+		}
+
+		// Right side of split = occluded wall preview tint
+		if ( s_split < 0.99f ) {
+			list->AddRectFilled( ImVec2( split_x, body.y ), body_end, IM_COL32( 16, 18, 26, 220 ), rounding, ImDrawFlags_RoundCornersRight );
+		}
+
+		const float cx = body.x + body_size.x * 0.5f;
+		const float cy = body.y + body_size.y * 0.5f;
+		const float box_w = 110.f;
+		const float box_h = 220.f;
+
+		const float cos_y = std::cos( s_yaw );
+		const float sin_y = std::sin( s_yaw );
+		auto preview_w2s  = [ & ]( const Vector3D& world, Vector2D& screen ) -> bool {
+			const float rx = world.x * cos_y - world.y * sin_y;
+			const float rz = world.y * cos_y + world.x * sin_y;
+			const float persp = 1.f / ( 1.f + rz * 0.0022f );
+			screen.x = cx + rx * 2.9f * persp;
+			screen.y = ( body.y + box_h * 0.5f + 90.f ) - ( world.z - 36.f ) * 2.9f * persp;
+			return true;
+		};
+
+		// Stylized 3D silhouette (head + torso + limbs)
+		const Vector3D head( 0.f, 0.f, 64.f );
+		const Vector3D neck( 0.f, 0.f, 54.f );
+		const Vector3D chest( 0.f, 0.f, 44.f );
+		const Vector3D pelvis( 0.f, 0.f, 32.f );
+		const Vector3D l_sh( -12.f, 0.f, 50.f ), r_sh( 12.f, 0.f, 50.f );
+		const Vector3D l_el( -16.f, 2.f, 36.f ), r_el( 16.f, 2.f, 36.f );
+		const Vector3D l_ha( -14.f, 6.f, 24.f ), r_ha( 14.f, 6.f, 24.f );
+		const Vector3D l_hip( -7.f, 0.f, 30.f ), r_hip( 7.f, 0.f, 30.f );
+		const Vector3D l_kn( -8.f, 2.f, 16.f ), r_kn( 8.f, 2.f, 16.f );
+		const Vector3D l_ft( -9.f, 0.f, 2.f ), r_ft( 9.f, 0.f, 2.f );
+
+		const std::pair< Vector3D, Vector3D > skel_pairs[] = {
+			{ head, neck }, { neck, chest }, { chest, pelvis },
+			{ chest, l_sh }, { l_sh, l_el }, { l_el, l_ha },
+			{ chest, r_sh }, { r_sh, r_el }, { r_el, r_ha },
+			{ pelvis, l_hip }, { l_hip, l_kn }, { l_kn, l_ft },
+			{ pelvis, r_hip }, { r_hip, r_kn }, { r_kn, r_ft },
+		};
+
+		// Draw subtle mannequin silhouette
+		{
+			Vector2D hs{ };
+			preview_w2s( head, hs );
+			list->AddCircleFilled( ImVec2( hs.x, hs.y ), 14.f, IM_COL32( 95, 100, 115, 70 ) );
+			for ( const auto& [ a, b ] : skel_pairs ) {
+				Vector2D sa{ }, sb{ };
+				preview_w2s( a, sa );
+				preview_w2s( b, sb );
+				list->AddLine( ImVec2( sa.x, sa.y ), ImVec2( sb.x, sb.y ), IM_COL32( 95, 100, 115, 70 ), 8.f );
+			}
+		}
+
+		n_esp::esp_player_t player;
+		player.alpha          = 1.f;
+		player.name           = "botox";
+		player.bot            = false;
+		player.health         = 87;
+		player.health_factor  = 0.87f;
+		player.distance       = 420.f;
+		player.weapon_def_idx = 7; // ak-47
+		player.ammo_factor    = 0.72f;
+		player.money          = 4200;
+		player.flags[ player_flag_armor ]  = true;
+		player.flags[ player_flag_helmet ] = true;
+		player.flags[ player_flag_kit ]    = true;
+		player.flags[ player_flag_scoped ] = false;
+
+		player.box.left   = cx - box_w * 0.5f;
+		player.box.top    = cy - box_h * 0.5f;
+		player.box.right  = cx + box_w * 0.5f;
+		player.box.bottom = cy + box_h * 0.5f;
+		player.box.width  = box_w;
+		player.box.height = box_h;
+
+		player.has_obb  = true;
+		player.obb_mins = Vector3D( -16.f, -16.f, 0.f );
+		player.obb_maxs = Vector3D( 16.f, 16.f, 72.f );
+		player.frame.data[ 0 ][ 0 ] = 1.f;
+		player.frame.data[ 1 ][ 1 ] = 1.f;
+		player.frame.data[ 2 ][ 2 ] = 1.f;
+
+		int idx = 0;
+		for ( const auto& [ a, b ] : skel_pairs ) {
+			player.skeleton_edges.push_back( { idx, idx + 1, a, b } );
+			idx += 2;
+		}
+		player.has_los   = true;
+		player.los_start = head;
+		player.los_end   = Vector3D( 0.f, 36.f, 64.f );
+
+		// Visible pass (left of split)
+		player.visible = true;
+		std::vector< n_esp::esp_draw_cmd_t > vis_cmds;
+		n_esp::draw_player( player, preview_w2s, vis_cmds );
+		list->PushClipRect( body, ImVec2( split_x, body_end.y ), true );
+		n_esp::render_commands( list, vis_cmds );
+		list->PopClipRect( );
+
+		// Occluded pass (right of split)
+		if ( s_split < 0.99f ) {
+			player.visible = false;
+			std::vector< n_esp::esp_draw_cmd_t > invis_cmds;
+			n_esp::draw_player( player, preview_w2s, invis_cmds );
+			list->PushClipRect( ImVec2( split_x, body.y ), body_end, true );
+			n_esp::render_commands( list, invis_cmds );
+			list->PopClipRect( );
+		}
+
+		// Split divider & grab handle
+		list->AddLine( ImVec2( split_x, body.y ), ImVec2( split_x, body_end.y ), ImGui::GetColorU32( ImGuiCol_Accent, 0.7f ), 1.f );
+		list->AddCircleFilled( ImVec2( split_x, cy ), 4.f, ImGui::GetColorU32( ImGuiCol_Accent ) );
+
 		list->AddRect( body, body_end, ImGui::GetColorU32( ImGuiCol_MenuOutline ), rounding );
 		list->AddRect( pos, end, ImGui::GetColorU32( ImGuiCol_MenuWindowOutline ), style.WindowRounding );
 		ImGui::PopClipRect( );

@@ -1,0 +1,112 @@
+#pragma once
+
+#include "../features.h"
+#include "../../../ext/imgui/imgui.h"
+#include "../../../valve/vectors/vectors.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace f_esp { BOTOX_FEATURE_MODULE_API }
+
+namespace n_esp
+{
+	enum e_esp_font : int {
+		esp_font_text = 0,
+		esp_font_bold,
+		esp_font_small,
+		esp_font_icon
+	};
+
+	struct esp_box_t {
+		float left   = 0.f;
+		float top    = 0.f;
+		float right  = 0.f;
+		float bottom = 0.f;
+		float width  = 0.f;
+		float height = 0.f;
+	};
+
+	struct esp_skeleton_edge_t {
+		int child  = 0;
+		int parent = 0;
+		Vector3D child_pos{ };
+		Vector3D parent_pos{ };
+	};
+
+	struct esp_player_t {
+		float alpha         = 1.f;
+		esp_box_t box{ };
+
+		std::string name    = { };
+		bool bot            = false;
+		int health          = 100;
+		float health_factor = 1.f;
+		bool visible        = false;
+		float distance      = 0.f;
+
+		std::uint16_t weapon_def_idx = 0;
+		float ammo_factor            = 1.f;
+
+		bool flags[ 16 ] = { };
+		int money        = 0;
+
+		bool has_obb = false;
+		Vector3D obb_mins{ };
+		Vector3D obb_maxs{ };
+		Matrix3x4_t frame{ };
+
+		std::vector< esp_skeleton_edge_t > skeleton_edges = { };
+		std::vector< Vector2D > skeleton_2d_points        = { }; // optional pre-projected 2D segments (pairs) for preview
+
+		bool has_los     = false;
+		Vector3D los_start{ };
+		Vector3D los_end{ };
+	};
+
+	enum class e_cmd_type : std::uint8_t {
+		line = 0,
+		rect,
+		rect_filled,
+		gradient_rect,
+		poly_filled,
+		poly_outline,
+		circle,
+		circle_filled,
+		text
+	};
+
+	struct esp_draw_cmd_t {
+		e_cmd_type type = e_cmd_type::line;
+		ImVec2 p1{ };
+		ImVec2 p2{ };
+		ImVec2 p3{ };
+		ImVec2 p4{ };
+		std::uint32_t col1 = 0;
+		std::uint32_t col2 = 0;
+		std::uint32_t col3 = 0;
+		float thickness    = 1.f;
+		float rounding     = 0.f;
+		float radius       = 0.f;
+		int font_slot      = esp_font_text;
+		int text_flags     = 0; // 0 = none, 1 = dropshadow, 2 = outline
+		std::string str    = { };
+	};
+
+	ImFont* resolve_font( int font_slot );
+	ImVec2 measure_text( int font_slot, const char* text );
+
+	void push_line( std::vector< esp_draw_cmd_t >& out, ImVec2 a, ImVec2 b, std::uint32_t col, float thickness = 1.f );
+	void push_rect( std::vector< esp_draw_cmd_t >& out, ImVec2 min, ImVec2 max, std::uint32_t col, float thickness = 1.f, float rounding = 0.f );
+	void push_rect_filled( std::vector< esp_draw_cmd_t >& out, ImVec2 min, ImVec2 max, std::uint32_t col, float rounding = 0.f );
+	void push_gradient_rect( std::vector< esp_draw_cmd_t >& out, ImVec2 min, ImVec2 max, std::uint32_t top, std::uint32_t bottom, float rounding = 0.f );
+	void push_corner_rect( std::vector< esp_draw_cmd_t >& out, float left, float top, float right, float bottom, std::uint32_t col, float thickness = 1.f, float rounding = 0.f );
+	void push_text( std::vector< esp_draw_cmd_t >& out, int font_slot, ImVec2 pos, const std::string& text, std::uint32_t col, std::uint32_t shadow_col = 0xFF000000u, int text_flags = 1 );
+	void push_ring_arrow( std::vector< esp_draw_cmd_t >& out, ImVec2 pos, float dir_x, float dir_y, float width, float height, std::uint32_t col );
+
+	void draw_player( const esp_player_t& player, const std::function< bool( const Vector3D&, Vector2D& ) >& w2s, std::vector< esp_draw_cmd_t >& out );
+	void render_commands( ImDrawList* list, const std::vector< esp_draw_cmd_t >& cmds );
+}

@@ -792,6 +792,7 @@ void n_menu::impl_t::on_end_scene( )
 		};
 
 		static const menu_tab_t tabs[ ] = {
+			{ "aimbot", { "main" } },
 			{ "visuals", { "esp", "world", "screen", "images" } }, { "movement", { "main", "indicators", "recorder" } },
 			{ "misc", { "main", "player list", "cvars", "servers" } },   { "inventory", { "weapons", "player" } }, { "fonts", { "indicators", "chud hud", "default hud", "net graph" } },
 			{ "settings", { "main", "lua" } },
@@ -1036,7 +1037,7 @@ void n_menu::impl_t::on_end_scene( )
 	ImGui::End( );
 
 	float side_x = menu_pos.x + menu_size.x + 10.f;
-	if ( this->m_tab == 0 && this->m_subtab == 0 && !this->m_search[ 0 ] && esp_ui::m_players_preview )
+	if ( this->m_tab == 1 && this->m_subtab == 0 && !this->m_search[ 0 ] && GET_VARIABLE( g_variables.m_players_preview, bool ) )
 		side_x += draw_esp_preview_window( ImVec2( side_x, menu_pos.y ), this->m_anim_progress >= 0.999f ) + 10.f;
 
 	/* own window, still in the style scope: menu colours + font, fades with the menu (fade_draw_lists) */
@@ -1050,12 +1051,13 @@ void n_menu::impl_t::on_end_scene( )
 void n_menu::impl_t::draw_tab( )
 {
 	switch ( this->m_tab ) {
-	case 0: this->tab_visuals( ); break;
-	case 1: this->tab_movement( ); break;
-	case 2: this->tab_misc( ); break;
-	case 3: this->tab_inventory( ); break;
-	case 4: this->tab_fonts( ); break;
-	case 5: this->tab_settings( ); break;
+	case 0: this->tab_aimbot( ); break;
+	case 1: this->tab_visuals( ); break;
+	case 2: this->tab_movement( ); break;
+	case 3: this->tab_misc( ); break;
+	case 4: this->tab_inventory( ); break;
+	case 5: this->tab_fonts( ); break;
+	case 6: this->tab_settings( ); break;
 	}
 }
 
@@ -1071,8 +1073,8 @@ void n_menu::impl_t::search_page( )
 
 	/* skipped: recorder, points, player list, cvars, servers, lua = lists + previews, not rows */
 	static const search_tab_t tabs[ ] = {
-		{ "visuals", 0, { 0, 1, 2 } }, { "movement", 1, { 0, 1 } },        { "misc", 2, { 0 } },
-		{ "inventory", 3, { 0, 1 } }, { "fonts", 4, { 0, 1, 2, 3 } }, { "settings", 5, { 0 } },
+		{ "aimbot", 0, { 0 } }, { "visuals", 1, { 0, 1, 2 } }, { "movement", 2, { 0, 1 } }, { "misc", 3, { 0 } },
+		{ "inventory", 4, { 0, 1 } }, { "fonts", 5, { 0, 1, 2, 3 } }, { "settings", 6, { 0 } },
 	};
 
 	constexpr int tab_count = static_cast< int >( IM_ARRAYSIZE( tabs ) );

@@ -2,6 +2,8 @@
 
 #define BOTOX_FOR_EACH_MODULE( call ) \
 	f_world::call;                    \
+	f_esp::call;                      \
+	f_aimbot::call;                   \
 	f_screen::call;                   \
 	f_skins::call;                    \
 	f_misc::call;                     \

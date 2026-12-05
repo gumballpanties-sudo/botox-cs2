@@ -8,6 +8,7 @@ namespace n_menu
 		void on_end_scene( );
 		void draw_background_blur( );
 
+		void tab_aimbot( );
 		void tab_visuals( );
 		void tab_movement( );
 		void tab_misc( );

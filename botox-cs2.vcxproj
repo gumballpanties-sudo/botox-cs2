@@ -126,6 +126,7 @@
     <ClCompile Include="core\features\hud\watermark.cpp" />
     <ClCompile Include="core\features\indicators\indicators.cpp" />
     <ClCompile Include="core\features\indicators\indicators_draw.cpp" />
+    <ClCompile Include="core\features\materials\chams.cpp" />
     <ClCompile Include="core\features\materials\materials.cpp" />
     <ClCompile Include="core\features\materials\sheen.cpp" />
     <ClCompile Include="core\features\materials\textures.cpp" />
@@ -206,6 +207,9 @@
     <ClCompile Include="core\features\world\precip.cpp" />
     <ClCompile Include="core\features\world\scene.cpp" />
     <ClCompile Include="core\features\world\sun.cpp" />
+    <ClCompile Include="core\features\aimbot\aimbot.cpp" />
+    <ClCompile Include="core\features\esp\esp.cpp" />
+    <ClCompile Include="core\features\esp\esp_render.cpp" />
     <ClCompile Include="core\features\world\world.cpp" />
     <ClCompile Include="core\hooks\client\add_entity.cpp" />
     <ClCompile Include="core\hooks\client\check_falling.cpp" />
@@ -288,8 +292,6 @@
       <SDLCheck>false</SDLCheck>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
     </ClCompile>
-    <ClCompile Include="tools\eb_check.cpp" />
-    <ClCompile Include="tools\rec_approach_check.cpp" />
     <ClCompile Include="valve\classes\entities.cpp" />
     <ClCompile Include="valve\classes\players.cpp" />
     <ClCompile Include="valve\convars\convars.cpp" />
@@ -433,6 +435,9 @@
     <ClInclude Include="core\features\skins\kit_owners.inc" />
     <ClInclude Include="core\features\skins\skins_econ.h" />
     <ClInclude Include="core\features\view\view.h" />
+    <ClInclude Include="core\features\aimbot\aimbot.h" />
+    <ClInclude Include="core\features\esp\esp.h" />
+    <ClInclude Include="core\features\esp\esp_weapons.h" />
     <ClInclude Include="core\features\world\world_internal.h" />
     <ClInclude Include="core\hooks\client\add_entity.h" />
     <ClInclude Include="core\hooks\client\check_falling.h" />

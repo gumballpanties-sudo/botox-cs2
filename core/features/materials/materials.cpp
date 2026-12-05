@@ -732,6 +732,7 @@ void f_materials::on_frame_stage( const int stage )
 			smoke_frame( true );
 			n_materials::textures_frame( true );
 			n_materials::sheen_frame( true );
+			n_materials::chams_frame( true );
 			g_restored = true;
 		}
 		return;
@@ -759,6 +760,7 @@ void f_materials::on_frame_stage( const int stage )
 	smoke_frame( false );
 	n_materials::textures_frame( false );
 	n_materials::sheen_frame( false );
+	n_materials::chams_frame( false );
 }
 
 void f_materials::on_override_view( CViewSetup* ) { }
