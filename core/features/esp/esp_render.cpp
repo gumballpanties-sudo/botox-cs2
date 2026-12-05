@@ -523,16 +523,15 @@ void n_esp::draw_player( const esp_player_t& player, const std::function< bool( 
 			const float leg_x        = box.width * corner_len;
 			const float leg_y        = box.height * corner_len;
 			const std::uint32_t fg   = bar_col.get_u32( alpha );
-			const std::uint32_t bg   = c_color( 0, 0, 0, 220 ).get_u32( alpha );
+			const std::uint32_t bg   = bg_col.get_u32( alpha );
+			const float bg_thick     = outline ? thick + 2.f : thick;
 
 			const auto draw_corner_bar = [ & ]( const float cx, const float cy, const float sx, const float sy ) {
 				const ImVec2 p_h( cx + sx * leg_x * factor, cy );
 				const ImVec2 p_c( cx, cy );
 				const ImVec2 p_v( cx, cy + sy * leg_y * factor );
-				if ( outline ) {
-					push_line( out, ImVec2( cx + sx * leg_x, cy ), p_c, bg, thick + 2.f );
-					push_line( out, p_c, ImVec2( cx, cy + sy * leg_y ), bg, thick + 2.f );
-				}
+				push_line( out, ImVec2( cx + sx * leg_x, cy ), p_c, bg, bg_thick );
+				push_line( out, p_c, ImVec2( cx, cy + sy * leg_y ), bg, bg_thick );
 				push_line( out, p_h, p_c, fg, thick );
 				push_line( out, p_c, p_v, fg, thick );
 				( void )corner_round;
@@ -561,8 +560,8 @@ void n_esp::draw_player( const esp_player_t& player, const std::function< bool( 
 				y2 = y1 + thick;
 			}
 
-			if ( outline )
-				push_rect_filled( out, ImVec2( x1 - 1.f, y1 - 1.f ), ImVec2( x2 + 1.f, y2 + 1.f ), bg_col.get_u32( alpha ) );
+			const float pad = outline ? 1.f : 0.f;
+			push_rect_filled( out, ImVec2( x1 - pad, y1 - pad ), ImVec2( x2 + pad, y2 + pad ), bg_col.get_u32( alpha ) );
 
 			const float fx1 = horizontal ? x1 : x1;
 			const float fy1 = horizontal ? y1 : y2 - ( y2 - y1 ) * factor;

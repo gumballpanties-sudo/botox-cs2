@@ -892,15 +892,11 @@ namespace
 		const double brake = along * along / (in.AccelFull * 2.0 * 64.0 * 1.6);
         const int correction=(along>0.0&&position+brake>rail.To-4.0)?-1:(along<0.0&&position-brake<rail.From+4.0)?1:position<rail.From+4.0?1:position>rail.To-4.0?-1:0;
         head_audit::endpoint(rail.Position,rail.From,rail.To,position,brake,correction);
-		if (along > 0.0 && position + brake > rail.To - 4.0)
-			return -1.0;
-		if (along < 0.0 && position - brake < rail.From + 4.0)
-			return 1.0;
-		if (position < rail.From + 4.0)
-			return 1.0;
-		if (position > rail.To - 4.0)
-			return -1.0;
-		return 0.0;
+		// head surf with Reverse & brake off: no braking for the rail's end, the hold goes on to it. Mori released the run there
+		// ("endpoint intervention disabled"): 12-05 log, rides on a 455u lip ended after 1..20 holds mid-lip
+		if (in.PreserveProgress && !in.AllowEndBrake && correction * along < -0.5)
+			return 0.0;
+		return static_cast<double>(correction);
 	}
 
 	// At the wall while the edge is still away. Under it the edge comes down to the player when the player goes back along it: a

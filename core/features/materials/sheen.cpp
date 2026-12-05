@@ -236,7 +236,34 @@ namespace
 			return nullptr;
 
 		const int chams_before = ( !g_ctx.m_unloading && buffer && n_materials::chams_any_enabled( ) ) ? seh_count( buffer ) : -1;
+				const int chams_before = ( !g_ctx.m_unloading && buffer && n_materials::chams_any_enabled( ) ) ? seh_count( buffer ) : -1;
 		void* result           = o_generate( desc, object, view, buffer );
+
+		if ( chams_before >= 0 ) {
+			const int chams_after = seh_count( buffer );
+			if ( chams_after > chams_before ) {
+				bool dual = false;
+				for ( int i = chams_before; i < chams_after; ++i ) {
+					if ( n_materials::chams_wants_dual_pass( buffer->at( i ) ) ) {
+						dual = true;
+						break;
+					}
+				}
+				if ( dual ) {
+					for ( int i = chams_before; i < chams_after; ++i )
+						n_materials::chams_paint_prim( buffer->at( i ), true );
+					o_generate( desc, object, view, buffer );
+					const int chams_after2 = seh_count( buffer );
+					for ( int i = chams_after; i < chams_after2; ++i )
+						n_materials::chams_paint_prim( buffer->at( i ), false );
+				} else {
+					for ( int i = chams_before; i < chams_after; ++i ) {
+						if ( !n_materials::chams_paint_prim( buffer->at( i ), false ) )
+							n_materials::chams_paint_prim( buffer->at( i ), true );
+					}
+				}
+			}
+		}
 
 		if ( chams_before >= 0 ) {
 			const int chams_after = seh_count( buffer );

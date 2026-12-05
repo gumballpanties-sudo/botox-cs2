@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace
@@ -22,8 +24,17 @@ namespace
 		mat_style_shaded,
 		mat_style_wireframe,
 		mat_style_glow,
+		mat_style_metallic,
+		mat_style_gloss,
+		mat_style_gold,
+		mat_style_damascus,
+		mat_style_crystal,
+		mat_style_wet,
 		mat_style_max
 	};
+
+	/* new names: a reinject without game restart would get the old broken-texture mats back from CreateMaterial */
+	constexpr const char* k_style_names[ mat_style_max ] = { "flat", "shaded", "wire", "glow", "metallic", "gloss", "gold", "damascus", "crystal", "wet" };
 
 	struct chams_layer_cfg_t {
 		std::atomic< int > m_style{ -1 }; // -1 = unused, 0 = original, >=1 = custom style
@@ -50,108 +61,74 @@ namespace
 	chams_shared_t g_chams{ };
 	bool g_mats_created = false;
 
-	constexpr char k_flat_vis[] = R"(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-{
-	shader = "csgo_unlitgeneric.vfx"
-	F_RENDER_BACKFACES = 0
-	F_DISABLE_Z_BUFFERING = 0
-	F_PAINT_VERTEX_COLORS = 1
-	F_TRANSLUCENT = 1
-	F_BLEND_MODE = 1
-	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-	g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-})";
+	/* textures all checked in pak01 12-05. old primary_white_color_tga_21186c76 / default_normal_tga_7652cb are gone = error checker */
+	constexpr char k_white[]         = "materials/default/default_mask_tga_fde710a5.vtex";                   // sheen g_tColor, loads
+	constexpr char k_normal[]        = "materials/default/default_normal_tga_f93ac262.vtex";                 // most used default normal
+	constexpr char k_chrome_normal[] = "materials/dev/metalness_test_vmat_g_tnormal_a1e47e21.vtex";          // metalness_test.vmat, roughness 0
+	constexpr char k_damascus[]      = "materials/models/weapons/customization/paints/antiqued/damascus_psd_cf544394.vtex";
 
-	constexpr char k_flat_invis[] = R"(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-{
-	shader = "csgo_unlitgeneric.vfx"
-	F_RENDER_BACKFACES = 0
-	F_DISABLE_Z_BUFFERING = 1
-	F_PAINT_VERTEX_COLORS = 1
-	F_TRANSLUCENT = 1
-	F_BLEND_MODE = 1
-	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-	g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-})";
+	/* botox csgo chams.h materials in cs2 shaders; params from stock vmats of the same shader */
+	std::string build_kv3( const int style, const bool occluded )
+	{
+		std::string kv = "<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->\n{\n";
+		const auto line = [ &kv ]( const char* key, const std::string& value ) { kv += "\t" + std::string( key ) + " = " + value + "\n"; };
+		const auto tex  = [ &line ]( const char* key, const char* path ) { line( key, std::string( "resource:\"" ) + path + "\"" ); };
 
-	constexpr char k_shaded_vis[] = R"(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-{
-	shader = "csgo_complex.vfx"
-	F_DISABLE_Z_BUFFERING = 0
-	F_PAINT_VERTEX_COLORS = 1
-	F_TRANSLUCENT = 1
-	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-	g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-})";
+		switch ( style ) {
+		case mat_style_glow:
+		case mat_style_metallic:
+			/* glow = csgo $envmapfresnelminmaxexp [0 1 2]; metallic = additive cube_white envmap, no fresnel = stock flat exp 0.001 */
+			line( "shader", "\"csgo_effects.vfx\"" );
+			line( "F_ADDITIVE_BLEND", "1" );
+			line( "g_flColorBoost", "1.0" );
+			line( "g_flOpacityScale", "1.0" );
+			line( "g_flFresnelExponent", style == mat_style_glow ? "2.0" : "0.001" );
+			line( "g_flFresnelFalloff", "1.0" );
+			line( "g_flFresnelMin", "0.0" );
+			line( "g_flFresnelMax", "1.0" );
+			tex( "g_tColor", k_white );
+			tex( "g_tMask1", k_white );
+			tex( "g_tMask2", k_white );
+			tex( "g_tMask3", k_white );
+			break;
+		case mat_style_flat:
+		case mat_style_wireframe:
+			line( "shader", "\"csgo_unlitgeneric.vfx\"" );
+			line( "F_BLEND_MODE", "1" );
+			line( "F_PAINT_VERTEX_COLORS", "1" );
+			if ( style == mat_style_wireframe )
+				line( "F_WIREFRAME", "1" );
+			line( "g_flModelTintAmount", "1.0" );
+			tex( "g_tColor", k_white );
+			break;
+		default: {
+			/* shaded = vertexlit white; gloss = pearlescent phong; gold = csgo envmaptint .55 .3 .05 normalised; crystal = black base
+			   + envmap = reflection only; wet = additive envmap + phong over the model */
+			const bool metal  = style == mat_style_gold || style == mat_style_crystal || style == mat_style_wet;
+			const bool chrome = metal || style == mat_style_gloss;
+			line( "shader", "\"csgo_complex.vfx\"" );
+			line( "F_PAINT_VERTEX_COLORS", "1" );
+			if ( style == mat_style_wet )
+				line( "F_ADDITIVE_BLEND", "1" );
+			line( "g_flModelTintAmount", "1.0" );
+			line( "g_flMetalness", metal ? "1.0" : "0.0" );
+			if ( style == mat_style_gold )
+				line( "g_vColorTint", "[1.0, 0.545, 0.091, 1.0]" );
+			tex( "g_tColor", style == mat_style_damascus ? k_damascus : k_white );
+			tex( "g_tNormal", chrome ? k_chrome_normal : k_normal );
+			tex( "g_tAmbientOcclusion", k_white );
+			break;
+		}
+		}
 
-	constexpr char k_shaded_invis[] = R"(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-{
-	shader = "csgo_complex.vfx"
-	F_DISABLE_Z_BUFFERING = 1
-	F_PAINT_VERTEX_COLORS = 1
-	F_TRANSLUCENT = 1
-	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-	g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-})";
+		if ( style != mat_style_gold )
+			line( "g_vColorTint", "[1.0, 1.0, 1.0, 1.0]" );
+		line( "F_TRANSLUCENT", "1" );
+		line( "F_DISABLE_Z_BUFFERING", occluded ? "1" : "0" );
+		return kv + "}";
+	}
 
-	constexpr char k_wire_vis[] = R"(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-{
-	shader = "csgo_unlitgeneric.vfx"
-	F_WIREFRAME = 1
-	F_DISABLE_Z_BUFFERING = 0
-	F_PAINT_VERTEX_COLORS = 1
-	F_TRANSLUCENT = 1
-	F_BLEND_MODE = 1
-	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-	g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-})";
-
-	constexpr char k_wire_invis[] = R"(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-{
-	shader = "csgo_unlitgeneric.vfx"
-	F_WIREFRAME = 1
-	F_DISABLE_Z_BUFFERING = 1
-	F_PAINT_VERTEX_COLORS = 1
-	F_TRANSLUCENT = 1
-	F_BLEND_MODE = 1
-	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-	g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-})";
-
-	constexpr char k_glow_vis[] = R"(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-{
-	shader = "csgo_effects.vfx"
-	F_ADDITIVE_BLEND = 1
-	F_BLEND_MODE = 1
-	F_TRANSLUCENT = 1
-	F_DISABLE_Z_BUFFERING = 0
-	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-	g_flFresnelExponent = 2.0
-	g_flFresnelFalloff = 1.0
-	g_flFresnelMax = 1.0
-	g_flFresnelMin = 0.05
-})";
-
-	constexpr char k_glow_invis[] = R"(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-{
-	shader = "csgo_effects.vfx"
-	F_ADDITIVE_BLEND = 1
-	F_BLEND_MODE = 1
-	F_TRANSLUCENT = 1
-	F_DISABLE_Z_BUFFERING = 1
-	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-	g_flFresnelExponent = 2.0
-	g_flFresnelFalloff = 1.0
-	g_flFresnelMax = 1.0
-	g_flFresnelMin = 0.05
-})";
-
+	/* menu ids = botox csgo e_chams_material. lsd / two tone / atlas / grid / glass were d3d9 pixel shaders: nearest kv3 look */
 	int map_menu_material( const int id )
 	{
 		if ( id <= 0 )
@@ -162,6 +139,14 @@ namespace
 		case 4:
 		case 14:
 		case 18: return 1 + mat_style_glow;
+		case 5: return 1 + mat_style_metallic;
+		case 6:
+		case 16: return 1 + mat_style_gloss;
+		case 8: return 1 + mat_style_gold;
+		case 9: return 1 + mat_style_damascus;
+		case 10:
+		case 25: return 1 + mat_style_crystal;
+		case 11: return 1 + mat_style_wet;
 		default: return 1 + mat_style_shaded;
 		}
 	}
@@ -221,21 +206,13 @@ void n_materials::chams_frame( const bool restore )
 	}
 
 	if ( !g_mats_created ) {
-		static void** h_vis[ mat_style_max ] = {
-			create_material( "materials/botox/chams_flat_vis.vmat", k_flat_vis ),
-			create_material( "materials/botox/chams_shaded_vis.vmat", k_shaded_vis ),
-			create_material( "materials/botox/chams_wire_vis.vmat", k_wire_vis ),
-			create_material( "materials/botox/chams_glow_vis.vmat", k_glow_vis ),
-		};
-		static void** h_invis[ mat_style_max ] = {
-			create_material( "materials/botox/chams_flat_invis.vmat", k_flat_invis ),
-			create_material( "materials/botox/chams_shaded_invis.vmat", k_shaded_invis ),
-			create_material( "materials/botox/chams_wire_invis.vmat", k_wire_invis ),
-			create_material( "materials/botox/chams_glow_invis.vmat", k_glow_invis ),
-		};
 		for ( int i = 0; i < mat_style_max; ++i ) {
-			g_chams.m_mat_vis[ i ].store( handle_material( h_vis[ i ] ), std::memory_order_relaxed );
-			g_chams.m_mat_invis[ i ].store( handle_material( h_invis[ i ] ), std::memory_order_relaxed );
+			for ( const bool occluded : { false, true } ) {
+				char name[ 96 ];
+				std::snprintf( name, sizeof( name ), "materials/botox/cham_%s_%s.vmat", k_style_names[ i ], occluded ? "invis" : "vis" );
+				void* const material = handle_material( create_material( name, build_kv3( i, occluded ).c_str( ) ) );
+				( occluded ? g_chams.m_mat_invis[ i ] : g_chams.m_mat_vis[ i ] ).store( material, std::memory_order_relaxed );
+			}
 		}
 		g_mats_created = true;
 	}

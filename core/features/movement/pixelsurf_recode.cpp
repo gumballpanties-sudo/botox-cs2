@@ -68,6 +68,10 @@ namespace
 		float NormalY = 0.f;
 		Vector3D Point;             // +0x48
 		float LedgeZ = 0.f;         // +0x54
+		float GradX = 0.f;          // botox: a ramp's top, LedgeZ is its height where the origin was then
+		float GradY = 0.f;
+		float AnchorX = 0.f;
+		float AnchorY = 0.f;
 
 		// pawsockshook: the cmd the plan is in, written again on every later pass, and the surf's numbers for the log
 		uint32_t Command = 0;
@@ -152,6 +156,8 @@ namespace
 		Vector3D Point;
 		float LedgeZ = 0.f;
 		float Gap = 0.f;
+		float GradX = 0.f;  // a ramp's top: its rise per unit (botox tf2 ramp slide), 0 0 level
+		float GradY = 0.f;
 
 		// the trials
 		int SimTicks = 0;
@@ -176,6 +182,27 @@ namespace
 			return ((origin.x - point.x) * nx + (origin.y - point.y) * ny) - (std::fabs(nx) * halfX + std::fabs(ny) * halfY);
 		}
 	};
+
+	// ---- ramps (botox tf2 edgesurf_ramp.h): a walkable top tilted along the wall, the side square to it. In the frame sheared by
+	// the slope the ride is a level one: heights under the hull's uphill corner (a box rests on a slope by it), vz less the slope's.
+	// Level: both gradients 0, every value below exactly the level one. ----
+
+	float SlopeVz(float gradX, float gradY, const Vector3D& velocity)
+	{
+		return velocity.z - (gradX * velocity.x + gradY * velocity.y);
+	}
+
+	// how much higher the top is under the uphill corner than under the origin
+	float CornerLift(float gradX, float gradY)
+	{
+		return (std::fabs(gradX) + std::fabs(gradY)) * 16.f;
+	}
+
+	// the ledge's height (LedgeZ: under the origin) where the origin is now, as the locked one goes on
+	float StateLedgeAt(const Vector3D& origin)
+	{
+		return State.LedgeZ + State.GradX * (origin.x - State.AnchorX) + State.GradY * (origin.y - State.AnchorY);
+	}
 
 	void ReportHeld(const char* why)
 	{
@@ -332,13 +359,16 @@ namespace
 		if (State.Locked)
 		{
 			const float gap = search.GapOf(search.Origin, State.NormalX, State.NormalY, State.Point);
-			const float dz = search.Origin.z - State.LedgeZ;
+			const float ledgeZ = StateLedgeAt(search.Origin);
+			const float dz = search.Origin.z - ledgeZ;
 			if (std::fabs(gap) <= 8.f && dz <= 128.f && dz >= -8.f)
 			{
 				search.NormalX = State.NormalX;
 				search.NormalY = State.NormalY;
 				search.Point = State.Point;
-				search.LedgeZ = State.LedgeZ;
+				search.LedgeZ = ledgeZ;
+				search.GradX = State.GradX;
+				search.GradY = State.GradY;
 				search.Gap = gap;
 				search.Found = true;
 				return;
@@ -884,11 +914,28 @@ namespace
 		float AlongY = 0.f;
 		float Accel = 11.71875f;
 		float Least = 0.02f; // u/s into the wall that still moves the hull at all (a float's step at these coordinates)
+		float GradX = 0.f;   // a ramp's top: Top is its height at TopX TopY, rising by these per unit
+		float GradY = 0.f;
+		float TopX = 0.f;
+		float TopY = 0.f;
 	};
 
 	float GapTo(const Search& search, const Rim& edge, const Vector3D& origin)
 	{
 		return origin.x * search.NormalX + origin.y * search.NormalY - edge.Support - edge.Face;
+	}
+
+	// the top under the hull's uphill corner (level: Top)
+	float TopAt(const Rim& edge, const Vector3D& origin)
+	{
+		const float ux = edge.GradX > 0.f ? 16.f : edge.GradX < 0.f ? -16.f : 0.f;
+		const float uy = edge.GradY > 0.f ? 16.f : edge.GradY < 0.f ? -16.f : 0.f;
+		return edge.Top + edge.GradX * (origin.x + ux - edge.TopX) + edge.GradY * (origin.y + uy - edge.TopY);
+	}
+
+	float EdgeVz(const Rim& edge, const AirModel::Player& player)
+	{
+		return SlopeVz(edge.GradX, edge.GradY, player.Velocity);
 	}
 
 	// the ledge's side and top without the 1/32 the traces keep
@@ -908,39 +955,80 @@ namespace
 		const bool flat = cx == 0.f || cy == 0.f;
 		const int places = flat ? 3 : 1;
 		float sx = cx, sy = cy;
-		bool found = false;
-		for (int i = 0; i < places * 2 && !found; ++i)
-		{
-			const float down = i < places ? 0.75f : 0.3f;
-			const float shift = i % places == 0 ? 0.f : i % places == 1 ? 14.f : -14.f;
-			sx = cx + (cx == 0.f ? shift : 0.f);
-			sy = cy + (cy == 0.f ? shift : 0.f);
-			const Vector3D start(search.Origin.x + sx + nx * out, search.Origin.y + sy + ny * out, search.LedgeZ - down);
-			const Vector3D end(search.Origin.x + sx - nx * in, search.Origin.y + sy - ny * in, start.z);
-			CGameTrace trace{};
-			--TracesLeft;
-			TraceHull("pixelsurf face", start, end, Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), trace);
-			if (!ValidHit(trace) || trace.Normal.x * nx + trace.Normal.y * ny < 0.99f)
-				continue;
+		const auto findFace = [&](float lift) -> bool
+			{
+				for (int i = 0; i < places * 2; ++i)
+				{
+					const float down = i < places ? 0.75f : 0.3f;
+					const float shift = i % places == 0 ? 0.f : i % places == 1 ? 14.f : -14.f;
+					sx = cx + (cx == 0.f ? shift : 0.f);
+					sy = cy + (cy == 0.f ? shift : 0.f);
+					const Vector3D start(search.Origin.x + sx + nx * out, search.Origin.y + sy + ny * out, search.LedgeZ + search.GradX * sx + search.GradY * sy - down + lift);
+					const Vector3D end(search.Origin.x + sx - nx * in, search.Origin.y + sy - ny * in, start.z);
+					CGameTrace trace{};
+					--TracesLeft;
+					TraceHull("pixelsurf face", start, end, Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), trace);
+					if (!ValidHit(trace) || trace.Normal.x * nx + trace.Normal.y * ny < 0.99f)
+						continue;
 
-			const float x = start.x + (end.x - start.x) * trace.Fraction, y = start.y + (end.y - start.y) * trace.Fraction;
-			edge.Face = x * nx + y * ny - box - SKIN;
-			found = true;
+					const float x = start.x + (end.x - start.x) * trace.Fraction, y = start.y + (end.y - start.y) * trace.Fraction;
+					edge.Face = x * nx + y * ny - box - SKIN;
+					return true;
+				}
+				return false;
+			};
+
+		// A ramp not measured yet: LedgeZ came from a floor probe off to a side, on a slope units off the edge under the hull (lab
+		// 12-05: 1481 face and 930 top misses on 60 nuke ramps). Lower faces and a wide top only when the level way found nothing, and
+		// only a sloped top is taken from them.
+		const bool unknown = search.GradX == 0.f && search.GradY == 0.f;
+		bool searched = false;
+		if (!findFace(0.f))
+		{
+			if (!unknown || !(findFace(-4.f) || findFace(-8.f) || findFace(-12.f)))
+				return false;
+			searched = true;
 		}
-		if (!found)
-			return false;
 
 		const Vector3D corner(search.Origin.x + sx, search.Origin.y + sy, 0.f);
 		const float inside = corner.x * nx + corner.y * ny - edge.Face + 1.f;
-		const Vector3D over(corner.x - nx * inside, corner.y - ny * inside, search.LedgeZ + 4.f);
-		const Vector3D under(over.x, over.y, search.LedgeZ - 4.f);
+		const float ledgeZ = search.LedgeZ + search.GradX * sx + search.GradY * sy;
+		const float window = 4.f + CornerLift(search.GradX, search.GradY) * 2.f;
+		Vector3D over(corner.x - nx * inside, corner.y - ny * inside, ledgeZ + window);
+		Vector3D under(over.x, over.y, ledgeZ - window);
 		CGameTrace trace{};
 		--TracesLeft;
 		TraceHull("pixelsurf top", over, under, Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), trace);
-		if (!ValidHit(trace) || trace.Normal.z < 0.9999f)
-			return false;
+		if (!ValidHit(trace) || (searched && trace.Normal.z >= 0.9999f))
+		{
+			if (!unknown)
+				return false;
+			over.z = ledgeZ + 16.f;
+			under.z = ledgeZ - 28.f;
+			trace = CGameTrace{};
+			--TracesLeft;
+			TraceHull("pixelsurf ramp top", over, under, Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), trace);
+			if (!ValidHit(trace) || trace.Normal.z >= 0.9999f)
+				return false;
+		}
 
-		edge.Top = over.z + (under.z - over.z) * trace.Fraction - SKIN;
+		const float hit = over.z + (under.z - over.z) * trace.Fraction;
+		edge.GradX = edge.GradY = 0.f;
+		if (trace.Normal.z >= 0.9999f)
+		{
+			edge.Top = hit - SKIN;
+			return true;
+		}
+
+		// a ramp (botox tf2 ramp slide): walkable and tilted along the side only, else no ledge for this
+		if (trace.Normal.z < search.Standable || std::fabs(trace.Normal.x * nx + trace.Normal.y * ny) > 0.02f)
+			return false;
+		edge.GradX = -trace.Normal.x / trace.Normal.z;
+		edge.GradY = -trace.Normal.y / trace.Normal.z;
+		// the small box sat on the slope by its uphill corner, the trace 1/32 off the plane
+		edge.Top = hit - CornerLift(edge.GradX, edge.GradY) * 0.125f / 16.f - SKIN / trace.Normal.z;
+		edge.TopX = over.x;
+		edge.TopY = over.y;
 		return true;
 	}
 
@@ -999,8 +1087,9 @@ namespace
 
 	bool OnEdge(const Rim& edge, const AirModel::Player& player)
 	{
-		const float height = player.Origin.z - edge.Top;
-		return player.Velocity.z > ON_EDGE_SPEED && player.Velocity.z <= 2.f && height > -0.2f && height < 0.2f;
+		const float height = player.Origin.z - TopAt(edge, player.Origin);
+		const float vz = EdgeVz(edge, player);
+		return vz > ON_EDGE_SPEED && vz <= 2.f && height > -0.2f && height < 0.2f;
 	}
 
 	// from a command that begins at the edge or crosses its height: `into` in the first, `then` in the ones after it
@@ -1056,7 +1145,7 @@ namespace
 			if (first.Left == 0.f)
 				continue;
 			AirModel::Tick(edge.Air, player, x, y, 1.f, part * 0.015625f);
-			if (player.OnGround || player.Touched || player.Origin.z - edge.Top < -0.16f)
+			if (player.OnGround || player.Touched || player.Origin.z - TopAt(edge, player.Origin) < -0.16f)
 				continue;
 
 			away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
@@ -1083,7 +1172,7 @@ namespace
 			if (then.Held < 2)
 				continue;
 
-			const float worth = gap + (player.Origin.z - edge.Top) * 0.25f;
+			const float worth = gap + (player.Origin.z - TopAt(edge, player.Origin)) * 0.25f;
 			if (!found || then.Held > out.Held || (then.Held == out.Held && worth > out.Gap))
 			{
 				found = true;
@@ -1130,7 +1219,7 @@ namespace
 				if (first.Left == 0.f)
 					continue;
 				AirModel::Tick(edge.Air, player, x, y, 1.f, part * 0.015625f);
-				if (player.OnGround || player.Touched || player.Origin.z - edge.Top < -0.16f)
+				if (player.OnGround || player.Touched || player.Origin.z - TopAt(edge, player.Origin) < -0.16f)
 					continue;
 
 				const float away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
@@ -1209,8 +1298,12 @@ namespace
 		if (!same && after.Ok && !after.Landed && !expected.OnGround)
 		{
 			const float across = (after.Origin.x - expected.Origin.x) * search.NormalX + (after.Origin.y - expected.Origin.y) * search.NormalY;
-			const auto onEdge = [](float vz) { return vz > ON_EDGE_SPEED && vz <= 2.f; };
-			same = onEdge(expected.Velocity.z) && onEdge(after.Velocity.z) && std::fabs(across) < 0.004f && std::fabs(after.Origin.z - expected.Origin.z) < 0.02f;
+			const auto onEdge = [&](const Vector3D& velocity)
+				{
+					const float vz = SlopeVz(search.GradX, search.GradY, velocity);
+					return vz > ON_EDGE_SPEED && vz <= 2.f;
+				};
+			same = onEdge(expected.Velocity) && onEdge(after.Velocity) && std::fabs(across) < 0.004f && std::fabs(after.Origin.z - expected.Origin.z) < 0.02f;
 		}
 		if (cut > 0.f && after.Ok && Every(CutLog, 1000))
 			MESSAGE_INFO("[ps] cut %d/64 turn %.1f %s: live - model d %.4f %.4f %.4f, vz %.2f, landed %d/%d", static_cast<int>(cut * 64.f + 0.5f), plan.CutTurn,
@@ -1482,16 +1575,20 @@ namespace
 		static Rim lastEdge;
 		static uint32_t lastEdgeCommand = 0;
 		static int kept = 0;
-		static float lastNx = 0.f, lastNy = 0.f, lastLedgeZ = 0.f;
+		static float lastNx = 0.f, lastNy = 0.f;
 		const uint32_t command = search.Command->CommandNumber;
 		if (Measure(search, edge))
 			kept = 0;
 		else if (State.Held > 0 && kept < KEEP_MEASURE && (lastEdgeCommand == command || lastEdgeCommand + 1 == command) && lastNx == search.NormalX && lastNy == search.NormalY &&
-			std::fabs(lastLedgeZ - search.LedgeZ) < 0.01f)
+			std::fabs(StateLedgeAt(search.Origin) - search.LedgeZ) < 0.01f)
 		{
 			edge.Face = lastEdge.Face;
 			edge.Top = lastEdge.Top;
 			edge.Support = lastEdge.Support;
+			edge.GradX = lastEdge.GradX;
+			edge.GradY = lastEdge.GradY;
+			edge.TopX = lastEdge.TopX;
+			edge.TopY = lastEdge.TopY;
 			++kept;
 			if (Every(KeptLog, 250))
 				MESSAGE_INFO("[ps] ride cmd %d: side / top not measured, the last one kept (%d in a row, gap %.4f)", State.Held, kept, search.Gap);
@@ -1502,7 +1599,11 @@ namespace
 		lastEdgeCommand = command;
 		lastNx = search.NormalX;
 		lastNy = search.NormalY;
-		lastLedgeZ = search.LedgeZ;
+		search.GradX = edge.GradX;
+		search.GradY = edge.GradY;
+		// a ramp's LedgeZ from its measured edge from now on (the floor probe's is units off on a slope)
+		if (edge.GradX != 0.f || edge.GradY != 0.f)
+			search.LedgeZ = TopAt(edge, search.Origin) - CornerLift(edge.GradX, edge.GradY) + SKIN;
 
 		const uintptr_t pawn = reinterpret_cast<uintptr_t>(search.Pawn);
 		AirModel::Build(pawn, search.Services, edge.Air);
@@ -1618,11 +1719,12 @@ namespace
 		{
 			const float half = edge.Air.Gravity * 0.5f * 0.015625f;
 			const float gap = GapTo(search, edge, player.Origin);
-			const float end = player.Origin.z + (player.Velocity.z - half) * 0.015625f + player.Remainder;
-			if (player.Origin.z - edge.Top < 0.f)
+			const float top = TopAt(edge, player.Origin);
+			const float end = player.Origin.z + (EdgeVz(edge, player) - half) * 0.015625f + player.Remainder;
+			if (player.Origin.z - top < 0.f)
 				return no("under it");
 
-			if (end < edge.Top + 0.04f)
+			if (end < top + 0.04f)
 			{
 				// nothing to be done about it any more
 				if (i > 0)
@@ -1657,7 +1759,7 @@ namespace
 				// and further in only by a small part of the fall (the texturebug hovers the same way).
 				if (gap < 1.f)
 				{
-					const float fall = (std::max)(std::fabs(player.Velocity.z - half) * 0.015625f, 0.5f);
+					const float fall = (std::max)(std::fabs(EdgeVz(edge, player) - half) * 0.015625f, 0.5f);
 					float aims[10];
 					int count = 0;
 					aims[count++] = ENTRY_GAP;
@@ -1684,11 +1786,14 @@ namespace
 							after = player;
 							AirModel::Tick(edge.Air, after, ax, ay, p.Left != 0.f ? 1.f : 0.f);
 						};
+					const auto crossesNext = [&](const AirModel::Player& after) -> bool
+						{
+							return after.Origin.z + (EdgeVz(edge, after) - half) * 0.015625f + after.Remainder < TopAt(edge, after.Origin) + 0.04f;
+						};
 					const auto crossCatches = [&](const AirModel::Player& after) -> bool
 						{
-							const float next = after.Origin.z + (after.Velocity.z - half) * 0.015625f + after.Remainder;
 							const float nextGap = GapTo(search, edge, after.Origin);
-							if (after.Origin.z - edge.Top < 0.f || next >= edge.Top + 0.04f || nextGap < 0.0005f || nextGap > 0.0315f)
+							if (after.Origin.z - TopAt(edge, after.Origin) < 0.f || !crossesNext(after) || nextGap < 0.0005f || nextGap > 0.0315f)
 								return false;
 							Picks ahead;
 							CrossDraws(search, edge, after, nextGap, (std::min)(ElapsedMs(search) + 0.25, lookUntil), 40, ahead);
@@ -1706,8 +1811,7 @@ namespace
 						{
 							picked = true;
 							chosen = aims[k];
-							const float next = after.Origin.z + (after.Velocity.z - half) * 0.015625f + after.Remainder;
-							crossingNext = next < edge.Top + 0.04f;
+							crossingNext = crossesNext(after);
 							if (!crossingNext)
 								break;
 						}
@@ -1819,7 +1923,8 @@ namespace MovementInternal
 		if (flags & FL_ONGROUND)
 			return Reset("on the ground");
 		// Mori: arrival steering may start while rising over a reachable ledge (only the edge's own steering then, solace's waits)
-		const bool rising = search.Velocity.z > 0.f;
+		// (up a ramp the ride's own rise is the slope's)
+		const bool rising = (State.Locked ? SlopeVz(State.GradX, State.GradY, search.Velocity) : search.Velocity.z) > 0.f;
 		if (rising && !Steering)
 			return Reset("going up");
 
@@ -1834,15 +1939,15 @@ namespace MovementInternal
 		if (!search.Found)
 			return Reset("no ledge");
 
-		const bool same = State.Locked && search.NormalX * State.NormalX + search.NormalY * State.NormalY > 0.96f && std::fabs(search.LedgeZ - State.LedgeZ) <= 2.f;
+		const bool same = State.Locked && search.NormalX * State.NormalX + search.NormalY * State.NormalY > 0.96f && std::fabs(search.LedgeZ - StateLedgeAt(search.Origin)) <= 2.f;
 		if (!same)
 			State.Slips = 0;
 
 		// ---- on the edge right now? ----
 
 		const float speed = Length2D(search.Velocity);
-		const float vz = search.Velocity.z;
-		const float height = search.Origin.z - search.LedgeZ;
+		const float vz = SlopeVz(search.GradX, search.GradY, search.Velocity);
+		const float height = search.Origin.z - (search.LedgeZ + CornerLift(search.GradX, search.GradY));
 		const bool beside = std::fabs(search.Gap - SKIN) <= 1.f && height >= -8.f && height <= 2.f;
 		if (!beside)
 			State.Slips = 0;
@@ -1930,6 +2035,10 @@ namespace MovementInternal
 		State.NormalY = search.NormalY;
 		State.Point = search.Point;
 		State.LedgeZ = search.LedgeZ;
+		State.GradX = search.GradX;
+		State.GradY = search.GradY;
+		State.AnchorX = search.Origin.x;
+		State.AnchorY = search.Origin.y;
 		State.Active = true;
 		State.Locked = true;
 		State.Command = pCommand->CommandNumber;
@@ -1957,7 +2066,8 @@ namespace MovementInternal
 		if (!State.HitLogged)
 		{
 			State.HitLogged = true;
-			MESSAGE_INFO("[ps] on the edge: z %.3f (ledge %.3f), gap %.5f, wall (%.2f,%.2f), %.0f u/s", search.Origin.z, search.LedgeZ, search.Gap, search.NormalX, search.NormalY, speed);
+			MESSAGE_INFO("[ps] on the edge: z %.3f (ledge %.3f), gap %.5f, wall (%.2f,%.2f), %.0f u/s%s", search.Origin.z, search.LedgeZ, search.Gap, search.NormalX, search.NormalY, speed,
+				search.GradX != 0.f || search.GradY != 0.f ? ", on a ramp" : "");
 		}
 	}
 

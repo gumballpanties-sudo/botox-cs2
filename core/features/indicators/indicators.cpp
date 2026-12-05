@@ -21,7 +21,7 @@
 
 namespace MovementInternal
 {
-	extern bool JumpBugActive, EdgeBugActive, PixelSurfActive;
+	extern bool JumpBugActive, EdgeBugActive, PixelSurfActive, HeadSurfActive;
 	extern std::uint32_t BhopPressCommand;
 }
 
@@ -327,7 +327,7 @@ namespace
 		bool m_ps_now = false, m_tb_now = false, m_as_now = false, m_ladder_now = false;
 		float m_eb_at = -1.f, m_wc_at = -1.f;
 		int m_fired_eb = 0, m_fired_ps = 0, m_fired_jb = 0, m_fired_tb = 0, m_fired_as = 0, m_fired_wc = 0, m_fired_fr = 0;
-		bool m_eb_plan = false, m_ps_plan = false, m_jb_plan = false;
+		bool m_eb_plan = false, m_ps_plan = false, m_jb_plan = false, m_hs_plan = false;
 		surf_sound_t m_ps_sound{ }, m_tb_sound{ };
 
 		int m_units_trick_tick = INT_MIN;
@@ -731,6 +731,7 @@ void f_indicators::on_paint( )
 	snap.m_predicted[ label_ps ]  = !d.m_ps_now;
 	snap.m_success[ label_tung ]  = d.m_ps_now;
 	snap.m_success[ label_jb ]    = d.m_jb_plan;
+	snap.m_success[ label_hs ]    = d.m_hs_plan;
 	snap.m_eb_at                  = d.m_eb_at;
 	snap.m_success[ label_tb ]    = d.m_tb_now;
 	snap.m_success[ label_esurf ] = d.m_tb_now;
@@ -802,6 +803,7 @@ void f_indicators::on_create_move( CUserCmd* cmd )
 	s_det.m_eb_plan  = MovementInternal::EdgeBugActive;
 	s_det.m_ps_plan  = MovementInternal::PixelSurfActive;
 	s_det.m_jb_plan  = MovementInternal::JumpBugActive;
+	s_det.m_hs_plan  = MovementInternal::HeadSurfActive;
 
 	run_detections( cmd, pawn );
 }

@@ -211,9 +211,6 @@
     <Filter Include="ext\minhook\hde">
       <UniqueIdentifier>{40fc2eff-a8ff-5b89-9d3d-d5a0394d12ed}</UniqueIdentifier>
     </Filter>
-    <Filter Include="tools">
-      <UniqueIdentifier>{725deafa-2304-5540-8f19-481a6fce1caa}</UniqueIdentifier>
-    </Filter>
     <Filter Include="valve">
       <UniqueIdentifier>{799ebbcf-ce36-5b66-aa22-fe082eb63855}</UniqueIdentifier>
     </Filter>
@@ -684,12 +681,6 @@
     </ClCompile>
     <ClCompile Include="ext\minhook\trampoline.cpp">
       <Filter>ext\minhook</Filter>
-    </ClCompile>
-    <ClCompile Include="tools\eb_check.cpp">
-      <Filter>tools</Filter>
-    </ClCompile>
-    <ClCompile Include="tools\rec_approach_check.cpp">
-      <Filter>tools</Filter>
     </ClCompile>
     <ClCompile Include="valve\classes\entities.cpp">
       <Filter>valve\classes</Filter>

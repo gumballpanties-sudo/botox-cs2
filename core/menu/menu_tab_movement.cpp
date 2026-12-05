@@ -912,8 +912,8 @@ void n_menu::impl_t::tab_movement( )
 
 						/* only lamps of live features; config indices stay e_keybind_indicators */
 						static const std::vector< const char* > key_names = { "edgebug", "pixelsurf", "edgejump", "longjump", "minijump", "jumpbug",
-						                                                      "texturebug", "air strafe", "fast ladder" };
-						static const std::vector< int > key_map = { key_eb, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_st, key_fl };
+						                                                      "texturebug", "headsurf", "air strafe", "fast ladder" };
+						static const std::vector< int > key_map = { key_eb, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_hs, key_st, key_fl };
 						auto& key_items = GET_VARIABLE( g_variables.m_key_indicators, std::vector< bool > );
 						std::vector< bool > key_shown;
 						for ( const int index : key_map )
@@ -939,7 +939,7 @@ void n_menu::impl_t::tab_movement( )
 
 							for ( int i = 0; i < label_max && i < static_cast< int >( labels.size( ) ); i++ ) {
 								if ( i != label_eb && i != label_ps && i != label_ej && i != label_lj && i != label_mj && i != label_jb && i != label_tb &&
-								     i != label_as && i != label_fl )
+								     i != label_hs && i != label_as && i != label_fl )
 									continue;
 								ImGui::PushID( i );
 								ImGui::SetCursorPosY( ImGui::GetCursorPosY( ) - 7.f - ( i > 0 ? ImGui::GetStyle( ).ItemSpacing.y : 0.f ) );

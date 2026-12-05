@@ -33,13 +33,19 @@ bool last_owns{},last_hit{};
 
 // always-on ride line (the TB-HYBRID line needs diagnostics): speed in, out and lowest, to judge "tb loses speed"
 struct RideSpeed {bool riding{};int cmds{};double first{},lowest{},last{};} ride_speed;
-void track_ride(bool owns,bool valid,const std::array<float,3>& velocity)
+// botox 12-05: why it ended (rides split 40/41/41 cmds with one cmd between, no reason in the log)
+void track_ride(bool owns,bool valid,const std::array<float,3>& velocity,const char* reason)
 {
     auto& r=ride_speed;
     const double speed=valid?std::hypot(double(velocity[0]),double(velocity[1])):r.last;
     if(owns&&!r.riding){r={};r.riding=true;r.first=r.lowest=speed;}
     if(owns){++r.cmds;r.lowest=(std::min)(r.lowest,speed);r.last=speed;return;}
-    if(r.riding&&r.cmds>=2)MESSAGE_INFO("[texturebug] ride over: %d cmds, %.1f -> %.1f u/s (lowest %.1f)",r.cmds,r.first,r.last,r.lowest);
+    if(r.riding&&r.cmds>=2){
+        const auto& d=command_work;
+        MESSAGE_INFO("[texturebug] ride over: %d cmds, %.1f -> %.1f u/s (lowest %.1f): %s | phase %s, rejected %s, rejects %u/%u/%u/%u/%u/%u/%u/%u, held %d, hold lost %d, gap %.5f",
+            r.cmds,r.first,r.last,r.lowest,reason?reason:"?",d.phase?d.phase:"?",d.rejected?d.rejected:"?",
+            d.rejects[0],d.rejects[1],d.rejects[2],d.rejects[3],d.rejects[4],d.rejects[5],d.rejects[6],d.rejects[7],d.selected.held_ticks,int(d.hold_lost),d.gap);
+    }
     r.riding=false;
 }
 
@@ -72,7 +78,7 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,void *controller,unsigned id,un
     constexpr int type=lumia;
     const bool silent=o.stationary?o.silent:true;
     hit=false;
-    if(!active){track_ride(false,false,{});reset();return false;}
+    if(!active){track_ride(false,false,{},"switched off");reset();return false;}
     const std::array<std::uint32_t,8> settings={unsigned(type),unsigned(silent),unsigned(o.advanced)|unsigned(o.long_hold)<<1|unsigned(o.needs_keys)<<2|unsigned(o.auto_crouch)<<3,
         unsigned(o.hold_ticks),unsigned(o.hold_variants),float_key(o.range),float_key(o.search_ms),unsigned(o.enabled)|unsigned(o.stationary)<<1};
     const bool changed_context=actor!=id||last_type!=type||settings!=last_settings||
@@ -151,7 +157,7 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,void *controller,unsigned id,un
     hit=owns&&(o.stationary?command_work.stationary.confirmed:GetTextureBug()->IsHitThisTick());
     if(work.fault||preparation_failed||!entered){GetTextureBug()->Reset();have_start=false;}
     if(!owns)have_published=false;
-    track_ride(owns,command_work.root_valid,command_work.velocity);
+    track_ride(owns,command_work.root_valid,command_work.velocity,work.reason);
     if(!entered)
     {
         static ULONGLONG last=0;
