@@ -91,6 +91,7 @@ namespace
 	ULONGLONG AccelLog = 0;
 	ULONGLONG CutLog = 0;
 	ULONGLONG KeptLog = 0;
+	ULONGLONG CrossLog = 0;
 	bool Steering = true;               // off in the comparison with solace's code (tools/solace_sim)
 	const char* SteerWhy = "";          // why the last command was not steered
 	float LiveOff[5] = {};              // last SameLive: live - model x y z vz, landed live
@@ -869,6 +870,7 @@ namespace
 	constexpr float HOVER_GAP = 0.0276f;
 	constexpr double DRAW_MS = 1.4;
 	constexpr double BACK_MS = 1.6;
+	constexpr double LOOK_MS = 1.2;     // the approach's look into the command that crosses the ledge
 	constexpr float ON_EDGE_SPEED = -8.f;
 
 	struct Rim
@@ -980,8 +982,8 @@ namespace
 	// the speed off the wall that brings the hull to the gap wanted and still can be stopped there
 	float SpeedTo(float off)
 	{
-		const float ticks = std::fabs(off) * 64.f;
-		const float speed = ticks <= 11.f ? ticks : (std::min)(11.f + (ticks - 11.f) * 0.5f, 27.f);
+		// the offset in one tick, at most 45 (lab 12-05 nuke: the old 11 + half, at most 27, came too late 41 times; 643 vs 629 of 756 caught)
+		const float speed = (std::min)(std::fabs(off) * 64.f, 45.f);
 		return off > 0.f ? -speed : speed;
 	}
 
@@ -1434,6 +1436,35 @@ namespace
 		return found;
 	}
 
+	// The command that crosses the ledge's height. A ledge flush with the wall over it: it hangs on the last bits whether a command
+	// is caught (one in ten to twenty), so many of them, each a little different.
+	void CrossDraws(Search& search, Rim& edge, const AirModel::Player& player, float gap, double until, int draws, Picks& picks)
+	{
+		for (float into : { 0.08f, 0.1f, 0.06f, 0.12f, 0.05f, 0.15f, 0.04f, 0.19f, 0.03f, 0.24f, 0.02f, 0.32f, 0.45f, 0.65f, 0.9f, 1.2f })
+		{
+			picks.Add(Look(search, edge, player, into, edge.Least, 6));
+			if (picks.Count >= PICKS && picks.Items[PICKS - 1].Held >= 6)
+				return;
+		}
+
+		for (int k = 0; k < draws && (picks.Held() < 4 || picks.Count < 2) && ElapsedMs(search) < until; ++k)
+		{
+			const float u = std::fmod(0.5f + static_cast<float>(k) * 0.6180340f, 1.f);
+			if ((k & 1) != 0)
+			{
+				edge.AlongX = -edge.AlongX;
+				edge.AlongY = -edge.AlongY;
+			}
+			const Ahead ahead = Look(search, edge, player, gap * (1.f + 7.f * u), edge.Least, 6);
+			if ((k & 1) != 0)
+			{
+				edge.AlongX = -edge.AlongX;
+				edge.AlongY = -edge.AlongY;
+			}
+			picks.Add(ahead);
+		}
+	}
+
 	bool Steer(Search& search, Way& way)
 	{
 		const auto no = [](const char* why) -> bool
@@ -1604,33 +1635,7 @@ namespace
 					return no("not next to it");
 
 				Picks picks;
-				const double until = ElapsedMs(search) + DRAW_MS;
-				for (float into : { 0.08f, 0.1f, 0.06f, 0.12f, 0.05f, 0.15f, 0.04f, 0.19f, 0.03f, 0.24f, 0.02f, 0.32f, 0.45f, 0.65f, 0.9f, 1.2f })
-				{
-					picks.Add(Look(search, edge, player, into, edge.Least, 6));
-					if (picks.Count >= PICKS && picks.Items[PICKS - 1].Held >= 6)
-						break;
-				}
-
-				// A ledge flush with the wall over it: it hangs on the last bits whether a command is caught (one in ten to twenty), so
-				// many of them, each a little different.
-				for (int k = 0; k < 240 && (picks.Held() < 4 || picks.Count < 2) && ElapsedMs(search) < until; ++k)
-				{
-					const float u = std::fmod(0.5f + static_cast<float>(k) * 0.6180340f, 1.f);
-					if ((k & 1) != 0)
-					{
-						edge.AlongX = -edge.AlongX;
-						edge.AlongY = -edge.AlongY;
-					}
-					const Ahead ahead = Look(search, edge, player, gap * (1.f + 7.f * u), edge.Least, 6);
-					if ((k & 1) != 0)
-					{
-						edge.AlongX = -edge.AlongX;
-						edge.AlongY = -edge.AlongY;
-					}
-					picks.Add(ahead);
-				}
-
+				CrossDraws(search, edge, player, gap, ElapsedMs(search) + DRAW_MS, 240, picks);
 				if (picks.Count < 1)
 					return no("no command is caught");
 				const int live = FirstLive(search, picks);
@@ -1668,15 +1673,68 @@ namespace
 						aims[count++] = gap;
 					}
 
-					for (int k = 0; k < count; ++k)
+					// The next command crosses the ledge's height: whether it can catch is decided here (lab 12-05: 40 of 131 missed falls
+					// were "no command is caught" there, and 4x the draws in that command caught none more). So the aim whose crossing has
+					// a catch, else the first that does not touch as before.
+					const double lookUntil = ElapsedMs(search) + LOOK_MS;
+					const auto aimAt = [&](float aim, AirModel::Player& after)
+						{
+							float ax, ay;
+							const MovePlan p = KeyFor(search, edge, player, away - SpeedTo(gap - aim), ax, ay);
+							after = player;
+							AirModel::Tick(edge.Air, after, ax, ay, p.Left != 0.f ? 1.f : 0.f);
+						};
+					const auto crossCatches = [&](const AirModel::Player& after) -> bool
+						{
+							const float next = after.Origin.z + (after.Velocity.z - half) * 0.015625f + after.Remainder;
+							const float nextGap = GapTo(search, edge, after.Origin);
+							if (after.Origin.z - edge.Top < 0.f || next >= edge.Top + 0.04f || nextGap < 0.0005f || nextGap > 0.0315f)
+								return false;
+							Picks ahead;
+							CrossDraws(search, edge, after, nextGap, (std::min)(ElapsedMs(search) + 0.25, lookUntil), 40, ahead);
+							return ahead.Count > 0;
+						};
+					AirModel::Player after;
+					float chosen = aims[count - 1];
+					bool picked = false, crossingNext = false, caught = false;
+					for (int k = 0; k < count && !caught; ++k)
 					{
-						plan = KeyFor(search, edge, player, away - SpeedTo(gap - aims[k]), x, y);
-						AirModel::Player after = player;
-						AirModel::Tick(edge.Air, after, x, y, plan.Left != 0.f ? 1.f : 0.f);
-						first = plan;
-						if (!after.Touched)
+						aimAt(aims[k], after);
+						if (after.Touched)
+							continue;
+						if (!picked)
+						{
+							picked = true;
+							chosen = aims[k];
+							const float next = after.Origin.z + (after.Velocity.z - half) * 0.015625f + after.Remainder;
+							crossingNext = next < edge.Top + 0.04f;
+							if (!crossingNext)
+								break;
+						}
+						if (crossCatches(after))
+						{
+							chosen = aims[k];
+							caught = true;
+						}
+						else if (ElapsedMs(search) > lookUntil)
 							break;
 					}
+
+					// none of those: the band the crossing can hold in, drawn
+					for (int k = 0; crossingNext && !caught && k < 48 && ElapsedMs(search) < lookUntil; ++k)
+					{
+						const float aim = 0.0015f + 0.0295f * std::fmod(0.5f + static_cast<float>(k) * 0.6180340f, 1.f);
+						aimAt(aim, after);
+						if (!after.Touched && crossCatches(after))
+						{
+							chosen = aim;
+							caught = true;
+						}
+					}
+					plan = KeyFor(search, edge, player, away - SpeedTo(gap - chosen), x, y);
+					first = plan;
+					if (crossingNext && Every(CrossLog, 250))
+						MESSAGE_INFO("[ps] approach: the next command crosses the ledge, %s (gap %.4f)", caught ? "aimed where it catches" : "no aim catches there", gap);
 				}
 			}
 			AirModel::Free(edge.Air, player, x, y, plan.Left != 0.f ? 1.f : 0.f);

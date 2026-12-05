@@ -108,6 +108,57 @@ namespace
 	};
 
 	HeadSurfState State;
+
+	// botox server telemetry: the trial end of the cmd hs wrote vs where the next cmd really starts, and the cmd as the trial
+	// ran it vs as it went out (local = same; online hs holds were lost on the next cmd)
+	struct PlanCheck
+	{
+		uint32_t Command = 0;
+		bool Ok = false;
+		bool Catch = false;
+		Vector3D Origin, Velocity;
+		char Steps[320] = {};
+		uint32_t DiffLogged = 0;
+	};
+	PlanCheck Planned;
+	ULONGLONG PlanLog = 0;
+
+	void StepSignature(CUserCmd* pCommand, char* out, size_t size)
+	{
+		out[0] = 0;
+		CBaseUserCmdPB* pBase = pCommand->CSGOUserCmd.BaseUserCmd;
+		if (!pBase)
+			return;
+		// move yaw = view + the first step's turn (silent yaw); the view alone follows the mouse between passes
+		auto& moves = pBase->SubtickMoves;
+		const CSubtickMoveStep* pFirst = (moves.pRep && StepCount(pCommand) > 0) ? moves.pRep->tElements[0] : nullptr;
+		const float view = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : NAN;
+		int used = snprintf(out, size, "f%.4f l%.4f move yaw %.3f |", pBase->ForwardMove, pBase->SideMove, view + (pFirst ? pFirst->AnalogYawDelta : 0.f));
+		for (int i = 0; moves.pRep && i < StepCount(pCommand) && used > 0 && used + 48 < static_cast<int>(size); ++i)
+		{
+			const CSubtickMoveStep* pStep = moves.pRep->tElements[i];
+			if (!pStep)
+				continue;
+			used += snprintf(out + used, size - used, " %.5f:%llx%s/%.6f/%.6f/%.4f", pStep->When, static_cast<unsigned long long>(pStep->Buttons), pStep->Pressed ? "p" : "",
+				pStep->AnalogForwardDelta, pStep->AnalogLeftDelta, i ? pStep->AnalogYawDelta : 0.f);
+		}
+	}
+
+	void NotePlanned(CUserCmd* pCommand, bool caught)
+	{
+		Planned.Command = pCommand->CommandNumber;
+		Planned.Ok = head_audit::picked_ok;
+		Planned.Catch = caught;
+		Planned.Origin = Vector3D(head_audit::picked_origin[0], head_audit::picked_origin[1], head_audit::picked_origin[2]);
+		Planned.Velocity = Vector3D(head_audit::picked_velocity[0], head_audit::picked_velocity[1], head_audit::picked_velocity[2]);
+		StepSignature(pCommand, Planned.Steps, sizeof(Planned.Steps));
+	}
+
+	int Ping(CCSPlayerController* pController)
+	{
+		return pController ? Read<int>(reinterpret_cast<uintptr_t>(pController), Field("CCSPlayerController", "m_iPing"), -1) : -1;
+	}
+
     head_wallbug::Work* wallbug_acquisition_work{};
 	bool HeadPlanCatch=false;
 	bool ObservedHeadCatch = false; // reporting only; never a movement-policy input
@@ -518,6 +569,7 @@ namespace
 		State.WrittenCut = cut;
 		State.WrittenDuckHeld = search.DuckHeld;
 		Apply(search.Command, State.StartForward, State.StartLeft, State.ViewYaw, plan, cut, search.DuckHeld);
+		NotePlanned(search.Command, HeadPlanCatch);
 	}
 
 	void Picture(const Search& search, const Plane& plane, const Vector3D& velocity)
@@ -586,6 +638,7 @@ namespace
 		State.WrittenCut = 0.f;
 		State.WrittenDuckHeld = search.DuckHeld;
 		Apply(search.Command, State.StartForward, State.StartLeft, State.ViewYaw, plan, 0.f, search.DuckHeld);
+		NotePlanned(search.Command, false);
 		return true;
 	}
 
@@ -2135,7 +2188,7 @@ namespace MovementInternal
 		RootCommand = pCommand ? static_cast<int64_t>(pCommand->CommandNumber) : -1;
 
         ObservedHeadCatch=false;HeadPlanCatch=false;
-        head_audit::current={};head_audit::Scope audit_scope;
+        head_audit::current={};head_audit::Scope audit_scope;head_audit::picked_ok=false;
         if(head_audit::enabled&&pCommand){head_audit::current.active=Variables::Misc::HeadSurf&&Variables::Misc::HeadSurfKey.IsActive();
             head_audit::current.command=pCommand->CommandNumber;head_audit::current.input[0]=pre.BaseYaw;head_audit::current.input[1]=pre.BaseForward;head_audit::current.input[2]=pre.BaseLeft;}
 		HeadSurfActive = false;
@@ -2159,6 +2212,9 @@ namespace MovementInternal
 		{
 			Announced = true;
 			MESSAGE_INFO("[headsurf] on: airborne commands near a slope, or a wall while falling, are searched with RunCommand; a line is printed every second while airborne and every hold / recovery / hit");
+			CConVar* pAngles = Interfaces::pConVar ? Interfaces::pConVar->GetConVar("sv_subtick_movement_view_angles") : nullptr;
+			MESSAGE_INFO("[headsurf] net: ping %d ms, sv_subtick_movement_view_angles %s (value %d, flags 0x%X, type %u)", Ping(Globals::LocalPlayerController),
+				pAngles ? "found" : "MISSING (silent yaw assumed on)", pAngles ? static_cast<int>(pAngles->value.i1) : -1, pAngles ? pAngles->nFlags : 0u, pAngles ? pAngles->nType : 0u);
 		}
 
 		// Mori: texturebug / airstuck owning the command ends head surf (solace_port::yield, run never called)
@@ -2280,6 +2336,19 @@ namespace MovementInternal
 		}
 
         if(head_audit::enabled){head_audit::vector(head_audit::current.root,search.Origin);head_audit::vector(head_audit::current.velocity,search.Velocity);}
+
+		// 0 = the game ran the written cmd as the trial did; a hold lost with a non-zero difference = the root moved between plan and run
+		if (Planned.Ok && Planned.Command + 1 == pCommand->CommandNumber)
+		{
+			Planned.Ok = false;
+			const Vector3D d(search.Origin.x - Planned.Origin.x, search.Origin.y - Planned.Origin.y, search.Origin.z - Planned.Origin.z);
+			const Vector3D dv(search.Velocity.x - Planned.Velocity.x, search.Velocity.y - Planned.Velocity.y, search.Velocity.z - Planned.Velocity.z);
+			const float off = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+			if (Planned.Catch || (off > 0.002f && Every(PlanLog, 100)))
+				MESSAGE_INFO("[headsurf] plan check: cmd %u starts %.5f u from cmd %u's trial end (%.5f %.5f %.5f), velocity off %.3f %.3f %.3f, %s, ping %d ms",
+					pCommand->CommandNumber, off, Planned.Command, d.x, d.y, d.z, dv.x, dv.y, dv.z, Planned.Catch ? "that cmd was a catch" : "approach", Ping(pController));
+		}
+
 		State.StartForward = startForward;
 		State.StartLeft = startLeft;
 		search.Ducked = startDucked;
@@ -2421,6 +2490,17 @@ namespace MovementInternal
 		const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : State.ViewYaw;
 		Apply(pCommand, State.StartForward, State.StartLeft, viewYaw, State.Written, State.WrittenCut, State.WrittenDuckHeld);
 		MoveRebuiltCommand = pCommand->CommandNumber;
+
+		if (Planned.Command == pCommand->CommandNumber && Planned.DiffLogged != pCommand->CommandNumber)
+		{
+			char out[sizeof(Planned.Steps)];
+			StepSignature(pCommand, out, sizeof(out));
+			if (strcmp(out, Planned.Steps) != 0)
+			{
+				Planned.DiffLogged = pCommand->CommandNumber;
+				MESSAGE_INFO("[headsurf] cmd %u goes out unlike its trial (%s):\n  trial %s\n  sent  %s", pCommand->CommandNumber, Planned.Catch ? "catch" : "approach", Planned.Steps, out);
+			}
+		}
 		return true;
 	}
 

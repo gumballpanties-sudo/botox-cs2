@@ -235,6 +235,17 @@ namespace BotoxEb
 		return d >= 179.f;
 	}
 
+	// pass 0 order across the cmds of one fall: start at the slot the last cmd's budget cut at. log 12-05: far contact = runs of
+	// 30+ ticks, 2-4 of 6-8 variants fit, fixed order re-ran the same ones every cmd and to-edge 6 / 7 never ran
+	inline int base_slot( int idx, int count, int rot )
+	{
+		return count > 0 ? ( idx + rot ) % count : 0;
+	}
+	inline int next_base_rot( int rot, int consumed, int count, bool cut )
+	{
+		return cut && count > 0 ? ( rot + consumed ) % count : 0;
+	}
+
 	// ---- search budget ( csgo EdgeBugPostPredict:820-836 at 64 tick ): wall clock share of a tick ----
 
 	struct BudgetAsk

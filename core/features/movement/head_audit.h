@@ -35,6 +35,14 @@ namespace head_audit
 	inline void reason(const char*) {}
 	struct Scope {};
 	template <class V> inline void vector(float* out, const V& v) { out[0] = v.x; out[1] = v.y; out[2] = v.z; }
-	template <class Plan, class Result> inline void selected(const Plan&, float, const Result&, const char*) {}
+	// botox: the trial end of the cmd's pick, for the next cmd's root check (head_surf.cpp PlanCheck)
+	inline bool picked_ok = false;
+	inline float picked_origin[3]{}, picked_velocity[3]{};
+	template <class Plan, class Result> inline void selected(const Plan&, float, const Result& r, const char*)
+	{
+		picked_ok = r.Ok;
+		vector(picked_origin, r.Origin);
+		vector(picked_velocity, r.Velocity);
+	}
 	inline void endpoint(double, double, double, double, double, int) {}
 }

@@ -490,6 +490,8 @@ namespace
 		bool fault = false;
 		int resume_jobs = 0;          // later-pass jobs the last search got through before its budget ran out
 		std::uint32_t resume_cmd = 0;
+		int base_rot = 0;             // pass 0 slot the last search's budget cut at
+		bool key_on = false;
 		int n_vz = 0, n_air = 0, n_run = 0, n_hit = 0;
 		ULONGLONG next_report = 0;
 	} eb;
@@ -1100,9 +1102,12 @@ namespace
 				return true;
 			};
 
-			// PASS 0: every variant once
+			// PASS 0: every variant once, from where the last cmd's budget cut it
+			const int base_rot = !verify && eb.resume_cmd + 1 == cmd->CommandNumber ? eb.base_rot : 0;
+			int base_used = 0, base_last = -1;
+			bool base_cut = false;
 			for ( int idx = 0; idx < search_count && !enough( ); idx++ ) {
-				const int v = variant_at( idx );
+				const int v = variant_at( base_slot( idx, search_count, base_rot ) );
 				if ( user_move_dead && ( v == replay_variant || v == replay_variant + 1 ) )
 					continue;
 				if ( ( !to_edge || !eb.edge_target_valid ) && ( v == 6 || v == 7 ) )
@@ -1111,9 +1116,13 @@ namespace
 					continue;
 				if ( keep_duck && !( v & 1 ) )
 					continue;
-				if ( out_of_budget( ) )
+				if ( out_of_budget( ) ) {
+					base_used = idx;
+					base_cut  = true;
 					break;
+				}
 				run_variant( v, -1 );
+				base_last = idx;
 				base_runs++;
 				base_ran[ v ]       = true;
 				base_contact[ v ]   = contact_tick;
@@ -1121,6 +1130,11 @@ namespace
 				best_contact        = std::max( best_contact, contact_tick );
 				sweep_center[ v ]   = contact_tick > 0 ? contact_tick : reach_tick + 1;
 				sweep_approx[ v ]   = contact_tick <= 0;
+			}
+			// a run the budget ended mid-way gave no verdict: next cmd starts on it
+			if ( run_cut && base_last >= 0 && eb.plan_count == 0 ) {
+				base_used = base_last;
+				base_cut  = true;
 			}
 
 			// PASS 0b: LIP REFINE: zero move pushed square to the path for b ticks, grid +-2 +-6 +-12, then bisect between a b that
@@ -1285,6 +1299,7 @@ namespace
 			// cut by the budget with nothing found and new jobs run: the next cmd carries on after them, else start over
 			const bool cut      = eb.plan_count == 0 && out_of_budget( ) && jobs_run > 0;
 			eb.resume_jobs      = cut ? job - ( run_cut ? 1 : 0 ) : 0;
+			eb.base_rot         = next_base_rot( base_rot, base_used, search_count, base_cut && eb.plan_count == 0 );
 			eb.resume_cmd       = cmd->CommandNumber;
 			eb.last_contact_tick = best_contact >= 0 ? best_contact : reach_tick;
 
@@ -1352,12 +1367,12 @@ namespace
 			// win = slider window, run = trimmed window, reach = first hull contact, edge = lip found, sims = spent / ceiling,
 			// us = spent / share, fam = picked plan's family ( 0 base 1 press 2 release 3 bend 4 ebanat 5 refine 6 / 7 wide )
 			MESSAGE_INFO( "[eb] ver=%d skip=%d jobs=%d mode=%d win=%d run=%d reach=%d edge=%d vars=%d base=%d sw=%d rel=%d sims=%d/%d cut=%d us=%.0f/%.0f con=%d vz=%.2f found=%d "
-			              "var=%d at=%d pth=%d/%d bd=%d bnd=%.2f ebv=%d rf=%d wd=%d fam=%d st=%d srej=%d bst=%d rs=%d frej=%d",
+			              "var=%d at=%d pth=%d/%d bd=%d bnd=%.2f ebv=%d rf=%d wd=%d fam=%d st=%d srej=%d bst=%d rs=%d frej=%d rot=%d",
 			              verify ? ( verified ? 1 : 0 ) : -1, skip_jobs, jobs_run, mode, max_ticks, run_ticks, reach_tick, eb.edge_target_valid ? 1 : 0, search_count, base_runs, sweep_runs, release_runs,
 			              total_predictions, MAX_PREDICTIONS, tail_cut_ticks, budget.used_us( ), budget.limit_us, best_contact, root.velocity.z,
 			              eb.found ? 1 : 0, eb.last_variant, eb.found ? eb.prediction_ticks : -1, eb.plan_count, want_paths, bend_runs, eb.last_bend, eb_runs,
 			              refine_runs, wide_runs, eb.last_fam, ( allow_duck ? 1 : 0 ) | ( allow_stand ? 2 : 0 ), stance_rej,
-			              eb.found ? eb.last_bug_duck : -1, reach_solid ? 1 : 0, fake_rej );
+			              eb.found ? eb.last_bug_duck : -1, reach_solid ? 1 : 0, fake_rej, base_rot );
 		} while ( false );
 
 		// the held ( checked above ) or new plan's cmd for this tick
@@ -1397,6 +1412,11 @@ namespace MovementInternal
 		const std::uint32_t last_write = eb.write_cmd;
 		eb.write_cmd                   = 0;
 		const Turn turn                = apply_lock( pCommand, set );
+		// log 12-05: 55 / 144 ebs had no search line near them: key off or something else, this says which
+		if ( key != eb.key_on ) {
+			eb.key_on = key;
+			MESSAGE_INFO( "[eb] key %s", key ? "on" : "off" );
+		}
 
 		if ( eb.fault ) {
 			static bool told = false;

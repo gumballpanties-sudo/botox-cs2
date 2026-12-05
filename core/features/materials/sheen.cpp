@@ -2,10 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 /* weapon sheen ( tf2 killstreak sheen, botox weapon_sheen.cpp ) on the own first person weapon only: the weapon's primitives are
-   generated a second time with an additive fresnel material whose tint is pulsed on botox's sweep clock */
+   generated a second time with an additive material whose mask band pans across the gun's uv */
 namespace
 {
 	/* CMeshPrimitiveOutputBuffer ( ZOPA c_mesh_primitive_output_buffer, 0x28 ): checked like ZOPA before every use */
@@ -34,31 +35,47 @@ namespace
 	};
 	static_assert( sizeof( output_buffer_t ) == 0x28 );
 
+	/* fresnel exp 0.001 / min 0 / max 1 = flat, what every stock csgo_effects vmat ships ( old 1.5 / 1 / 0 = the rim glow look ).
+	   the band = mask1 retake_gradient ( BC4, 4 soft rows per tile, peak ~0.047 tex wide, used panned by retakes_blocker_dynamic ),
+	   panned along v by the engine clock: mask uv = uv * scale + pan * time. %s = mask, %.4f = scale v, %.4f = pan v */
+	constexpr char k_band_vtex[] = "materials/dev/retake_gradient_psd_6bba7e99.vtex";
 	constexpr char k_sheen_kv3[] = R"(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
 {
 	shader = "csgo_effects.vfx"
 	F_ADDITIVE_BLEND = 1
-	F_BLEND_MODE = 1
-	F_TRANSLUCENT = 1
 	F_RENDER_BACKFACES = 0
 	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-	g_flFresnelExponent = 1.5
-	g_flFresnelFalloff = 5.0
-	g_flFresnelMax = 0.0
-	g_flFresnelMin = 1.0
+	g_flFresnelExponent = 0.001
+	g_flFresnelFalloff = 1.0
+	g_flFresnelMax = 1.0
+	g_flFresnelMin = 0.0
 	g_flColorBoost = 8.0
 	g_flOpacityScale = 1.0
+	g_vMask1Scale = [1.0, %.4f, 0.0, 0.0]
+	g_vMask1PanSpeed = [0.0, %.4f, 0.0, 0.0]
 	g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-	g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask1 = resource:"%s"
 	g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 	g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 	g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 })";
-	/* 12-05: the ZOPA g_tColor ( materials/dev/primary_white_color_tga_21186c76 ) is gone from pak01 1.42.0.1 -> colour sampled black,
-	   additive black = nothing. default_mask_tga_fde710a5 ships ( ZOPA outlines use it for every slot ) */
 
 	/* botox: animatedsheen0 = 60 frames at 25 fps, then the delay */
 	constexpr float k_sweep = 60.f / 25.f;
+
+	/* one band per 0.25 tex. period = cross + delay, crossing 1 uv takes cross: pan = 0.25 / period, scale = pan * cross.
+	   width 0.4 = stock 2.4 s cross; wider = faster cross = band covers more of the gun */
+	struct band_t {
+		float m_scale;
+		float m_pan;
+	};
+
+	band_t band_for( const float delay, const float width )
+	{
+		const float cross  = k_sweep * 0.4f / width;
+		const float pan    = 0.25f / ( cross + delay );
+		return { pan * cross, pan };
+	}
 
 	/* every C_CS2HudModelWeapon index: one per carried weapon, only the drawn one generates primitives ( log 12-05: first index
 	   17096 never drew, 17097 / 17098 did ). -1 = empty slot */
@@ -77,8 +94,12 @@ namespace
 	std::atomic< int > g_main_added{ -1 };
 	std::atomic< int > g_dispatch_added{ -1 };
 	int g_scan_frame         = 0;
-	float g_next_start       = 0.f;
 	bool g_reported_mismatch = false;
+
+	/* created materials are never freed: rebuild only once delay / width ( 0.05 steps ) sat still 0.5 s */
+	int g_built_key   = -1;
+	int g_pending_key = -1;
+	float g_pending_since = 0.f;
 
 	using fn_generate_t = void*( __fastcall* )( void*, void*, void*, output_buffer_t* );
 	fn_generate_t o_generate = nullptr;
@@ -318,12 +339,29 @@ void n_materials::sheen_frame( const bool restore )
 	if ( !pawn || !pawn->IsEntityAlive( ) || !GET_VARIABLE( g_variables.m_weapon_sheen, bool ) ) {
 		g_shared.m_rgba   = 0;
 		g_shared.m_weapon = -1;
-		g_next_start      = 0.f;
 		return;
 	}
 
-	if ( !g_shared.m_material )
-		g_shared.m_material = create_material( "materials/botox/weapon_sheen.vmat", k_sheen_kv3 );
+	const float now   = n_materials::now( );
+	const float delay = std::clamp( GET_VARIABLE( g_variables.m_weapon_sheen_delay, float ), 0.f, 10.f );
+	const float width = std::clamp( GET_VARIABLE( g_variables.m_weapon_sheen_width, float ), 0.1f, 1.f );
+	const int key     = static_cast< int >( std::lround( delay * 20.f ) ) * 100 + static_cast< int >( std::lround( width * 20.f ) );
+	if ( key != g_pending_key ) {
+		g_pending_key   = key;
+		g_pending_since = now;
+	}
+	if ( key != g_built_key && ( g_built_key < 0 || now - g_pending_since > 0.5f ) ) {
+		g_built_key        = key;
+		const float qdelay = static_cast< float >( key / 100 ) / 20.f, qwidth = static_cast< float >( key % 100 ) / 20.f;
+		const band_t band  = band_for( qdelay, qwidth );
+		char name[ 96 ], kv3[ sizeof( k_sheen_kv3 ) + 128 ];
+		std::snprintf( name, sizeof( name ), "materials/botox/weapon_sheen_%d.vmat", key );
+		std::snprintf( kv3, sizeof( kv3 ), k_sheen_kv3, band.m_scale, band.m_pan, k_band_vtex );
+		precache( k_band_vtex, 'xetv' );
+		if ( void** const created = create_material( name, kv3 ); handle_material( created ) )
+			g_shared.m_material = created;
+		MESSAGE_INFO( "[f_materials] sheen band delay %.2f width %.2f -> mask1 scale %.4f pan %.4f", qdelay, qwidth, band.m_scale, band.m_pan );
+	}
 
 	/* weapons get picked up / dropped: rescan twice a second */
 	int weapon = g_shared.m_weapon;
@@ -336,21 +374,11 @@ void n_materials::sheen_frame( const bool restore )
 	}
 	g_shared.m_weapon = weapon;
 
-	/* botox clock: a sweep every delay seconds; width = band softness, env = brightness ( 3 = stock ) */
-	const float now   = n_materials::now( );
-	const float delay = ( std::max )( GET_VARIABLE( g_variables.m_weapon_sheen_delay, float ), 0.f );
-	if ( g_next_start <= 0.f || now - g_next_start > k_sweep + delay + 1.f )
-		g_next_start = now;
-	if ( now - g_next_start >= k_sweep + delay )
-		g_next_start += k_sweep + delay;
-
-	const float t       = now - g_next_start;
-	const float width   = std::clamp( GET_VARIABLE( g_variables.m_weapon_sheen_width, float ), 0.05f, 2.f );
-	const float shape   = t < k_sweep ? std::pow( std::sin( 3.14159265f * t / k_sweep ), 0.4f / width ) : 0.f;
+	/* sweep timing lives in the material ( mask pan ); env = brightness ( 3 = stock ) */
 	const float env     = std::clamp( GET_VARIABLE( g_variables.m_weapon_sheen_env, float ) / 3.f, 0.f, 4.f );
 	c_color color       = GET_VARIABLE( g_variables.m_weapon_sheen_color, c_color );
 	const auto channel  = [ & ]( const int i ) { return static_cast< std::uint32_t >( std::clamp( color[ i ] * env, 0.f, 255.f ) ); };
-	const auto alpha    = static_cast< std::uint32_t >( std::clamp( color[ 3 ] * shape, 0.f, 255.f ) );
+	const auto alpha    = static_cast< std::uint32_t >( std::clamp( static_cast< float >( color[ 3 ] ), 0.f, 255.f ) );
 	g_shared.m_rgba     = channel( 0 ) | channel( 1 ) << 8 | channel( 2 ) << 16 | alpha << 24;
 
 	static bool s_reported_split = false;
