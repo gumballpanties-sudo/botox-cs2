@@ -134,6 +134,19 @@ namespace
 		return def_idx == 0 || ( def_idx >= 41 && def_idx <= 49 ) || def_idx == 57 || def_idx == 59 || def_idx >= 500;
 	}
 
+	Vector3D get_aim_punch( C_CSPlayerPawn* pawn )
+	{
+		if ( !pawn )
+			return { };
+
+		if ( void* svc = read_schema< void* >( pawn, "C_CSPlayerPawn", "m_pAimPunchServices" ) ) {
+			const Vector3D pred   = read_schema< Vector3D >( svc, "CCSPlayer_AimPunchServices", "m_predictableBaseAngle" );
+			const Vector3D unpred = read_schema< Vector3D >( svc, "CCSPlayer_AimPunchServices", "m_unpredictableBaseAngle" );
+			return pred + unpred;
+		}
+		return read_schema< Vector3D >( pawn, "C_CSPlayerPawn", "m_aimPunchAngle" );
+	}
+
 	bool seh_read_spread( void* weapon, float( __fastcall* fn_spread )( void* ), float( __fastcall* fn_inacc )( void*, float*, float* ),
 	                      float& out_spread, float& out_inacc )
 	{
@@ -215,7 +228,7 @@ namespace
 		if ( !view )
 			return;
 
-		const Vector3D punch = read_schema< Vector3D >( local_pawn, "C_CSPlayerPawn", "m_aimPunchAngle" );
+		const Vector3D punch = get_aim_punch( local_pawn );
 		Vector3D fwd{ };
 		angle_vectors( normalize_angles( *view + punch * 2.f ), fwd );
 
@@ -314,13 +327,15 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 	}
 
 	Vector3D* base_view = cmd->GetViewAngles( );
-	if ( !base_view )
+	Vector3D* cam_view  = Interfaces::pCSGOInput ? Interfaces::pCSGOInput->GetViewAngles( ) : nullptr;
+	Vector3D* active_view = ( !GET_VARIABLE( g_variables.m_aimbot_silent, bool ) && cam_view ) ? cam_view : base_view;
+	if ( !active_view )
 		return;
 
 	const Vector3D local_eye = local_pawn->GetEyePosition( );
-	const Vector3D punch     = read_schema< Vector3D >( local_pawn, "C_CSPlayerPawn", "m_aimPunchAngle" );
+	const Vector3D punch     = get_aim_punch( local_pawn );
 	const float rcs_scale    = GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) ? GET_VARIABLE( g_variables.m_aimbot_rcs_scale, float ) : 0.f;
-	const Vector3D cur_aim   = normalize_angles( *base_view + punch * rcs_scale );
+	const Vector3D cur_aim   = normalize_angles( *active_view + punch * rcs_scale );
 
 	const float max_fov      = GET_VARIABLE( g_variables.m_aimbot_fov, float );
 	const bool teammates     = GET_VARIABLE( g_variables.m_aimbot_teammates, bool );
@@ -377,8 +392,20 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 		}
 	}
 
-	if ( !found )
+	static Vector3D s_old_punch{ };
+	if ( !found ) {
+		if ( GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) && cmd->IsHeld( IN_ATTACK ) && local_pawn->GetShotsFired( ) > 1 ) {
+			const Vector3D delta = ( punch - s_old_punch ) * rcs_scale;
+			Vector3D rcs_ang     = normalize_angles( *active_view - delta );
+			if ( !GET_VARIABLE( g_variables.m_aimbot_silent, bool ) && Interfaces::pCSGOInput )
+				Interfaces::pCSGOInput->SetViewAngles( rcs_ang );
+			if ( base_view )
+				*base_view = rcs_ang;
+		}
+		s_old_punch = punch;
 		return;
+	}
+	s_old_punch = punch;
 
 	if ( GET_VARIABLE( g_variables.m_aimbot_autoscope, bool ) && is_sniper( weapon_def ) &&
 	     !read_schema< bool >( local_pawn, "C_CSPlayerPawn", "m_bIsScoped", false ) ) {
@@ -392,10 +419,10 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 
 	const bool silent  = GET_VARIABLE( g_variables.m_aimbot_silent, bool );
 	const float smooth = silent ? 1.f : ( std::max )( GET_VARIABLE( g_variables.m_aimbot_smooth, float ), 1.f );
-	Vector3D final_ang = *base_view;
+	Vector3D final_ang = *active_view;
 	if ( smooth > 1.f ) {
-		const float dp = target.x - base_view->x;
-		const float dy = normalize_yaw( target.y - base_view->y );
+		const float dp = target.x - active_view->x;
+		const float dy = normalize_yaw( target.y - active_view->y );
 		final_ang.x += dp / smooth;
 		final_ang.y += dy / smooth;
 		final_ang = normalize_angles( final_ang );
@@ -403,8 +430,13 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 		final_ang = target;
 	}
 
-	*base_view = final_ang;
-	if ( silent && cmd->CSGOUserCmd.InputHistoryEntry.pRep ) {
+	if ( !silent && Interfaces::pCSGOInput )
+		Interfaces::pCSGOInput->SetViewAngles( final_ang );
+
+	if ( base_view )
+		*base_view = final_ang;
+
+	if ( cmd->CSGOUserCmd.InputHistoryEntry.pRep ) {
 		for ( int i = 0; i < cmd->CSGOUserCmd.InputHistoryEntry.nCurrentSize; ++i ) {
 			if ( auto* hist = cmd->CSGOUserCmd.InputHistoryEntry.pRep->tElements[ i ]; hist && hist->ViewAngles ) {
 				hist->ViewAngles->Angle = final_ang;
