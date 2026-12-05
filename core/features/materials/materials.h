@@ -55,6 +55,14 @@ namespace n_materials
 	void sheen_setup( );
 	void sheen_frame( bool restore );
 
+	/* chams.cpp */
+	using fn_draw_array_t = void*( __fastcall* )( void*, void*, void*, int, void*, void*, void*, void* );
+	void chams_frame( bool restore );
+	bool chams_any_enabled( );
+	bool chams_wants_dual_pass( draw_primitive_t* prim );
+	bool chams_paint_prim( draw_primitive_t* prim, bool occluded );
+	bool chams_draw( fn_draw_array_t original, void* a1, void* a2, void* data, int count, void* a5, void* a6, void* a7, void* a8, void*& result );
+
 	/* materials.cpp; event helpers = CGameEvent vtable[7] GetInt / [9] GetFloat with a murmur2 key */
 	int event_int( void* event, const char* key );
 	float event_float( void* event, const char* key );

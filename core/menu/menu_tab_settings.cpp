@@ -1386,6 +1386,42 @@ void n_menu::impl_t::servers_page( )
 		g_server_browser.join( selected );
 }
 
+void n_menu::impl_t::tab_aimbot( )
+{
+	menu_columns_begin( );
+	if ( menu_group_begin( "aimbot" ) ) {
+		ImGui::Checkbox( "enable aimbot", &GET_VARIABLE( g_variables.m_aimbot_enable, bool ) );
+		ImGui::Keybind( "aimbot key", &GET_VARIABLE( g_variables.m_aimbot_key, key_bind_t ) );
+		ImGui::Checkbox( "silent aim", &GET_VARIABLE( g_variables.m_aimbot_silent, bool ) );
+		ImGui::SliderFloat( "fov##aimbot", &GET_VARIABLE( g_variables.m_aimbot_fov, float ), 0.5f, 180.f, "%.1f deg" );
+		ImGui::SliderFloat( "smooth##aimbot", &GET_VARIABLE( g_variables.m_aimbot_smooth, float ), 1.f, 30.f, "%.1f" );
+		ImGui::Combo( "hitbox##aimbot", &GET_VARIABLE( g_variables.m_aimbot_hitbox, int ), "head\0neck\0chest\0stomach\0nearest\0" );
+		ImGui::Checkbox( "recoil control (rcs)", &GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) );
+		if ( GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) )
+			ImGui::SliderFloat( "rcs scale", &GET_VARIABLE( g_variables.m_aimbot_rcs_scale, float ), 0.f, 2.f, "%.2f" );
+		ImGui::Checkbox( "nospread (seed)", &GET_VARIABLE( g_variables.m_aimbot_nospread, bool ) );
+		ImGui::Checkbox( "auto shoot", &GET_VARIABLE( g_variables.m_aimbot_autoshoot, bool ) );
+		ImGui::Checkbox( "auto scope", &GET_VARIABLE( g_variables.m_aimbot_autoscope, bool ) );
+		ImGui::Checkbox( "visibility check", &GET_VARIABLE( g_variables.m_aimbot_vis_check, bool ) );
+		ImGui::Checkbox( "target teammates", &GET_VARIABLE( g_variables.m_aimbot_teammates, bool ) );
+		ImGui::Checkbox( "draw fov", &GET_VARIABLE( g_variables.m_aimbot_draw_fov, bool ) );
+		if ( GET_VARIABLE( g_variables.m_aimbot_draw_fov, bool ) ) {
+			ImGui::SameLine( );
+			ImGui::ColorEdit4( "##aimbot fov color", &GET_VARIABLE( g_variables.m_aimbot_fov_color, c_color ), color_picker_alpha_flags );
+		}
+	}
+	menu_group_end( );
+	menu_columns_next( );
+	if ( menu_group_begin( "triggerbot" ) ) {
+		ImGui::Checkbox( "enable triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_enable, bool ) );
+		ImGui::Keybind( "triggerbot key", &GET_VARIABLE( g_variables.m_triggerbot_key, key_bind_t ) );
+		ImGui::SliderInt( "delay##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_delay_ms, int ), 0, 500, "%d ms" );
+		ImGui::Checkbox( "target teammates##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_teammates, bool ) );
+	}
+	menu_group_end( );
+	menu_columns_end( );
+}
+
 void n_menu::impl_t::tab_misc( )
 {
 	if ( this->m_subtab == 1 ) {

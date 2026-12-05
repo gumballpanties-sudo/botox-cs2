@@ -27,6 +27,8 @@ class CUserCmd;
 	void on_level_shutdown( );
 
 namespace f_world { BOTOX_FEATURE_MODULE_API }
+namespace f_esp { BOTOX_FEATURE_MODULE_API }
+namespace f_aimbot { BOTOX_FEATURE_MODULE_API }
 namespace f_screen { BOTOX_FEATURE_MODULE_API }
 namespace f_skins { BOTOX_FEATURE_MODULE_API }
 namespace f_misc { BOTOX_FEATURE_MODULE_API }

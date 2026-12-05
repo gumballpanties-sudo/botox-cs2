@@ -3,6 +3,59 @@
 #include "config.h"
 #include "font_setting_t.h"
 
+enum e_player_flags {
+	player_flag_money = 0,
+	player_flag_armor,
+	player_flag_helmet,
+	player_flag_kit,
+	player_flag_defusing,
+	player_flag_walking,
+	player_flag_scoped,
+	player_flag_flashed,
+	player_flag_bomb,
+	player_flag_hostage,
+	player_flag_immunity,
+	player_flag_wallbangable,
+	player_flag_flashkill,
+	player_flags_max
+};
+
+enum e_bar_side {
+	bar_side_left = 0,
+	bar_side_right,
+	bar_side_top,
+	bar_side_bottom,
+	bar_side_corner
+};
+
+enum e_distance_unit {
+	distance_unit_meters = 0,
+	distance_unit_units,
+	distance_unit_feet
+};
+
+enum e_avatar_position {
+	avatar_position_name = 0,
+	avatar_position_top,
+	avatar_position_bottom,
+	avatar_position_head
+};
+
+enum e_name_position {
+	name_position_above = 0,
+	name_position_below,
+	name_position_inside_top,
+	name_position_inside_bottom
+};
+
+enum e_box_outline_side {
+	box_outline_side_inside = 0,
+	box_outline_side_outside,
+	box_outline_side_both
+};
+
+constexpr int chams_max_layers = 8;
+
 enum e_skybox_type {
 	skybox_off = 0,
 	skybox_cloudy01,
@@ -321,6 +374,243 @@ namespace n_variables
 		ADD_VARIABLE_VECTOR( float, 175, m_weapon_skins_sticker_scale_tside, 1.f );
 		ADD_VARIABLE_VECTOR( float, 175, m_weapon_skins_sticker_rotation_tside, 0.f );
 		ADD_VARIABLE_VECTOR( std::string, 175, m_weapon_skins_sticker_image_tside, "" );
+
+		ADD_VARIABLE( bool, m_aimbot_enable, false );
+		ADD_VARIABLE( key_bind_t, m_aimbot_key, key_bind_t( 0, 1 ) );
+		ADD_VARIABLE( bool, m_aimbot_silent, false );
+		ADD_VARIABLE( float, m_aimbot_fov, 5.f );
+		ADD_VARIABLE( float, m_aimbot_smooth, 1.f );
+		ADD_VARIABLE( bool, m_aimbot_rcs, true );
+		ADD_VARIABLE( float, m_aimbot_rcs_scale, 2.f );
+		ADD_VARIABLE( int, m_aimbot_hitbox, 0 );
+		ADD_VARIABLE( bool, m_aimbot_autoshoot, false );
+		ADD_VARIABLE( bool, m_aimbot_autoscope, false );
+		ADD_VARIABLE( bool, m_aimbot_nospread, false );
+		ADD_VARIABLE( bool, m_aimbot_teammates, false );
+		ADD_VARIABLE( bool, m_aimbot_vis_check, true );
+		ADD_VARIABLE( bool, m_aimbot_draw_fov, false );
+		ADD_VARIABLE( c_color, m_aimbot_fov_color, c_color( 255, 255, 255, 160 ) );
+
+		ADD_VARIABLE( bool, m_triggerbot_enable, false );
+		ADD_VARIABLE( key_bind_t, m_triggerbot_key, key_bind_t( 0, 1 ) );
+		ADD_VARIABLE( int, m_triggerbot_delay_ms, 0 );
+		ADD_VARIABLE( bool, m_triggerbot_teammates, false );
+
+		ADD_VARIABLE( bool, m_players, false );
+		ADD_VARIABLE( key_bind_t, m_players_key, key_bind_t( 0, 0 ) );
+		ADD_VARIABLE( bool, m_players_teammates, false );
+		ADD_VARIABLE( float, m_players_max_distance, 0.f );
+		ADD_VARIABLE( bool, m_players_distance_fade, false );
+		ADD_VARIABLE( bool, m_players_sound_only, false );
+		ADD_VARIABLE( float, m_players_sound_duration, 1.5f );
+		ADD_VARIABLE( bool, m_players_sound_fade, true );
+		ADD_VARIABLE( bool, m_players_box, false );
+		ADD_VARIABLE( bool, m_players_box_corner, false );
+		ADD_VARIABLE( bool, m_players_box_3d, false );
+		ADD_VARIABLE( bool, m_players_box_outline, false );
+		ADD_VARIABLE( int, m_players_box_outline_side, e_box_outline_side::box_outline_side_both );
+		ADD_VARIABLE( float, m_players_box_rounding, 0.f );
+		ADD_VARIABLE( float, m_players_box_thickness, 1.f );
+		ADD_VARIABLE( float, m_players_box_outline_thickness, 1.f );
+		ADD_VARIABLE( c_color, m_players_box_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_players_box_outline_color, c_color( 0, 0, 0, 255 ) );
+		ADD_VARIABLE( bool, m_players_box_visibility_colors, false );
+		ADD_VARIABLE( c_color, m_players_box_visible_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_players_box_invisible_color, c_color( 255, 90, 90, 255 ) );
+		ADD_VARIABLE( bool, m_players_box_fill, false );
+		ADD_VARIABLE( c_color, m_players_box_fill_color, c_color( 0, 0, 0, 80 ) );
+		ADD_VARIABLE( bool, m_players_box_fill_gradient, false );
+		ADD_VARIABLE( c_color, m_players_box_fill_bottom_color, c_color( 0, 0, 0, 0 ) );
+		ADD_VARIABLE( bool, m_players_health_bar, false );
+		ADD_VARIABLE( int, m_players_health_bar_style, 0 );
+		ADD_VARIABLE( int, m_players_health_bar_side, e_bar_side::bar_side_left );
+		ADD_VARIABLE( float, m_players_health_bar_thickness, 2.f );
+		ADD_VARIABLE( float, m_players_health_bar_corner_rounding, 6.f );
+		ADD_VARIABLE( float, m_players_health_bar_corner_size, 0.33f );
+		ADD_VARIABLE( int, m_players_health_bar_corner_pick, 0 );
+		ADD_VARIABLE( bool, m_players_health_bar_outline, true );
+		ADD_VARIABLE( bool, m_players_health_bar_custom_color, false );
+		ADD_VARIABLE( bool, m_players_health_text, false );
+		ADD_VARIABLE( bool, m_players_health_suffix, false );
+		ADD_VARIABLE( int, m_players_health_text_style, 0 );
+		ADD_VARIABLE( bool, m_players_health_text_custom_color, false );
+		ADD_VARIABLE( c_color, m_players_health_text_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_players_health_bar_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_players_health_bar_bg_color, c_color( 0, 0, 0, 255 ) );
+		ADD_VARIABLE( bool, m_players_health_bar_gradient, false );
+		ADD_VARIABLE( c_color, m_players_health_bar_bottom_color, c_color( 255, 0, 0, 255 ) );
+		ADD_VARIABLE( bool, m_players_name, false );
+		ADD_VARIABLE( c_color, m_players_name_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( int, m_players_name_position, e_name_position::name_position_above );
+		ADD_VARIABLE( bool, m_players_name_visibility_colors, false );
+		ADD_VARIABLE( c_color, m_players_name_visible_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_players_name_invisible_color, c_color( 255, 90, 90, 255 ) );
+		ADD_VARIABLE( bool, m_weapon_name, false );
+		ADD_VARIABLE( c_color, m_weapon_name_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( bool, m_weapon_icon, false );
+		ADD_VARIABLE( c_color, m_weapon_icon_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( bool, m_player_ammo_bar, false );
+		ADD_VARIABLE( c_color, m_player_ammo_bar_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( bool, m_players_skeleton, false );
+		ADD_VARIABLE( c_color, m_players_skeleton_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( int, m_players_skeleton_type, 0 );
+		ADD_VARIABLE( float, m_players_skeleton_thickness, 1.f );
+		ADD_VARIABLE( bool, m_players_skeleton_circle_joints, false );
+		ADD_VARIABLE( bool, m_players_skeleton_visibility_colors, false );
+		ADD_VARIABLE( c_color, m_players_skeleton_visible_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_players_skeleton_invisible_color, c_color( 255, 90, 90, 255 ) );
+		ADD_VARIABLE( bool, m_players_hitboxes, false );
+		ADD_VARIABLE( int, m_players_hitboxes_mode, 0 );
+		ADD_VARIABLE( c_color, m_players_hitboxes_color, c_color( 255, 255, 255, 150 ) );
+		ADD_VARIABLE( float, m_players_hitboxes_thickness, 1.f );
+		ADD_VARIABLE( float, m_players_hitboxes_duration, 2.f );
+		ADD_VARIABLE( bool, m_glow_enable, false );
+		ADD_VARIABLE( c_color, m_glow_vis_color, c_color( 224, 175, 86, 153 ) );
+		ADD_VARIABLE( c_color, m_glow_invis_color, c_color( 114, 155, 221, 153 ) );
+		ADD_VARIABLE( bool, m_glow_legacy, false );
+		ADD_VARIABLE( int, m_glow_legacy_style, 0 );
+		ADD_VARIABLE( bool, m_glow_normal_blend, false );
+		ADD_VARIABLE( float, m_glow_thickness, 15.f );
+		ADD_VARIABLE( bool, m_glow_gradient, false );
+		ADD_VARIABLE( c_color, m_glow_vis_outer_color, c_color( 0, 0, 0, 255 ) );
+		ADD_VARIABLE( c_color, m_glow_invis_outer_color, c_color( 0, 0, 0, 255 ) );
+		ADD_VARIABLE( float, m_glow_gradient_inner, 60.f );
+		ADD_VARIABLE( bool, m_glow_wave, false );
+		ADD_VARIABLE( c_color, m_glow_wave_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( float, m_glow_wave_speed, 0.5f );
+		ADD_VARIABLE( float, m_glow_wave_size, 0.35f );
+		ADD_VARIABLE( float, m_glow_wave_strength, 0.8f );
+		ADD_VARIABLE( bool, m_glow_wave_player, true );
+		ADD_VARIABLE( float, m_glow_wave_angle, 0.f );
+		ADD_VARIABLE( bool, m_glow_pulse, false );
+		ADD_VARIABLE( float, m_glow_pulse_speed, 1.f );
+		ADD_VARIABLE( float, m_glow_pulse_min, 35.f );
+		ADD_VARIABLE( bool, m_players_stencil, false );
+		ADD_VARIABLE( c_color, m_players_stencil_vis_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_players_stencil_invis_color, c_color( 114, 155, 221, 255 ) );
+		ADD_VARIABLE( float, m_players_stencil_thickness, 1.5f );
+		ADD_VARIABLE( bool, m_players_stencil_wave, false );
+		ADD_VARIABLE( c_color, m_players_stencil_wave_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( float, m_players_stencil_wave_speed, 0.5f );
+		ADD_VARIABLE( float, m_players_stencil_wave_size, 0.35f );
+		ADD_VARIABLE( float, m_players_stencil_wave_strength, 0.8f );
+		ADD_VARIABLE( bool, m_players_stencil_wave_player, true );
+		ADD_VARIABLE( float, m_players_stencil_wave_angle, 0.f );
+		ADD_VARIABLE( bool, m_inner_glow, false );
+		ADD_VARIABLE( c_color, m_inner_glow_vis_color, c_color( 255, 255, 255, 200 ) );
+		ADD_VARIABLE( c_color, m_inner_glow_invis_color, c_color( 114, 155, 221, 200 ) );
+		ADD_VARIABLE( float, m_inner_glow_size, 12.f );
+		ADD_VARIABLE( float, m_inner_glow_intensity, 1.5f );
+		ADD_VARIABLE( bool, m_inner_glow_bones, true );
+		ADD_VARIABLE( float, m_inner_glow_bone_width, 50.f );
+		ADD_VARIABLE( bool, m_players_backtrack_trail, false );
+		ADD_VARIABLE( bool, m_players_preview, false );
+		ADD_VARIABLE( bool, m_players_avatar, false );
+		ADD_VARIABLE( float, m_players_avatar_size, 14.f );
+		ADD_VARIABLE( int, m_players_avatar_position, 1 );
+		ADD_VARIABLE( float, m_players_avatar_head_scale, 1.f );
+		ADD_VARIABLE( bool, m_out_of_fov_arrows, false );
+		ADD_VARIABLE( c_color, m_out_of_fov_arrows_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_out_of_fov_arrows_wall_color, c_color( 255, 90, 90, 255 ) );
+		ADD_VARIABLE( float, m_out_of_fov_arrows_width, 18.f );
+		ADD_VARIABLE( float, m_out_of_fov_arrows_height, 22.f );
+		ADD_VARIABLE( int, m_out_of_fov_arrows_distance, 200 );
+		ADD_VARIABLE( bool, m_out_of_fov_arrows_avatar, false );
+		ADD_VARIABLE( bool, m_out_of_fov_arrows_aspect, false );
+		ADD_VARIABLE( int, m_out_of_fov_arrows_style, 0 );
+		ADD_VARIABLE( int, m_out_of_fov_arrows_type, 0 );
+		ADD_VARIABLE( c_color, m_out_of_fov_arrows_sound_color, c_color( 255, 160, 0, 255 ) );
+		ADD_VARIABLE( float, m_out_of_fov_arrows_sound_duration, 1.5f );
+		ADD_VARIABLE( bool, m_out_of_fov_arrows_sound_fade, true );
+		ADD_VARIABLE( bool, m_players_distance, false );
+		ADD_VARIABLE( int, m_players_distance_unit, e_distance_unit::distance_unit_meters );
+		ADD_VARIABLE( c_color, m_players_distance_color, c_color( 255, 255, 255, 255 ) );
+
+		ADD_VARIABLE( bool, m_players_flags, false );
+		ADD_VARIABLE_VECTOR( bool, e_player_flags::player_flags_max, m_player_flags, false );
+		ADD_VARIABLE( c_color, m_players_flags_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_players_flags_alert_color, c_color( 255, 90, 90, 255 ) );
+
+		ADD_VARIABLE( bool, m_players_line_of_sight, false );
+		ADD_VARIABLE( c_color, m_players_line_of_sight_color, c_color( 255, 0, 0, 255 ) );
+
+		ADD_VARIABLE( bool, m_chams_enable, true );
+		ADD_VARIABLE( bool, m_chams_local_enable, true );
+		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_visible_layers, -1 );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_visible_colors, c_color( 114, 0, 221, 153 ) );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_visible_dark_colors, c_color( 20, 0, 60, 255 ) );
+		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_occluded_layers, -1 );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_occluded_colors, c_color( 0, 200, 221, 153 ) );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_occluded_dark_colors, c_color( 0, 40, 60, 153 ) );
+		ADD_VARIABLE( float, m_chams_two_tone_threshold, 0.5f );
+		ADD_VARIABLE( float, m_chams_two_tone_edge, 0.f );
+		ADD_VARIABLE( float, m_chams_glass_refract, 12.f );
+		ADD_VARIABLE( float, m_chams_glass_bump, 1.f );
+		ADD_VARIABLE( bool, m_chams_ragdolls, false );
+		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_backtrack_layers, -1 );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_backtrack_colors, c_color( 114, 155, 221, 153 ) );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_backtrack_dark_colors, c_color( 20, 30, 60, 153 ) );
+		ADD_VARIABLE( bool, m_chams_backtrack_xqz, false );
+		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_shot_layers, -1 );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_shot_colors, c_color( 255, 255, 255, 200 ) );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_shot_dark_colors, c_color( 60, 60, 60, 200 ) );
+		ADD_VARIABLE( float, m_chams_shot_duration, 2.f );
+		ADD_VARIABLE( bool, m_chams_shot_xqz, true );
+		ADD_VARIABLE( int, m_chams_backtrack_type, 0 );
+		ADD_VARIABLE( bool, m_chams_backtrack_gradient, false );
+		ADD_VARIABLE( int, m_chams_backtrack_max_ghosts, 8 );
+		ADD_VARIABLE( float, m_sound_esp_min_volume, 0.f );
+		ADD_VARIABLE( float, m_sound_esp_max_distance, 0.f );
+		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_sound_layers, -1 );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_sound_colors, c_color( 255, 160, 0, 153 ) );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_sound_dark_colors, c_color( 60, 30, 0, 153 ) );
+		ADD_VARIABLE( float, m_chams_sound_duration, 1.f );
+		ADD_VARIABLE( bool, m_chams_sound_fade, true );
+		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_arms_layers, -1 );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_arms_colors, c_color( 114, 0, 221, 153 ) );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_arms_dark_colors, c_color( 20, 0, 60, 255 ) );
+		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_sleeve_layers, -1 );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_sleeve_colors, c_color( 0, 200, 221, 153 ) );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_sleeve_dark_colors, c_color( 0, 40, 60, 255 ) );
+		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_weapon_layers, -1 );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_weapon_colors, c_color( 114, 155, 221, 153 ) );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_weapon_dark_colors, c_color( 20, 30, 60, 255 ) );
+		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_trail_layers, -1 );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_trail_colors, c_color( 114, 155, 221, 153 ) );
+		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_trail_dark_colors, c_color( 20, 30, 60, 153 ) );
+		ADD_VARIABLE( float, m_chams_trail_time, 0.25f );
+		ADD_VARIABLE( int, m_chams_trail_ghosts, 16 );
+		ADD_VARIABLE( bool, m_chams_trail_gradient, true );
+
+		ADD_VARIABLE( bool, m_dropped_weapons, false );
+		ADD_VARIABLE( bool, m_dropped_weapons_box, false );
+		ADD_VARIABLE( bool, m_dropped_weapons_box_corner, false );
+		ADD_VARIABLE( bool, m_dropped_weapons_box_outline, false );
+		ADD_VARIABLE( c_color, m_dropped_weapons_box_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_dropped_weapons_box_outline_color, c_color( 0, 0, 0, 255 ) );
+		ADD_VARIABLE( bool, m_dropped_weapons_name, false );
+		ADD_VARIABLE( c_color, m_dropped_weapons_name_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( bool, m_dropped_weapons_icon, false );
+		ADD_VARIABLE( c_color, m_dropped_weapons_icon_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( bool, m_dropped_weapons_glow, false );
+		ADD_VARIABLE( c_color, m_dropped_weapons_glow_vis_color, c_color( 255, 255, 255, 153 ) );
+		ADD_VARIABLE( c_color, m_dropped_weapons_glow_invis_color, c_color( 114, 155, 221, 153 ) );
+
+		ADD_VARIABLE( bool, m_bomb_esp, false );
+		ADD_VARIABLE( bool, m_bomb_esp_icon, true );
+		ADD_VARIABLE( bool, m_bomb_esp_timer, true );
+		ADD_VARIABLE( c_color, m_bomb_esp_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_bomb_esp_defuse_color, c_color( 90, 255, 130, 255 ) );
+		ADD_VARIABLE( c_color, m_bomb_esp_fail_color, c_color( 255, 90, 90, 255 ) );
+
+		ADD_VARIABLE( bool, m_thrown_objects, false );
+		ADD_VARIABLE( bool, m_thrown_objects_name, false );
+		ADD_VARIABLE( c_color, m_thrown_objects_name_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( bool, m_thrown_objects_icon, false );
+		ADD_VARIABLE( c_color, m_thrown_objects_icon_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( bool, m_grenade_warning, false );
+		ADD_VARIABLE( bool, m_grenade_trajectories, false );
+		ADD_VARIABLE( c_color, m_grenade_trajectories_color, c_color( 255, 71, 0, 255 ) );
 
 		ADD_VARIABLE( bool, m_damage_numbers, false );
 		ADD_VARIABLE( c_color, m_damage_numbers_color, c_color( 255, 255, 255, 255 ) );
