@@ -301,6 +301,7 @@ void f_view::setup( )
 	if ( !HooksManager::CreateHook( "f_view PostFxLayers", "client.dll", "48 89 5C 24 18 55 56 41 54 41 56 41 57 48 8D 6C 24 D1 48 81", false, &o_post_fx,
 	                                reinterpret_cast< void* >( hk_post_fx ) ) )
 		MESSAGE_ERROR( "[f_view] post fx hook failed: remove scope off" );
+	n_view::esp_preview_setup( );
 
 	const CConVar* const vm_fov = convar( "viewmodel_fov" );
 	const CConVar* const color  = convar( "cl_crosshaircolor" );
@@ -387,8 +388,10 @@ void f_view::on_paint( )
 void f_view::on_render( ImDrawList* )
 {
 	g_render.m_overlay_stretch = !g_ctx.m_unloading && n_view::aspect_cheat_overlay( ) ? n_view::aspect_scale( ) : 1.f;
-	if ( g_ctx.m_unloading )
+	if ( g_ctx.m_unloading ) {
+		n_view::esp_preview_release( );
 		return;
+	}
 	n_view::screen_passes( );
 	n_view::overlays_render( );
 }

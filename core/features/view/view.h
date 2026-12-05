@@ -13,6 +13,7 @@
 #include "../../schema/schema.h"
 
 class CConVar;
+struct ID3D11ShaderResourceView;
 
 namespace n_view
 {
@@ -67,6 +68,11 @@ namespace n_view
 	bool panorama_restored( );
 	void run_hud_script( const char* script );
 	bool hud_script_ready( );
+
+	/* esp preview agent ( panorama.cpp ): setup at f_view::setup, texture + release on the render thread */
+	void esp_preview_setup( );
+	ID3D11ShaderResourceView* esp_preview_texture( );
+	void esp_preview_release( );
 
 	/* screen_pass.cpp, render thread */
 	void screen_passes( );

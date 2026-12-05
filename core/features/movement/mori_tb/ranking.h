@@ -236,8 +236,8 @@ struct DecisionWork
     LimitSnapshot search_limit{},seed_limit{};
     HoldFailure first_hold_failure{};
     std::array<VerticalContact,4> vertical_ticks{};
-    int vertical_count{},upper_queries{},upper_contacts{};
-    bool upper_acquired{};
+    int vertical_count{},upper_queries{},upper_contacts{},lower_queries{};
+    bool upper_acquired{},lower_acquired{};
     std::array<TrialObservation,12> observations{};
     unsigned observation_count{};
     TrialObservation strongest{};

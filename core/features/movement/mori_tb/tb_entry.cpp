@@ -32,18 +32,18 @@ source_move::Host published;bool have_published{};unsigned published_command{};
 bool last_owns{},last_hit{};
 
 // always-on ride line (the TB-HYBRID line needs diagnostics): speed in, out and lowest, to judge "tb loses speed"
-struct RideSpeed {bool riding{};int cmds{};double first{},lowest{},last{};} ride_speed;
+struct RideSpeed {bool riding{};int cmds{},feet{},head{};double first{},lowest{},last{};} ride_speed;
 // botox 12-05: why it ended (rides split 40/41/41 cmds with one cmd between, no reason in the log)
 void track_ride(bool owns,bool valid,const std::array<float,3>& velocity,const char* reason)
 {
     auto& r=ride_speed;
     const double speed=valid?std::hypot(double(velocity[0]),double(velocity[1])):r.last;
     if(owns&&!r.riding){r={};r.riding=true;r.first=r.lowest=speed;}
-    if(owns){++r.cmds;r.lowest=(std::min)(r.lowest,speed);r.last=speed;return;}
+    if(owns){++r.cmds;r.feet+=command_work.lower_acquired;r.head+=command_work.upper_acquired;r.lowest=(std::min)(r.lowest,speed);r.last=speed;return;}
     if(r.riding&&r.cmds>=2){
         const auto& d=command_work;
-        MESSAGE_INFO("[texturebug] ride over: %d cmds, %.1f -> %.1f u/s (lowest %.1f): %s | phase %s, rejected %s, rejects %u/%u/%u/%u/%u/%u/%u/%u, held %d, hold lost %d, gap %.5f",
-            r.cmds,r.first,r.last,r.lowest,reason?reason:"?",d.phase?d.phase:"?",d.rejected?d.rejected:"?",
+        MESSAGE_INFO("[texturebug] ride over: %d cmds (wall at feet %d, head %d), %.1f -> %.1f u/s (lowest %.1f): %s | phase %s, rejected %s, rejects %u/%u/%u/%u/%u/%u/%u/%u, held %d, hold lost %d, gap %.5f",
+            r.cmds,r.feet,r.head,r.first,r.last,r.lowest,reason?reason:"?",d.phase?d.phase:"?",d.rejected?d.rejected:"?",
             d.rejects[0],d.rejects[1],d.rejects[2],d.rejects[3],d.rejects[4],d.rejects[5],d.rejects[6],d.rejects[7],d.selected.held_ticks,int(d.hold_lost),d.gap);
     }
     r.riding=false;

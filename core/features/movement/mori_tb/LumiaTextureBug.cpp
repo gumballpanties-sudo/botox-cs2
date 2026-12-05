@@ -393,6 +393,15 @@ auto CTextureBug::LumiaUpperWall(const Context_t& ctx,const Vector3& p,const flo
     return wall;
 }
 
+// botox 12-05: interium Leg Surf = a wall line at the bottom of the bbox; mid / upper probes never see a face only at the feet
+auto CTextureBug::LumiaLowerWall(const Context_t& ctx,const Vector3& p,const float dir[2],float reach) -> Wall_t
+{
+    ++decision().lower_queries;
+    auto wall=ProbeWall(ctx,p,dir,ctx.m_Hull.m_vecMins.m_z+.125f,reach);
+    decision().lower_acquired|=wall.m_bFound;
+    return wall;
+}
+
 // A thin upper band must touch a vertical face while a band below is clear.
 // This establishes upper-only contact, not a brush type or an exact bottom lip.
 auto CTextureBug::LumiaUpperContact(const Context_t& ctx,const Vector3& p,const float normal[2],double estimate,VerticalContact& out,bool count) -> bool

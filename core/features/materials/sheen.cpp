@@ -236,7 +236,7 @@ namespace
 			return nullptr;
 
 		const int chams_before = ( !g_ctx.m_unloading && buffer && n_materials::chams_any_enabled( ) ) ? seh_count( buffer ) : -1;
-				const int chams_before = ( !g_ctx.m_unloading && buffer && n_materials::chams_any_enabled( ) ) ? seh_count( buffer ) : -1;
+			
 		void* result           = o_generate( desc, object, view, buffer );
 
 		if ( chams_before >= 0 ) {

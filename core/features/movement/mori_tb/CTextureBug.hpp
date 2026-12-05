@@ -217,6 +217,7 @@ private:
 	static auto LumiaFutureOriginal(Context_t&,const Context_t&) -> bool;
 	auto LumiaRecoveryCandidates(const Context_t&,std::array<Input_t,16>&) const -> int;
 	auto LumiaUpperWall(const Context_t&,const Vector3&,const float[2],float) -> Wall_t;
+	auto LumiaLowerWall(const Context_t&,const Vector3&,const float[2],float) -> Wall_t;
 	auto LumiaUpperContact(const Context_t&,const Vector3&,const float[2],double,VerticalContact&,bool count=true) -> bool;
 	auto LumiaGeometry(const Context_t&,const Vector3&,GeometryCheck&) -> void;
 	auto LumiaLimit(const Context_t&,unsigned,int required=1) -> void;

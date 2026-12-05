@@ -6,6 +6,9 @@
 #include <cmath>
 #include <vector>
 
+struct ID3D11ShaderResourceView;
+namespace n_view { ID3D11ShaderResourceView* esp_preview_texture( ); }
+
 inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 {
 	const ImVec2 body_size( 260.f, 400.f );
@@ -44,6 +47,9 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		static float s_split = 0.96f;
 		static int s_drag    = 0; // 0 = none, 1 = rotate, 2 = split
 
+		// real agent from the game ( hidden panorama MapPlayerPreviewPanel ), null until its layer is live
+		ID3D11ShaderResourceView* const agent = n_view::esp_preview_texture( );
+
 		const float split_x = body.x + body_size.x * s_split;
 		if ( interactive ) {
 			const ImVec2 mouse = ImGui::GetIO( ).MousePos;
@@ -53,10 +59,24 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 			} else if ( !ImGui::IsMouseDown( ImGuiMouseButton_Left ) ) {
 				s_drag = 0;
 			}
-			if ( s_drag == 1 )
+			if ( s_drag == 1 && !agent )
 				s_yaw += ImGui::GetIO( ).MouseDelta.x * 0.015f;
 			else if ( s_drag == 2 )
 				s_split = std::clamp( ( mouse.x - body.x ) / body_size.x, 0.04f, 0.96f );
+		}
+
+		const float cx = body.x + body_size.x * 0.5f;
+		const float cy = body.y + body_size.y * 0.5f;
+		const float box_h = 220.f;
+
+		// agent bounds inside the square layer ( ZOPA calibration for this camera / sequence ), retune here if the box drifts
+		constexpr float k_agent_l = 0.24f, k_agent_r = 0.76f, k_agent_t = 0.08f, k_agent_b = 0.92f;
+		const float agent_side = box_h / ( k_agent_b - k_agent_t );
+		const float box_w      = agent ? agent_side * ( k_agent_r - k_agent_l ) : 110.f;
+
+		if ( agent ) {
+			const ImVec2 img_min( cx - agent_side * ( k_agent_l + k_agent_r ) * 0.5f, cy - box_h * 0.5f - agent_side * k_agent_t );
+			list->AddImage( static_cast< ImTextureID >( agent ), img_min, ImVec2( img_min.x + agent_side, img_min.y + agent_side ) );
 		}
 
 		// Right side of split = occluded wall preview tint
@@ -64,13 +84,10 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 			list->AddRectFilled( ImVec2( split_x, body.y ), body_end, IM_COL32( 16, 18, 26, 220 ), rounding, ImDrawFlags_RoundCornersRight );
 		}
 
-		const float cx = body.x + body_size.x * 0.5f;
-		const float cy = body.y + body_size.y * 0.5f;
-		const float box_w = 110.f;
-		const float box_h = 220.f;
-
-		const float cos_y = std::cos( s_yaw );
-		const float sin_y = std::sin( s_yaw );
+		// image can't turn, so 3d box / skeleton stay facing it
+		const float yaw   = agent ? 0.f : s_yaw;
+		const float cos_y = std::cos( yaw );
+		const float sin_y = std::sin( yaw );
 		auto preview_w2s  = [ & ]( const Vector3D& world, Vector2D& screen ) -> bool {
 			const float rx = world.x * cos_y - world.y * sin_y;
 			const float rz = world.y * cos_y + world.x * sin_y;
@@ -80,17 +97,22 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 			return true;
 		};
 
+		// agent pose: ZOPA joint spots as box fractions ( x from centre, y from top ), run back through preview_w2s at yaw 0
+		auto joint = [ & ]( const float fx, const float fy, const Vector3D& outline ) {
+			return agent ? Vector3D( fx * box_w / 2.9f, 0.f, 36.f + ( box_h * 0.5f - fy * box_h ) / 2.9f ) : outline;
+		};
+
 		// Stylized 3D silhouette (head + torso + limbs)
-		const Vector3D head( 0.f, 0.f, 64.f );
-		const Vector3D neck( 0.f, 0.f, 54.f );
-		const Vector3D chest( 0.f, 0.f, 44.f );
-		const Vector3D pelvis( 0.f, 0.f, 32.f );
-		const Vector3D l_sh( -12.f, 0.f, 50.f ), r_sh( 12.f, 0.f, 50.f );
-		const Vector3D l_el( -16.f, 2.f, 36.f ), r_el( 16.f, 2.f, 36.f );
-		const Vector3D l_ha( -14.f, 6.f, 24.f ), r_ha( 14.f, 6.f, 24.f );
-		const Vector3D l_hip( -7.f, 0.f, 30.f ), r_hip( 7.f, 0.f, 30.f );
-		const Vector3D l_kn( -8.f, 2.f, 16.f ), r_kn( 8.f, 2.f, 16.f );
-		const Vector3D l_ft( -9.f, 0.f, 2.f ), r_ft( 9.f, 0.f, 2.f );
+		const Vector3D head = joint( 0.f, 0.13f, Vector3D( 0.f, 0.f, 64.f ) );
+		const Vector3D neck = joint( 0.f, 0.22f, Vector3D( 0.f, 0.f, 54.f ) );
+		const Vector3D chest = joint( 0.f, 0.32f, Vector3D( 0.f, 0.f, 44.f ) );
+		const Vector3D pelvis = joint( 0.f, 0.52f, Vector3D( 0.f, 0.f, 32.f ) );
+		const Vector3D l_sh = joint( -0.22f, 0.26f, Vector3D( -12.f, 0.f, 50.f ) ), r_sh = joint( 0.22f, 0.26f, Vector3D( 12.f, 0.f, 50.f ) );
+		const Vector3D l_el = joint( -0.35f, 0.38f, Vector3D( -16.f, 2.f, 36.f ) ), r_el = joint( 0.32f, 0.38f, Vector3D( 16.f, 2.f, 36.f ) );
+		const Vector3D l_ha = joint( -0.28f, 0.48f, Vector3D( -14.f, 6.f, 24.f ) ), r_ha = joint( 0.20f, 0.46f, Vector3D( 14.f, 6.f, 24.f ) );
+		const Vector3D l_hip = joint( -0.16f, 0.55f, Vector3D( -7.f, 0.f, 30.f ) ), r_hip = joint( 0.16f, 0.55f, Vector3D( 7.f, 0.f, 30.f ) );
+		const Vector3D l_kn = joint( -0.20f, 0.72f, Vector3D( -8.f, 2.f, 16.f ) ), r_kn = joint( 0.22f, 0.72f, Vector3D( 8.f, 2.f, 16.f ) );
+		const Vector3D l_ft = joint( -0.25f, 0.96f, Vector3D( -9.f, 0.f, 2.f ) ), r_ft = joint( 0.28f, 0.96f, Vector3D( 9.f, 0.f, 2.f ) );
 
 		const std::pair< Vector3D, Vector3D > skel_pairs[] = {
 			{ head, neck }, { neck, chest }, { chest, pelvis },
@@ -100,8 +122,8 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 			{ pelvis, r_hip }, { r_hip, r_kn }, { r_kn, r_ft },
 		};
 
-		// Draw subtle mannequin silhouette
-		{
+		// Outline figure until the agent layer is live
+		if ( !agent ) {
 			Vector2D hs{ };
 			preview_w2s( head, hs );
 			list->AddCircleFilled( ImVec2( hs.x, hs.y ), 14.f, IM_COL32( 95, 100, 115, 70 ) );
@@ -120,7 +142,7 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		player.health         = 87;
 		player.health_factor  = 0.87f;
 		player.distance       = 420.f;
-		player.weapon_def_idx = 7; // ak-47
+		player.weapon_def_idx = agent ? 40 : 7; // agent holds the ssg 08, outline = ak-47
 		player.ammo_factor    = 0.72f;
 		player.money          = 4200;
 		player.flags[ player_flag_armor ]  = true;
@@ -136,8 +158,8 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		player.box.height = box_h;
 
 		player.has_obb  = true;
-		player.obb_mins = Vector3D( -16.f, -16.f, 0.f );
-		player.obb_maxs = Vector3D( 16.f, 16.f, 72.f );
+		player.obb_mins = agent ? Vector3D( -box_w * 0.5f / 2.9f, -16.f, joint( 0.f, 1.f, { } ).z ) : Vector3D( -16.f, -16.f, 0.f );
+		player.obb_maxs = agent ? Vector3D( box_w * 0.5f / 2.9f, 16.f, joint( 0.f, 0.f, { } ).z ) : Vector3D( 16.f, 16.f, 72.f );
 		player.frame.data[ 0 ][ 0 ] = 1.f;
 		player.frame.data[ 1 ][ 1 ] = 1.f;
 		player.frame.data[ 2 ][ 2 ] = 1.f;
@@ -149,7 +171,7 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		}
 		player.has_los   = true;
 		player.los_start = head;
-		player.los_end   = Vector3D( 0.f, 36.f, 64.f );
+		player.los_end   = Vector3D( head.x, head.y + 36.f, head.z );
 
 		// Visible pass (left of split)
 		player.visible = true;

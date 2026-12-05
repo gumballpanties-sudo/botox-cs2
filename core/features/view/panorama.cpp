@@ -1,9 +1,13 @@
 #include "view.h"
 
+#include <d3d11.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <vector>
 
 /* panorama hud mods ( csgo scaleform.cpp passes ), all js run in the CSGOHud context, game thread only */
 namespace
@@ -14,6 +18,7 @@ namespace
 	void* g_panorama            = nullptr;
 	run_script_fn g_run_script = nullptr;
 	void** g_hud_global         = nullptr;
+	void** g_menu_global        = nullptr;
 	bool g_resolved             = false;
 	bool g_ready                = false;
 
@@ -36,6 +41,9 @@ namespace
 
 		if ( std::uint8_t* site = Utils::Memory::SignatureScan( "client.dll", "48 8B 05 ? ? ? ? 48 85 C0 74 71" ) )
 			g_hud_global = reinterpret_cast< void** >( Utils::Memory::RelativeAddress( site, 3, 7 ) );
+		/* same root type as the hud global ( one dispatch on [rcx+1C0h]: 2 = hud, 3 / 4 = this one ), 1.42.0.1 */
+		if ( std::uint8_t* site = Utils::Memory::SignatureScan( "client.dll", "4C 8B 05 ? ? ? ? 83 E9 02" ) )
+			g_menu_global = reinterpret_cast< void** >( Utils::Memory::RelativeAddress( site, 3, 7 ) );
 
 		if ( !g_panorama || !g_hud_global ) {
 			MESSAGE_ERROR( "[f_view] panorama: engine %p hud global %p, hud mods off", g_panorama, g_hud_global );
@@ -50,7 +58,7 @@ namespace
 			return;
 		}
 		g_ready = true;
-		MESSAGE_INFO( "[f_view] panorama: engine %p, hud global %p", g_panorama, g_hud_global );
+		MESSAGE_INFO( "[f_view] panorama: engine %p, hud global %p, main menu global %p", g_panorama, g_hud_global, g_menu_global );
 	}
 
 	void* ui_engine( )
@@ -85,6 +93,25 @@ namespace
 		return panel && *static_cast< void** >( panel ) ? panel : nullptr;
 	}
 
+	/* main menu root, lives the whole session; vtable must sit in a game image ( global not checked live by anything else ) */
+	void* menu_panel( )
+	{
+		void* const root = g_menu_global ? *g_menu_global : nullptr;
+		if ( !root )
+			return nullptr;
+		void* const panel = *reinterpret_cast< void** >( static_cast< std::uint8_t* >( root ) + 8 );
+		const void* const vtable = panel ? *static_cast< void** >( panel ) : nullptr;
+		if ( !in_module( vtable, GetModuleHandleA( "panorama.dll" ) ) && !in_module( vtable, GetModuleHandleA( "client.dll" ) ) ) {
+			static bool logged = false;
+			if ( !logged && panel ) {
+				logged = true;
+				MESSAGE_ERROR( "[f_view] panorama: main menu panel %p vtable %p not in panorama / client, esp preview main menu off", panel, vtable );
+			}
+			return nullptr;
+		}
+		return panel;
+	}
+
 	bool seh_run( void* engine, void* panel, const char* script )
 	{
 		__try {
@@ -95,18 +122,17 @@ namespace
 		}
 	}
 
-	bool run( const std::string& script )
+	bool run_on( void* panel, const char* script )
 	{
 		resolve( );
 		if ( !g_ready )
 			return false;
 
 		void* const engine = ui_engine( );
-		void* const panel  = engine ? hud_panel( ) : nullptr;
-		if ( !panel || !g_run_script )
+		if ( !engine || !panel || !g_run_script )
 			return false;
 
-		if ( !seh_run( engine, panel, script.c_str( ) ) ) {
+		if ( !seh_run( engine, panel, script ) ) {
 			MESSAGE_ERROR( "[f_view] panorama: RunScript faulted, hud mods off" );
 			g_ready = false;
 			return false;
@@ -118,6 +144,12 @@ namespace
 			MESSAGE_INFO( "[f_view] panorama: first RunScript ok ( panel %p ), look for '[f_view]' $.Msg lines in the game console", panel );
 		}
 		return true;
+	}
+
+	bool run( const std::string& script )
+	{
+		resolve( );
+		return g_ready && run_on( hud_panel( ), script.c_str( ) );
 	}
 
 	void replace( std::string& text, const char* key, const std::string& value )
@@ -498,6 +530,258 @@ namespace
 	std::vector< std::string > g_queue{ };
 }
 
+/* ---- esp preview agent: hidden MapPlayerPreviewPanel ( ZOPA model_preview.cpp ), game draws the agent into a composition layer,
+        GetResourceView hands us that layer's srv when panorama samples it ---- */
+namespace
+{
+	const char k_esp_preview_ensure[] = R"js(
+(function() { try {
+    var root = $.GetContextPanel();
+    if ( !root ) return;
+    var c = root.FindChildTraverse( 'BotoxEspPreviewRoot' );
+    var p = c && c.IsValid() ? c.FindChildTraverse( 'BotoxEspPreview' ) : null;
+    if ( !p || !p.IsValid() ) {
+        if ( c && c.IsValid() ) { try { c.DeleteAsync( 0.0 ); } catch(e) {} }
+        c = $.CreatePanel( 'Panel', root, 'BotoxEspPreviewRoot', {
+            hittest: false,
+            style: 'width: 1024px; height: 1024px; opacity: 0.01; brightness: 0.0; wash-color: #00000000; position: 0px 0px 0px; z-index: -99999;'
+        } );
+        if ( !c ) return;
+        var seq = 't_main_menu_rifle_awp_lookat';
+        p = $.CreatePanel( 'MapPlayerPreviewPanel', c, 'BotoxEspPreview', {
+            map: 'ui/buy_menu',
+            camera: 'cam_loadoutmenu_ct',
+            'require-composition-layer': true,
+            'composition-layer-texture-name': '${tex}',
+            playermodel: 'agents/models/tm_professional/tm_professional_varj.vmdl',
+            playername: 'vanity_character',
+            animgraphcharactermode: 'main-menu',
+            pose_sequence: seq,
+            player: true,
+            mouse_rotate: false,
+            sync_spawn_addons: true,
+            'transparent-background': true,
+            'pin-fov': 'vertical',
+            csm_split_plane0_distance_override: '120.0',
+            hittest: false,
+            style: 'width: 100%; height: 100%;'
+        } );
+        if ( !p ) return;
+        try { if ( p.EquipPlayerWithItem && typeof BigInt === 'function' ) p.EquipPlayerWithItem( BigInt( '0xF000000000000000' ) | BigInt( 40 ) ); } catch(e) {}
+        var replay = function() { try { if ( !p || !p.IsValid() ) return; if ( p.PlaySequence ) p.PlaySequence( seq ); $.Schedule( 8.0, replay ); } catch(e) {} };
+        var flip = false;
+        var keep = function() { try { if ( !p || !p.IsValid() ) return; flip = !flip; p.style.opacity = flip ? '1.0' : '0.999'; $.Schedule( 0.5, keep ); } catch(e) {} };
+        $.Schedule( 0.2, replay );
+        $.Schedule( 0.5, keep );
+        $.Msg( '[f_view] esp preview panel created ( ${tex} )' );
+    }
+    if ( p.SetReadyForDisplay ) p.SetReadyForDisplay( true );
+} catch(e) { $.Msg( '[f_view] esp preview ensure: ' + e ); } })();
+)js";
+
+	const char k_esp_preview_pause[] = R"js(
+(function() { try {
+    var p = $.GetContextPanel().FindChildTraverse( 'BotoxEspPreview' );
+    if ( p && p.IsValid() && p.SetReadyForDisplay ) p.SetReadyForDisplay( false );
+} catch(e) {} })();
+)js";
+
+	const char k_esp_preview_delete[] = R"js(
+(function() { try {
+    var c = $.GetContextPanel().FindChildTraverse( 'BotoxEspPreviewRoot' );
+    if ( c && c.IsValid() ) c.DeleteAsync( 0.0 );
+} catch(e) {} })();
+)js";
+
+	constexpr const char* k_esp_preview_tex[] = { "botox_esp_preview_menu", "botox_esp_preview_hud" };
+	constexpr std::uint64_t k_esp_preview_want_ms  = 400;
+	constexpr std::uint64_t k_esp_preview_fresh_ms = 2000;
+
+	/* render thread stamps it every frame the preview window draws */
+	std::atomic< std::uint64_t > g_esp_preview_wanted{ 0 };
+	/* game thread: 0 = main menu root, 1 = hud root; hook takes only the live root's layer so a second panel can't flip-flop */
+	std::atomic< int > g_esp_preview_root_kind{ 0 };
+	std::atomic< std::uint64_t > g_esp_preview_seen{ 0 };
+
+	/* game thread */
+	struct esp_preview_state_t {
+		void* m_root          = nullptr;
+		std::uint64_t m_next  = 0;
+		bool m_shown          = false;
+		bool m_cleaned        = false;
+	} g_esp_preview{ };
+
+	/* srv refs we own; replaced views retire ( render thread may still have them in this frame's draw data ), freed on unload */
+	std::mutex g_esp_srv_lock;
+	ID3D11ShaderResourceView* g_esp_srv = nullptr;
+	std::vector< ID3D11ShaderResourceView* > g_esp_srv_retired{ };
+	bool g_esp_srv_dead = false;
+
+	/* rendersystemdx11 CTextureManagerDx11::GetResourceView ( this, handle, dimension, srgb, parameter name ), 1.42.0.1 0x1800187c0;
+	   handle[0] = texture data ( +0x10 linear srv, +0x18 srgb srv ), *handle[1] = texture name */
+	using get_resource_view_fn = ID3D11ShaderResourceView*( __fastcall* )( void*, void**, char, char, const char* );
+	get_resource_view_fn o_get_resource_view = nullptr;
+
+	bool seh_preview_view( void** handle, const char* wanted, ID3D11ShaderResourceView*& view )
+	{
+		__try {
+			const char* const* const name_slot = static_cast< const char* const* >( handle[ 1 ] );
+			const char* const name             = name_slot ? *name_slot : nullptr;
+			if ( !name || !std::strstr( name, wanted ) )
+				return false;
+			/* original's residency gate ( handle+0x20 > 0 ) before handle[0]: torn-down layer keeps a stale data pointer */
+			if ( *reinterpret_cast< const int* >( reinterpret_cast< const std::uint8_t* >( handle ) + 0x20 ) <= 0 )
+				return false;
+			const auto* const data = static_cast< const std::uint8_t* >( handle[ 0 ] );
+			view = data ? *reinterpret_cast< ID3D11ShaderResourceView* const* >( data + 0x10 ) : nullptr;
+			return true;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+
+	void esp_preview_store( ID3D11ShaderResourceView* view )
+	{
+		g_esp_preview_seen.store( GetTickCount64( ), std::memory_order_relaxed );
+		{
+			std::lock_guard lock( g_esp_srv_lock );
+			if ( g_esp_srv_dead || view == g_esp_srv )
+				return;
+			view->AddRef( );
+			if ( g_esp_srv )
+				g_esp_srv_retired.push_back( g_esp_srv );
+			g_esp_srv = view;
+			while ( g_esp_srv_retired.size( ) > 64 ) {
+				g_esp_srv_retired.front( )->Release( );
+				g_esp_srv_retired.erase( g_esp_srv_retired.begin( ) );
+			}
+		}
+
+		/* a flip-flop between two matching layers would log every call */
+		static std::atomic< int > s_logged{ 0 };
+		if ( s_logged.fetch_add( 1 ) >= 8 )
+			return;
+		D3D11_TEXTURE2D_DESC desc{ };
+		ID3D11Resource* resource = nullptr;
+		view->GetResource( &resource );
+		if ( resource ) {
+			ID3D11Texture2D* texture = nullptr;
+			if ( SUCCEEDED( resource->QueryInterface( __uuidof( ID3D11Texture2D ), reinterpret_cast< void** >( &texture ) ) ) && texture ) {
+				texture->GetDesc( &desc );
+				texture->Release( );
+			}
+			resource->Release( );
+		}
+		MESSAGE_INFO( "[f_view] esp preview: agent layer srv %p %ux%u fmt %d ( %s )", view, desc.Width, desc.Height, static_cast< int >( desc.Format ),
+		              k_esp_preview_tex[ g_esp_preview_root_kind.load( ) ] );
+	}
+
+	ID3D11ShaderResourceView* __fastcall hk_get_resource_view( void* manager, void** handle, const char dimension, const char srgb, const char* parameter )
+	{
+		ID3D11ShaderResourceView* const srv = o_get_resource_view( manager, handle, dimension, srgb, parameter );
+		if ( !srv || !handle || g_ctx.m_unloading ||
+		     GetTickCount64( ) - g_esp_preview_wanted.load( std::memory_order_relaxed ) > k_esp_preview_want_ms )
+			return srv;
+
+		ID3D11ShaderResourceView* view = nullptr;
+		if ( !seh_preview_view( handle, k_esp_preview_tex[ g_esp_preview_root_kind.load( std::memory_order_relaxed ) ], view ) )
+			return srv;
+		esp_preview_store( view ? view : srv );
+		return srv;
+	}
+
+	/* game thread, every paint ( main menu too ) */
+	void esp_preview_frame( const bool off )
+	{
+		resolve( );
+		if ( !g_ready )
+			return;
+
+		const bool in_game = Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( );
+
+		if ( off ) {
+			if ( !g_esp_preview.m_cleaned ) {
+				g_esp_preview.m_cleaned = true;
+				if ( void* const menu = menu_panel( ) )
+					run_on( menu, k_esp_preview_delete );
+				if ( void* const hud = in_game ? hud_panel( ) : nullptr )
+					run_on( hud, k_esp_preview_delete );
+			}
+			return;
+		}
+
+		void* const root          = in_game ? hud_panel( ) : menu_panel( );
+		const std::uint64_t now   = GetTickCount64( );
+		const bool wanted         = now - g_esp_preview_wanted.load( std::memory_order_relaxed ) < k_esp_preview_want_ms;
+
+		if ( !wanted || !root ) {
+			if ( g_esp_preview.m_shown && root && root == g_esp_preview.m_root )
+				run_on( root, k_esp_preview_pause );
+			g_esp_preview.m_shown = false;
+			return;
+		}
+
+		const bool root_changed = root != g_esp_preview.m_root;
+		if ( !root_changed && g_esp_preview.m_shown && now < g_esp_preview.m_next )
+			return;
+
+		/* esc menu in game is the main menu root: park its copy so only the hud one renders */
+		if ( root_changed && in_game )
+			if ( void* const menu = menu_panel( ) )
+				run_on( menu, k_esp_preview_pause );
+
+		g_esp_preview_root_kind.store( in_game ? 1 : 0 );
+		std::string js = k_esp_preview_ensure;
+		replace( js, "${tex}", k_esp_preview_tex[ in_game ? 1 : 0 ] );
+		const bool ok = run_on( root, js.c_str( ) );
+		if ( root_changed )
+			MESSAGE_INFO( "[f_view] esp preview: ensure on %s root %p %s", in_game ? "hud" : "main menu", root, ok ? "ok" : "FAILED" );
+
+		g_esp_preview.m_root  = root;
+		g_esp_preview.m_shown = ok;
+		g_esp_preview.m_next  = now + 2000;
+	}
+}
+
+void n_view::esp_preview_setup( )
+{
+	/* unique: GetResourceViewForMipLevel ( +0x540 ) shares the prologue, splits at cmp r8b,-1 ( mip one loads r9 first ) */
+	if ( !HooksManager::CreateHook( "f_view GetResourceView", "rendersystemdx11.dll",
+	                                "48 89 5C 24 ? 48 89 74 24 ? 48 89 7C 24 ? 48 89 4C 24 ? 55 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? "
+	                                "33 FF 4D 0F BE F8 89 7D ? 45 0F B6 E1 4C 8B 2D ? ? ? ? 48 8B DA 48 85 D2 0F 84 ? ? ? ? 8B 42 20 85 C0 7E ? 4C 8B 32 "
+	                                "4D 85 F6 75 ? 48 85 D2 0F 84 ? ? ? ? 48 8D 35 ? ? ? ? 48 89 7D ? 48 8B D6 48 8D 4D ? FF 15 ? ? ? ? 48 8B 43 08 "
+	                                "48 8D 4C 24 ? 89 7C 24 ? 48 89 7C 24 ? C7 44 24 ? C8 00 00 C0 48 89 7D ? 48 89 7D ? 48 85 C0 0F 85 ? ? ? ? "
+	                                "E8 ? ? ? ? E9 ? ? ? ? 41 80 FF FF",
+	                                false, &o_get_resource_view, reinterpret_cast< void* >( hk_get_resource_view ) ) )
+		MESSAGE_ERROR( "[f_view] esp preview: GetResourceView hook failed, preview keeps the outline figure" );
+}
+
+/* render thread ( menu ): marks the preview wanted, nullptr until the agent layer is live */
+ID3D11ShaderResourceView* n_view::esp_preview_texture( )
+{
+	const std::uint64_t now = GetTickCount64( );
+	g_esp_preview_wanted.store( now, std::memory_order_relaxed );
+	if ( now - g_esp_preview_seen.load( std::memory_order_relaxed ) > k_esp_preview_fresh_ms )
+		return nullptr;
+	std::lock_guard lock( g_esp_srv_lock );
+	return g_esp_srv_dead ? nullptr : g_esp_srv;
+}
+
+/* render thread while unloading: last reader of the srvs is this thread, so freeing here can't pull one out of queued draw data */
+void n_view::esp_preview_release( )
+{
+	std::lock_guard lock( g_esp_srv_lock );
+	if ( g_esp_srv_dead )
+		return;
+	g_esp_srv_dead = true;
+	if ( g_esp_srv )
+		g_esp_srv->Release( );
+	g_esp_srv = nullptr;
+	for ( ID3D11ShaderResourceView* const view : g_esp_srv_retired )
+		view->Release( );
+	g_esp_srv_retired.clear( );
+}
+
 /* any thread ( menu = render thread ): panorama is game thread only, queued for the next panorama_frame */
 void n_view::run_hud_script( const char* script )
 {
@@ -549,6 +833,7 @@ void n_view::panorama_frame( )
 		keep_killfeed( off );
 		hud_aspect( off );
 	}
+	esp_preview_frame( off );
 
 	if ( off )
 		g_restored = true;

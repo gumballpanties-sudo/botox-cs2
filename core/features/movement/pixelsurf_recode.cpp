@@ -918,6 +918,8 @@ namespace
 		float GradY = 0.f;
 		float TopX = 0.f;
 		float TopY = 0.f;
+		float WallX = 0.f;   // out of the side, for the gradient along it
+		float WallY = 0.f;
 	};
 
 	float GapTo(const Search& search, const Rim& edge, const Vector3D& origin)
@@ -925,12 +927,22 @@ namespace
 		return origin.x * search.NormalX + origin.y * search.NormalY - edge.Support - edge.Face;
 	}
 
+	// the gradient along the side only: the edge is where the side meets the top, a tilt across the wall does not move it
+	void AlongGrad(const Rim& edge, float& gx, float& gy)
+	{
+		const float across = edge.GradX * edge.WallX + edge.GradY * edge.WallY;
+		gx = edge.GradX - across * edge.WallX;
+		gy = edge.GradY - across * edge.WallY;
+	}
+
 	// the top under the hull's uphill corner (level: Top)
 	float TopAt(const Rim& edge, const Vector3D& origin)
 	{
-		const float ux = edge.GradX > 0.f ? 16.f : edge.GradX < 0.f ? -16.f : 0.f;
-		const float uy = edge.GradY > 0.f ? 16.f : edge.GradY < 0.f ? -16.f : 0.f;
-		return edge.Top + edge.GradX * (origin.x + ux - edge.TopX) + edge.GradY * (origin.y + uy - edge.TopY);
+		float gx, gy;
+		AlongGrad(edge, gx, gy);
+		const float ux = gx > 0.f ? 16.f : gx < 0.f ? -16.f : 0.f;
+		const float uy = gy > 0.f ? 16.f : gy < 0.f ? -16.f : 0.f;
+		return edge.Top + gx * (origin.x + ux - edge.TopX) + gy * (origin.y + uy - edge.TopY);
 	}
 
 	float EdgeVz(const Rim& edge, const AirModel::Player& player)
@@ -944,6 +956,8 @@ namespace
 		const float nx = search.NormalX, ny = search.NormalY;
 		const float box = (std::fabs(nx) + std::fabs(ny)) * 0.125f;
 		edge.Support = std::fabs(nx) * 16.f + std::fabs(ny) * 16.f;
+		edge.WallX = nx;
+		edge.WallY = ny;
 
 		// where the hull is nearest to it: a corner, or the middle of a side
 		const float cx = std::fabs(nx) > 0.001f ? (nx > 0.f ? -16.f : 16.f) : 0.f;
@@ -981,7 +995,8 @@ namespace
 		// A ramp not measured yet: LedgeZ came from a floor probe off to a side, on a slope units off the edge under the hull (lab
 		// 12-05: 1481 face and 930 top misses on 60 nuke ramps). Lower faces and a wide top only when the level way found nothing, and
 		// only a sloped top is taken from them.
-		const bool unknown = search.GradX == 0.f && search.GradY == 0.f;
+		// (not on a ride: a level one's seam keeps its last measure, a floor tilted beside it must not take over)
+		const bool unknown = search.GradX == 0.f && search.GradY == 0.f && State.Held < 1;
 		bool searched = false;
 		if (!findFace(0.f))
 		{
@@ -1589,6 +1604,8 @@ namespace
 			edge.GradY = lastEdge.GradY;
 			edge.TopX = lastEdge.TopX;
 			edge.TopY = lastEdge.TopY;
+			edge.WallX = lastEdge.WallX;
+			edge.WallY = lastEdge.WallY;
 			++kept;
 			if (Every(KeptLog, 250))
 				MESSAGE_INFO("[ps] ride cmd %d: side / top not measured, the last one kept (%d in a row, gap %.4f)", State.Held, kept, search.Gap);
@@ -1603,7 +1620,11 @@ namespace
 		search.GradY = edge.GradY;
 		// a ramp's LedgeZ from its measured edge from now on (the floor probe's is units off on a slope)
 		if (edge.GradX != 0.f || edge.GradY != 0.f)
-			search.LedgeZ = TopAt(edge, search.Origin) - CornerLift(edge.GradX, edge.GradY) + SKIN;
+		{
+			float gx, gy;
+			AlongGrad(edge, gx, gy);
+			search.LedgeZ = TopAt(edge, search.Origin) - CornerLift(gx, gy) + SKIN;
+		}
 
 		const uintptr_t pawn = reinterpret_cast<uintptr_t>(search.Pawn);
 		AirModel::Build(pawn, search.Services, edge.Air);
@@ -1923,9 +1944,7 @@ namespace MovementInternal
 		if (flags & FL_ONGROUND)
 			return Reset("on the ground");
 		// Mori: arrival steering may start while rising over a reachable ledge (only the edge's own steering then, solace's waits)
-		// (up a ramp the ride's own rise is the slope's)
-		const bool rising = (State.Locked ? SlopeVz(State.GradX, State.GradY, search.Velocity) : search.Velocity.z) > 0.f;
-		if (rising && !Steering)
+		if (search.Velocity.z > 0.f && !Steering)
 			return Reset("going up");
 
 		PlayerHull(pawn, search.Services, search.Mins, search.Maxs);
@@ -1938,6 +1957,8 @@ namespace MovementInternal
 		FindLedge(search);
 		if (!search.Found)
 			return Reset("no ledge");
+		// (up a ramp being ridden the rise is the slope's: its gradient is only there on the locked one)
+		const bool rising = SlopeVz(search.GradX, search.GradY, search.Velocity) > 0.f;
 
 		const bool same = State.Locked && search.NormalX * State.NormalX + search.NormalY * State.NormalY > 0.96f && std::fabs(search.LedgeZ - StateLedgeAt(search.Origin)) <= 2.f;
 		if (!same)

@@ -1423,6 +1423,8 @@ void CTextureBug::SolveCommand(CUserCmd* pUserCmd,bool bTextureBug,bool bAirStuc
 				auto wall=ProbeWall(*next,next->m_vecOrigin,dir,next->m_flMidHeight,Ctx.m_flReach);
 				if(!wall.m_bFound&&!host().operation_failed&&!host().fault)
 					wall=LumiaUpperWall(*next,next->m_vecOrigin,dir,Ctx.m_flReach);
+				if(!wall.m_bFound&&!host().operation_failed&&!host().fault)
+					wall=LumiaLowerWall(*next,next->m_vecOrigin,dir,Ctx.m_flReach);
 				if(wall.m_bFound)crouch.geometry=true;
 				return wall;
 			}
@@ -1431,6 +1433,8 @@ void CTextureBug::SolveCommand(CUserCmd* pUserCmd,bool bTextureBug,bool bAirStuc
 		auto wall=ProbeWall(Ctx,Ctx.m_vecOrigin,dir,Ctx.m_flMidHeight,Ctx.m_flReach);
 		if(!wall.m_bFound&&!host().operation_failed&&!host().fault)
 			wall=LumiaUpperWall(Ctx,Ctx.m_vecOrigin,dir,Ctx.m_flReach);
+		if(!wall.m_bFound&&!host().operation_failed&&!host().fault)
+			wall=LumiaLowerWall(Ctx,Ctx.m_vecOrigin,dir,Ctx.m_flReach);
 		return wall;
 	};
 
