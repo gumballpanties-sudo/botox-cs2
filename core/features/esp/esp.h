@@ -108,5 +108,18 @@ namespace n_esp
 	void push_ring_arrow( std::vector< esp_draw_cmd_t >& out, ImVec2 pos, float dir_x, float dir_y, float width, float height, std::uint32_t col );
 
 	void draw_player( const esp_player_t& player, const std::function< bool( const Vector3D&, Vector2D& ) >& w2s, std::vector< esp_draw_cmd_t >& out );
+
+	// menu esp preview agent ( hidden MapPlayerPreviewPanel's C_CSGO_PreviewPlayer + its camera ), game thread snapshot
+	struct preview_agent_t {
+		Vector3D cam_origin{ }, cam_forward{ }, cam_right{ }, cam_up{ };
+		float tan_half_fov = 0.f;
+		Vector3D head{ }, forward{ };
+		Matrix3x4_t frame{ };
+		std::vector< esp_skeleton_edge_t > edges = { };
+	};
+	bool preview_agent( preview_agent_t& out ); // false = no fresh snapshot
+	std::uint32_t preview_twin_serial( );        // bumps when an occluded twin gets paired ( panorama.cpp resyncs both anims )
+	std::uint32_t preview_paired_gen( );      // panel generation whose visible agent is paired, 0 = none ( panorama.cpp gates the twin )
 	void render_commands( ImDrawList* list, const std::vector< esp_draw_cmd_t >& cmds );
+	void reapply_glow( void* glow_property ); // DrawGlow hook, after original
 }

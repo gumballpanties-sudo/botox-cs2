@@ -1,6 +1,8 @@
 #define NOMINMAX
 #include "esp.h"
 #include "esp_weapons.h"
+#include "../materials/materials.h"
+#include "../view/view.h"
 #include "../../cache/cache.h"
 #include "../../config/variables.h"
 #include "../../menu/menu.h"
@@ -15,6 +17,7 @@
 
 #include <Windows.h>
 #include <algorithm>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -32,6 +35,14 @@ namespace
 		float alpha           = 0.f;
 	};
 	std::unordered_map< int, player_anim_state_t > g_player_anim;
+
+	struct glow_state_t {
+		bool enable        = false;
+		std::uint32_t rgba = 0;
+	};
+	// keyed by CGlowProperty*; next = built this paint, live = re-applied in the DrawGlow hook ( game resets glow mid-frame )
+	std::mutex g_glow_mutex;
+	std::unordered_map< std::uint8_t*, glow_state_t > g_glow_next, g_glow_live;
 
 	float now_seconds( )
 	{
@@ -88,6 +99,29 @@ namespace
 		*reinterpret_cast< T* >( reinterpret_cast< std::uintptr_t >( base ) + off ) = value;
 	}
 
+	struct glow_offsets_t {
+		std::uint32_t glow, type, color, glowing;
+	};
+	const glow_offsets_t& glow_offsets( )
+	{
+		static const glow_offsets_t o{ SchemaManager::GetOffset( "C_BaseModelEntity", "m_Glow" ), SchemaManager::GetOffset( "CGlowProperty", "m_iGlowType" ),
+		                               SchemaManager::GetOffset( "CGlowProperty", "m_glowColorOverride" ), SchemaManager::GetOffset( "CGlowProperty", "m_bGlowing" ) };
+		return o;
+	}
+
+	// true = game had changed our values since last write
+	bool seh_glow_differs( std::uint8_t* glow, const std::uint32_t color_off, const std::uint32_t glowing_off, const bool enable, const std::uint32_t rgba )
+	{
+		__try {
+			const bool on = *reinterpret_cast< bool* >( glow + glowing_off );
+			if ( on != enable )
+				return true;
+			return enable && *reinterpret_cast< std::uint32_t* >( glow + color_off ) != rgba;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+
 	void seh_write_glow( std::uint8_t* glow, const std::uint32_t type_off, const std::uint32_t color_off, const std::uint32_t glowing_off,
 	                     const bool enable, const std::uint32_t rgba )
 	{
@@ -108,18 +142,30 @@ namespace
 	{
 		if ( !entity )
 			return;
-		static const std::uint32_t glow_off    = SchemaManager::GetOffset( "C_BaseModelEntity", "m_Glow" );
-		static const std::uint32_t type_off    = SchemaManager::GetOffset( "CGlowProperty", "m_iGlowType" );
-		static const std::uint32_t color_off   = SchemaManager::GetOffset( "CGlowProperty", "m_glowColorOverride" );
-		static const std::uint32_t glowing_off = SchemaManager::GetOffset( "CGlowProperty", "m_bGlowing" );
-		if ( !glow_off || !color_off || !glowing_off )
+		const glow_offsets_t& o = glow_offsets( );
+		if ( !o.glow || !o.color || !o.glowing )
 			return;
 
-		auto* glow           = reinterpret_cast< std::uint8_t* >( entity ) + glow_off;
+		auto* glow           = reinterpret_cast< std::uint8_t* >( entity ) + o.glow;
 		const std::uint8_t a = static_cast< std::uint8_t >( std::clamp( col[ 3 ] * alpha_scale, 0.f, 255.f ) );
 		const std::uint32_t rgba = static_cast< std::uint32_t >( col[ 0 ] ) | ( static_cast< std::uint32_t >( col[ 1 ] ) << 8 ) |
 		                           ( static_cast< std::uint32_t >( col[ 2 ] ) << 16 ) | ( static_cast< std::uint32_t >( a ) << 24 );
-		seh_write_glow( glow, type_off, color_off, glowing_off, enable, rgba );
+		seh_write_glow( glow, o.type, o.color, o.glowing, enable, rgba );
+		g_glow_next[ glow ] = { enable, rgba };
+	}
+
+	void publish_glow( )
+	{
+		std::lock_guard lock( g_glow_mutex );
+		g_glow_live.swap( g_glow_next );
+		g_glow_next.clear( );
+	}
+
+	void clear_glow( )
+	{
+		std::lock_guard lock( g_glow_mutex );
+		g_glow_live.clear( );
+		g_glow_next.clear( );
 	}
 
 	void angle_vectors( const Vector3D& angles, Vector3D* forward )
@@ -170,6 +216,29 @@ namespace
 		}
 	}
 
+	constexpr std::pair< int, int > k_bone_pairs[] = {
+		{ BONE_HEAD_0, BONE_NECK_0 },
+		{ BONE_NECK_0, BONE_SPINE_3 },
+		{ BONE_SPINE_3, BONE_SPINE_2 },
+		{ BONE_SPINE_2, BONE_SPINE_1 },
+		{ BONE_SPINE_1, BONE_SPINE_0 },
+		{ BONE_SPINE_0, BONE_PELVIS },
+		{ BONE_SPINE_3, BONE_CLAVICLE_L },
+		{ BONE_CLAVICLE_L, BONE_ARM_UPPER_L },
+		{ BONE_ARM_UPPER_L, BONE_ARM_LOWER_L },
+		{ BONE_ARM_LOWER_L, BONE_HAND_L },
+		{ BONE_SPINE_3, BONE_CLAVICLE_R },
+		{ BONE_CLAVICLE_R, BONE_ARM_UPPER_R },
+		{ BONE_ARM_UPPER_R, BONE_ARM_LOWER_R },
+		{ BONE_ARM_LOWER_R, BONE_HAND_R },
+		{ BONE_PELVIS, BONE_LEG_UPPER_L },
+		{ BONE_LEG_UPPER_L, BONE_LEG_LOWER_L },
+		{ BONE_LEG_LOWER_L, BONE_ANKLE_L },
+		{ BONE_PELVIS, BONE_LEG_UPPER_R },
+		{ BONE_LEG_UPPER_R, BONE_LEG_LOWER_R },
+		{ BONE_LEG_LOWER_R, BONE_ANKLE_R },
+	};
+
 	bool safe_read_bones( C_CSPlayerPawn* pawn, std::vector< n_esp::esp_skeleton_edge_t >& edges, Vector3D& out_head )
 	{
 		if ( !pawn )
@@ -183,29 +252,6 @@ namespace
 				return false;
 
 			out_head = bones[ BONE_HEAD_0 ].position;
-
-			static constexpr std::pair< int, int > k_bone_pairs[] = {
-				{ BONE_HEAD_0, BONE_NECK_0 },
-				{ BONE_NECK_0, BONE_SPINE_3 },
-				{ BONE_SPINE_3, BONE_SPINE_2 },
-				{ BONE_SPINE_2, BONE_SPINE_1 },
-				{ BONE_SPINE_1, BONE_SPINE_0 },
-				{ BONE_SPINE_0, BONE_PELVIS },
-				{ BONE_SPINE_3, BONE_CLAVICLE_L },
-				{ BONE_CLAVICLE_L, BONE_ARM_UPPER_L },
-				{ BONE_ARM_UPPER_L, BONE_ARM_LOWER_L },
-				{ BONE_ARM_LOWER_L, BONE_HAND_L },
-				{ BONE_SPINE_3, BONE_CLAVICLE_R },
-				{ BONE_CLAVICLE_R, BONE_ARM_UPPER_R },
-				{ BONE_ARM_UPPER_R, BONE_ARM_LOWER_R },
-				{ BONE_ARM_LOWER_R, BONE_HAND_R },
-				{ BONE_PELVIS, BONE_LEG_UPPER_L },
-				{ BONE_LEG_UPPER_L, BONE_LEG_LOWER_L },
-				{ BONE_LEG_LOWER_L, BONE_ANKLE_L },
-				{ BONE_PELVIS, BONE_LEG_UPPER_R },
-				{ BONE_LEG_UPPER_R, BONE_LEG_LOWER_R },
-				{ BONE_LEG_LOWER_R, BONE_ANKLE_R },
-			};
 
 			edges.reserve( std::size( k_bone_pairs ) );
 			for ( const auto& [ c, p ] : k_bone_pairs ) {
@@ -225,6 +271,298 @@ namespace
 	bool w2s_live( const Vector3D& world, Vector2D& screen )
 	{
 		return Math::WorldToScreen( world, screen );
+	}
+
+	/* ---- menu esp preview: our hidden MapPlayerPreviewPanel ( panorama.cpp ) spawns a C_CSGO_PreviewPlayer ( varj ) and the
+	        ui/buy_menu camera cam_loadoutmenu_ct into the client entity list. bones + camera snapshot = esp lands on the agent ---- */
+	constexpr char k_preview_model[]  = "tm_professional_varj";
+	constexpr char k_preview_camera[] = "cam_loadoutmenu_ct";
+
+	struct preview_offsets_t {
+		std::uint32_t identity = 0, name = 0, node = 0, model_state = 0, model_name = 0, abs_origin = 0, abs_rotation = 0, fov = 0, vfov = 0;
+	};
+
+	struct preview_node_t {
+		Vector3D origin{ }, angles{ };
+		Vector3D bones[ BONE_ANKLE_R + 1 ]{ };
+	};
+
+	std::mutex g_preview_mutex;
+	n_esp::preview_agent_t g_preview{ };
+	std::uint64_t g_preview_stamp = 0;
+
+	const preview_offsets_t* preview_offsets( )
+	{
+		static preview_offsets_t o{ };
+		static int state = 0; // 0 = unresolved, 1 = ok, 2 = missing
+		if ( state == 0 ) {
+			o.identity     = SchemaManager::FindOffsetIn( "CEntityInstance", "m_pEntity" );
+			o.name         = SchemaManager::FindOffsetIn( "CEntityIdentity", "m_name" );
+			o.node         = SchemaManager::FindOffsetIn( "C_BaseEntity", "m_pGameSceneNode" );
+			o.model_state  = SchemaManager::FindOffsetIn( "CSkeletonInstance", "m_modelState" );
+			o.model_name   = SchemaManager::FindOffsetIn( "CModelState", "m_ModelName" );
+			o.abs_origin   = SchemaManager::FindOffsetIn( "CGameSceneNode", "m_vecAbsOrigin" );
+			o.abs_rotation = SchemaManager::FindOffsetIn( "CGameSceneNode", "m_angAbsRotation" );
+			o.fov          = SchemaManager::FindOffsetIn( "C_PointCamera", "m_FOV" );
+			o.vfov         = SchemaManager::FindOffsetIn( "C_PointCameraVFOV", "m_flVerticalFOV" );
+			const bool ok  = o.identity && o.name && o.node && o.model_state && o.model_name && o.abs_origin && o.abs_rotation && o.fov;
+			state          = ok ? 1 : 2;
+			if ( !ok )
+				MESSAGE_ERROR( "[esp] preview: schema missing ( identity %u name %u node %u state %u model %u origin %u rot %u fov %u ), esp stays on the outline pose",
+				               o.identity, o.name, o.node, o.model_state, o.model_name, o.abs_origin, o.abs_rotation, o.fov );
+		}
+		return state == 1 ? &o : nullptr;
+	}
+
+	// *( *( base + ptr_off ) + str_off ) as a c string
+	bool seh_read_name( const std::uintptr_t base, const std::uint32_t ptr_off, const std::uint32_t str_off, char* out, const std::size_t size )
+	{
+		out[ 0 ] = 0;
+		__try {
+			const std::uintptr_t holder = *reinterpret_cast< const std::uintptr_t* >( base + ptr_off );
+			if ( !holder )
+				return false;
+			const char* const str = *reinterpret_cast< const char* const* >( holder + str_off );
+			if ( !str )
+				return false;
+			std::size_t i = 0;
+			for ( ; i + 1 < size && str[ i ]; ++i )
+				out[ i ] = str[ i ];
+			out[ i ] = 0;
+			return i > 0;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			out[ 0 ] = 0;
+			return false;
+		}
+	}
+
+	float seh_read_float( const std::uintptr_t where )
+	{
+		__try {
+			return *reinterpret_cast< const float* >( where );
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return 0.f;
+		}
+	}
+
+	bool seh_read_node( const std::uintptr_t entity, const preview_offsets_t& o, preview_node_t& out, const bool bones )
+	{
+		__try {
+			const std::uintptr_t node = *reinterpret_cast< const std::uintptr_t* >( entity + o.node );
+			if ( !node )
+				return false;
+			out.origin = *reinterpret_cast< const Vector3D* >( node + o.abs_origin );
+			out.angles = *reinterpret_cast< const Vector3D* >( node + o.abs_rotation );
+			if ( !bones )
+				return true;
+			const CBoneData* const data = reinterpret_cast< CGameSceneNode* >( node )->GetModelState( ).GetBoneData;
+			if ( !data )
+				return false;
+			for ( int i = 0; i <= BONE_ANKLE_R; ++i )
+				out.bones[ i ] = data[ i ].position;
+			return true;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+
+	/* which agent is which panel's ( panorama.cpp ): the twin panel spawns only after vis is paired, so the next new agent = occ.
+	   stale = agents alive when the panel set was rebuilt ( old root's copy, a menu vanity varj ), never paired */
+	struct preview_pair_t {
+		std::uintptr_t vis = 0, occ = 0;
+		std::uint32_t gen  = 0;
+		std::uintptr_t stale[ 8 ]{ };
+		int n_stale = 0;
+	} g_pair{ };
+	std::atomic< std::uint32_t > g_paired_gen{ 0 };
+	std::atomic< std::uint32_t > g_twin_serial{ 0 }; // +1 each time a twin gets paired
+
+	bool holds_entity( const std::uintptr_t* list, const int n, const std::uintptr_t entity )
+	{
+		for ( int i = 0; i < n; ++i )
+			if ( list[ i ] == entity )
+				return true;
+		return false;
+	}
+
+	void pair_preview_agents( const std::uintptr_t* agents, const int n_agents )
+	{
+		const std::uint32_t gen = n_view::esp_preview_generation( );
+		if ( gen != g_pair.gen ) {
+			g_pair     = { };
+			g_pair.gen = gen;
+			for ( int a = 0; a < n_agents; ++a )
+				g_pair.stale[ g_pair.n_stale++ ] = agents[ a ];
+		}
+		int keep = 0;
+		for ( int i = 0; i < g_pair.n_stale; ++i )
+			if ( holds_entity( agents, n_agents, g_pair.stale[ i ] ) )
+				g_pair.stale[ keep++ ] = g_pair.stale[ i ];
+		g_pair.n_stale = keep;
+		if ( !holds_entity( agents, n_agents, g_pair.vis ) )
+			g_pair.vis = 0;
+		if ( !holds_entity( agents, n_agents, g_pair.occ ) )
+			g_pair.occ = 0;
+
+		const std::uintptr_t was_vis = g_pair.vis, was_occ = g_pair.occ;
+		for ( int a = 0; a < n_agents; ++a ) {
+			const std::uintptr_t agent = agents[ a ];
+			if ( agent == g_pair.vis || agent == g_pair.occ || holds_entity( g_pair.stale, g_pair.n_stale, agent ) )
+				continue;
+			if ( !g_pair.vis )
+				g_pair.vis = agent;
+			else if ( !g_pair.occ )
+				g_pair.occ = agent;
+		}
+		g_paired_gen.store( g_pair.vis ? gen : 0, std::memory_order_relaxed );
+		if ( g_pair.occ && g_pair.occ != was_occ )
+			g_twin_serial.fetch_add( 1, std::memory_order_relaxed );
+		if ( g_pair.vis != was_vis || g_pair.occ != was_occ )
+			MESSAGE_INFO( "[esp] preview pair gen %u: vis %p occ %p ( agents %d stale %d )", gen, reinterpret_cast< void* >( g_pair.vis ),
+			              reinterpret_cast< void* >( g_pair.occ ), n_agents, g_pair.n_stale );
+	}
+
+	float glow_pulse_alpha( )
+	{
+		if ( !GET_VARIABLE( g_variables.m_glow_pulse, bool ) )
+			return 1.f;
+		const float spd   = GET_VARIABLE( g_variables.m_glow_pulse_speed, float );
+		const float min_p = GET_VARIABLE( g_variables.m_glow_pulse_min, float ) / 100.f;
+		const float t     = 0.5f + 0.5f * std::sin( now_seconds( ) * spd * 6.2831853f );
+		return min_p + ( 1.f - min_p ) * t;
+	}
+
+	// game thread, menu open only: find our agent + the camera nearest it, publish for the render thread
+	void update_preview( )
+	{
+		if ( !g_menu.m_opened ) {
+			n_materials::chams_set_preview( -1, -1 );
+			return;
+		}
+		const preview_offsets_t* const o = preview_offsets( );
+		if ( !o )
+			return;
+
+		struct camera_t {
+			std::uintptr_t entity;
+			Vector3D origin, angles;
+			float fov;
+		};
+		camera_t cameras[ 8 ]{ };
+		std::uintptr_t agents[ 8 ]{ };
+		Vector3D agent_origins[ 8 ]{ };
+		int n_cameras = 0, n_agents = 0;
+		char name[ 128 ];
+
+		for ( const auto& entry : Cache::GetEntitiesFromCache( ) ) {
+			if ( !entry.pBaseEntity )
+				continue;
+			const CSchemaClassBinding* const binding = entry.pBaseEntity->GetSchemaClassBinding( );
+			const char* const cls                    = binding ? binding->szName : nullptr;
+			if ( !cls )
+				continue;
+			const auto entity = reinterpret_cast< std::uintptr_t >( entry.pBaseEntity );
+			preview_node_t node{ };
+
+			if ( n_cameras < 8 && std::strncmp( cls, "C_PointCamera", 13 ) == 0 ) {
+				if ( !seh_read_name( entity, o->identity, o->name, name, sizeof( name ) ) || std::strcmp( name, k_preview_camera ) != 0 )
+					continue;
+				if ( !seh_read_node( entity, *o, node, false ) )
+					continue;
+				float fov = seh_read_float( entity + o->fov );
+				if ( o->vfov && std::strcmp( cls, "C_PointCameraVFOV" ) == 0 ) {
+					const float vertical = seh_read_float( entity + o->vfov );
+					if ( vertical > 1.f )
+						fov = vertical;
+				}
+				cameras[ n_cameras++ ] = { entity, node.origin, node.angles, fov };
+			} else if ( n_agents < 8 && std::strncmp( cls, "C_CSGO_PreviewPlayer", 20 ) == 0 ) {
+				if ( !seh_read_name( entity, o->node, o->model_state + o->model_name, name, sizeof( name ) ) ||
+				     !std::strstr( name, k_preview_model ) )
+					continue;
+				if ( !seh_read_node( entity, *o, node, false ) )
+					continue;
+				agent_origins[ n_agents ] = node.origin;
+				agents[ n_agents++ ]      = entity;
+			}
+		}
+
+		pair_preview_agents( agents, n_agents );
+		const auto index_of = [ ]( const std::uintptr_t entity ) {
+			return entity ? EntitySystem::GetEntityIndex( reinterpret_cast< C_BaseEntity* >( entity ) ) : -1;
+		};
+		n_materials::chams_set_preview( index_of( g_pair.vis ), index_of( g_pair.occ ) );
+
+		/* glow on the pair: visible colour left of the split, occluded colour on the twin */
+		const bool glow_on     = GET_VARIABLE( g_variables.m_glow_enable, bool );
+		const float glow_alpha = glow_on ? glow_pulse_alpha( ) : 0.f;
+		apply_glow( reinterpret_cast< C_BaseEntity* >( g_pair.vis ), glow_on, GET_VARIABLE( g_variables.m_glow_vis_color, c_color ), glow_alpha );
+		apply_glow( reinterpret_cast< C_BaseEntity* >( g_pair.occ ), glow_on, GET_VARIABLE( g_variables.m_glow_invis_color, c_color ), glow_alpha );
+
+		int best_agent = -1, best_camera = -1;
+		float best_dist = FLT_MAX;
+		for ( int a = 0; a < n_agents; ++a ) {
+			if ( agents[ a ] != g_pair.vis )
+				continue;
+			for ( int c = 0; c < n_cameras; ++c ) {
+				const float dist = ( cameras[ c ].origin - agent_origins[ a ] ).Length( );
+				if ( dist < best_dist ) {
+					best_dist   = dist;
+					best_agent  = a;
+					best_camera = c;
+				}
+			}
+		}
+
+		static std::uintptr_t s_logged_agent = 1, s_logged_camera = 1;
+		const std::uintptr_t agent_entity  = best_agent >= 0 ? agents[ best_agent ] : 0;
+		const std::uintptr_t camera_entity = best_camera >= 0 ? cameras[ best_camera ].entity : 0;
+		const float fov                    = best_camera >= 0 ? cameras[ best_camera ].fov : 0.f;
+		if ( agent_entity != s_logged_agent || camera_entity != s_logged_camera ) {
+			s_logged_agent  = agent_entity;
+			s_logged_camera = camera_entity;
+			MESSAGE_INFO( "[esp] preview agent %p index %d twin index %d cam %p fov %.1f dist %.1f ( agents %d cams %d )",
+			              reinterpret_cast< void* >( agent_entity ), index_of( g_pair.vis ), index_of( g_pair.occ ),
+			              reinterpret_cast< void* >( camera_entity ), fov, best_agent >= 0 ? best_dist : 0.f, n_agents, n_cameras );
+		}
+		if ( !agent_entity || fov < 1.f || fov > 170.f )
+			return;
+
+		preview_node_t agent{ };
+		if ( !seh_read_node( agent_entity, *o, agent, true ) )
+			return;
+		const Vector3D head = agent.bones[ BONE_HEAD_0 ];
+		if ( head.IsZero( ) || ( head - agent.origin ).Length( ) > 150.f )
+			return; // bones not set up yet
+
+		constexpr float k_rad = 3.14159265358979323846f / 180.f;
+		const camera_t& cam   = cameras[ best_camera ];
+		const float sp = std::sin( cam.angles.x * k_rad ), cp = std::cos( cam.angles.x * k_rad );
+		const float sy = std::sin( cam.angles.y * k_rad ), cy = std::cos( cam.angles.y * k_rad );
+		const float sr = std::sin( cam.angles.z * k_rad ), cr = std::cos( cam.angles.z * k_rad );
+
+		n_esp::preview_agent_t snap;
+		snap.cam_origin   = cam.origin;
+		snap.cam_forward  = Vector3D( cp * cy, cp * sy, -sp );
+		snap.cam_right    = Vector3D( -sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp );
+		snap.cam_up       = Vector3D( cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp );
+		snap.tan_half_fov = std::tan( cam.fov * 0.5f * k_rad );
+		snap.head         = head;
+		snap.frame        = angle_matrix( Vector3D( 0.f, agent.angles.y, 0.f ), agent.origin );
+		angle_vectors( Vector3D( 0.f, agent.angles.y, 0.f ), &snap.forward );
+		snap.edges.reserve( std::size( k_bone_pairs ) );
+		for ( const auto& [ c, p ] : k_bone_pairs ) {
+			n_esp::esp_skeleton_edge_t e;
+			e.child      = c;
+			e.parent     = p;
+			e.child_pos  = agent.bones[ c ];
+			e.parent_pos = agent.bones[ p ];
+			snap.edges.push_back( e );
+		}
+
+		std::lock_guard lock( g_preview_mutex );
+		g_preview       = std::move( snap );
+		g_preview_stamp = GetTickCount64( );
 	}
 
 	void draw_oof_arrow( const Vector3D& local_eye, const Vector3D& local_angles, const Vector3D& target_origin, const bool visible,
@@ -330,13 +668,7 @@ namespace
 			player.visible = trace_visible( local_pawn, pawn, local_eye, head_pos );
 
 			if ( glow_on ) {
-				float glow_alpha = alpha;
-				if ( GET_VARIABLE( g_variables.m_glow_pulse, bool ) ) {
-					const float spd = GET_VARIABLE( g_variables.m_glow_pulse_speed, float );
-					const float min_p = GET_VARIABLE( g_variables.m_glow_pulse_min, float ) / 100.f;
-					const float t = 0.5f + 0.5f * std::sin( now_seconds( ) * spd * 6.2831853f );
-					glow_alpha *= min_p + ( 1.f - min_p ) * t;
-				}
+				const float glow_alpha = alpha * glow_pulse_alpha( );
 				const c_color gcol = player.visible ? GET_VARIABLE( g_variables.m_glow_vis_color, c_color )
 				                                    : GET_VARIABLE( g_variables.m_glow_invis_color, c_color );
 				apply_glow( pawn, true, gcol, glow_alpha );
@@ -629,8 +961,31 @@ namespace
 
 void f_esp::setup( ) { }
 
+void n_esp::reapply_glow( void* prop )
+{
+	static std::uint64_t calls = 0, overrides = 0;
+	static ULONGLONG last_log  = 0;
+	std::lock_guard lock( g_glow_mutex );
+	const auto it = g_glow_live.find( static_cast< std::uint8_t* >( prop ) );
+	if ( it == g_glow_live.end( ) )
+		return;
+	const glow_offsets_t& o = glow_offsets( );
+	++calls;
+	if ( seh_glow_differs( it->first, o.color, o.glowing, it->second.enable, it->second.rgba ) ) {
+		++overrides;
+		seh_write_glow( it->first, o.type, o.color, o.glowing, it->second.enable, it->second.rgba );
+	}
+	const ULONGLONG now = GetTickCount64( );
+	if ( now - last_log > 3000 && calls ) {
+		last_log = now;
+		MESSAGE_INFO( "[glow] hook calls %llu, game overrode %llu, thread %lu", calls, overrides, GetCurrentThreadId( ) );
+		calls = overrides = 0;
+	}
+}
+
 void f_esp::shutdown( )
 {
+	clear_glow( );
 	std::lock_guard lock( g_esp_mutex );
 	g_esp_cmds.clear( );
 	g_player_anim.clear( );
@@ -639,9 +994,25 @@ void f_esp::shutdown( )
 void f_esp::on_frame_stage( int ) { }
 void f_esp::on_override_view( CViewSetup* ) { }
 
+std::uint32_t n_esp::preview_paired_gen( ) { return g_paired_gen.load( std::memory_order_relaxed ); }
+std::uint32_t n_esp::preview_twin_serial( ) { return g_twin_serial.load( std::memory_order_relaxed ); }
+
+bool n_esp::preview_agent( preview_agent_t& out )
+{
+	std::lock_guard lock( g_preview_mutex );
+	if ( !g_preview_stamp || GetTickCount64( ) - g_preview_stamp > 1000 )
+		return false;
+	out = g_preview;
+	return true;
+}
+
 void f_esp::on_paint( )
 {
+	if ( !g_ctx.m_unloading )
+		update_preview( );
+
 	if ( g_ctx.m_unloading || !Interfaces::pEngineClient || !Interfaces::pEngineClient->IsInGame( ) ) {
+		clear_glow( );
 		std::lock_guard lock( g_esp_mutex );
 		g_esp_cmds.clear( );
 		return;
@@ -650,6 +1021,7 @@ void f_esp::on_paint( )
 	C_CSPlayerPawn* local_pawn       = C_CSPlayerPawn::GetLocalPlayer( );
 	CCSPlayerController* local_ctrl  = CCSPlayerController::GetLocalPlayer( );
 	if ( !local_pawn ) {
+		clear_glow( );
 		std::lock_guard lock( g_esp_mutex );
 		g_esp_cmds.clear( );
 		return;
@@ -661,6 +1033,7 @@ void f_esp::on_paint( )
 
 	collect_players( local_pawn, local_ctrl, entities, cmds );
 	collect_edicts( local_pawn, entities, cmds );
+	publish_glow( );
 
 	std::lock_guard lock( g_esp_mutex );
 	g_esp_cmds = std::move( cmds );
@@ -686,12 +1059,14 @@ void f_esp::on_create_move( CUserCmd* ) { }
 void f_esp::on_event( void*, const char* ) { }
 void f_esp::on_level_init( const char* )
 {
+	clear_glow( );
 	std::lock_guard lock( g_esp_mutex );
 	g_esp_cmds.clear( );
 	g_player_anim.clear( );
 }
 void f_esp::on_level_shutdown( )
 {
+	clear_glow( );
 	std::lock_guard lock( g_esp_mutex );
 	g_esp_cmds.clear( );
 	g_player_anim.clear( );

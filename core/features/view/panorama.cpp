@@ -531,7 +531,13 @@ namespace
 }
 
 /* ---- esp preview agent: hidden MapPlayerPreviewPanel ( ZOPA model_preview.cpp ), game draws the agent into a composition layer,
-        GetResourceView hands us that layer's srv when panorama samples it ---- */
+        GetResourceView hands us that layer's srv when panorama samples it. second panel = occluded twin ( occluded chams / glow ) ---- */
+namespace n_esp
+{
+	std::uint32_t preview_paired_gen( );
+	std::uint32_t preview_twin_serial( );
+}
+
 namespace
 {
 	const char k_esp_preview_ensure[] = R"js(
@@ -540,19 +546,13 @@ namespace
     if ( !root ) return;
     var c = root.FindChildTraverse( 'BotoxEspPreviewRoot' );
     var p = c && c.IsValid() ? c.FindChildTraverse( 'BotoxEspPreview' ) : null;
-    if ( !p || !p.IsValid() ) {
-        if ( c && c.IsValid() ) { try { c.DeleteAsync( 0.0 ); } catch(e) {} }
-        c = $.CreatePanel( 'Panel', root, 'BotoxEspPreviewRoot', {
-            hittest: false,
-            style: 'width: 1024px; height: 1024px; opacity: 0.01; brightness: 0.0; wash-color: #00000000; position: 0px 0px 0px; z-index: -99999;'
-        } );
-        if ( !c ) return;
-        var seq = 't_main_menu_rifle_awp_lookat';
-        p = $.CreatePanel( 'MapPlayerPreviewPanel', c, 'BotoxEspPreview', {
+    var seq = 't_main_menu_rifle_awp_lookat';
+    var make = function( id, tex ) {
+        var q = $.CreatePanel( 'MapPlayerPreviewPanel', c, id, {
             map: 'ui/buy_menu',
             camera: 'cam_loadoutmenu_ct',
             'require-composition-layer': true,
-            'composition-layer-texture-name': '${tex}',
+            'composition-layer-texture-name': tex,
             playermodel: 'agents/models/tm_professional/tm_professional_varj.vmdl',
             playername: 'vanity_character',
             animgraphcharactermode: 'main-menu',
@@ -566,23 +566,64 @@ namespace
             hittest: false,
             style: 'width: 100%; height: 100%;'
         } );
-        if ( !p ) return;
-        try { if ( p.EquipPlayerWithItem && typeof BigInt === 'function' ) p.EquipPlayerWithItem( BigInt( '0xF000000000000000' ) | BigInt( 40 ) ); } catch(e) {}
-        var replay = function() { try { if ( !p || !p.IsValid() ) return; if ( p.PlaySequence ) p.PlaySequence( seq ); $.Schedule( 8.0, replay ); } catch(e) {} };
+        if ( !q ) return null;
+        try { if ( q.EquipPlayerWithItem && typeof BigInt === 'function' ) q.EquipPlayerWithItem( BigInt( '0xF000000000000000' ) | BigInt( 40 ) ); } catch(e) {}
         var flip = false;
-        var keep = function() { try { if ( !p || !p.IsValid() ) return; flip = !flip; p.style.opacity = flip ? '1.0' : '0.999'; $.Schedule( 0.5, keep ); } catch(e) {} };
-        $.Schedule( 0.2, replay );
+        var keep = function() { try { if ( !q || !q.IsValid() ) return; flip = !flip; q.style.opacity = flip ? '1.0' : '0.999'; $.Schedule( 0.5, keep ); } catch(e) {} };
         $.Schedule( 0.5, keep );
-        $.Msg( '[f_view] esp preview panel created ( ${tex} )' );
+        $.Msg( '[f_view] esp preview panel created ( ' + tex + ' )' );
+        return q;
+    };
+    if ( ${fresh} || !p || !p.IsValid() ) {
+        if ( c && c.IsValid() ) { try { c.DeleteAsync( 0.0 ); } catch(e) {} }
+        c = $.CreatePanel( 'Panel', root, 'BotoxEspPreviewRoot', {
+            hittest: false,
+            style: 'width: 1024px; height: 1024px; opacity: 0.01; brightness: 0.0; wash-color: #00000000; position: 0px 0px 0px; z-index: -99999;'
+        } );
+        if ( !c ) return;
+        p = make( 'BotoxEspPreview', '${tex}' );
+        if ( !p ) return;
+        var box = c;
+        var replay = function() { try {
+            if ( !box || !box.IsValid() ) return;
+            [ 'BotoxEspPreview', 'BotoxEspPreviewOccluded' ].forEach( function( id ) {
+                var q = box.FindChildTraverse( id );
+                if ( q && q.IsValid() && q.PlaySequence ) q.PlaySequence( seq );
+            } );
+            $.Schedule( 8.0, replay );
+        } catch(e) {} };
+        $.Schedule( 0.2, replay );
     }
+    var o = c.FindChildTraverse( 'BotoxEspPreviewOccluded' );
+    if ( ( !o || !o.IsValid() ) && ${occ} ) o = make( 'BotoxEspPreviewOccluded', '${tex_occ}' );
     if ( p.SetReadyForDisplay ) p.SetReadyForDisplay( true );
+    if ( o && o.IsValid() && o.SetReadyForDisplay ) o.SetReadyForDisplay( true );
 } catch(e) { $.Msg( '[f_view] esp preview ensure: ' + e ); } })();
 )js";
 
 	const char k_esp_preview_pause[] = R"js(
 (function() { try {
-    var p = $.GetContextPanel().FindChildTraverse( 'BotoxEspPreview' );
-    if ( p && p.IsValid() && p.SetReadyForDisplay ) p.SetReadyForDisplay( false );
+    var root = $.GetContextPanel();
+    [ 'BotoxEspPreview', 'BotoxEspPreviewOccluded' ].forEach( function( id ) {
+        var p = root.FindChildTraverse( id );
+        if ( p && p.IsValid() && p.SetReadyForDisplay ) p.SetReadyForDisplay( false );
+    } );
+} catch(e) {} })();
+)js";
+
+	/* twin agent just spawned: restart both on the same frame, again once the twin's animgraph is up */
+	const char k_esp_preview_sync[] = R"js(
+(function() { try {
+    var sync = function() { try {
+        var c = $.GetContextPanel().FindChildTraverse( 'BotoxEspPreviewRoot' );
+        if ( !c || !c.IsValid() ) return;
+        [ 'BotoxEspPreview', 'BotoxEspPreviewOccluded' ].forEach( function( id ) {
+            var q = c.FindChildTraverse( id );
+            if ( q && q.IsValid() && q.PlaySequence ) q.PlaySequence( 't_main_menu_rifle_awp_lookat' );
+        } );
+    } catch(e) {} };
+    sync();
+    $.Schedule( 0.5, sync );
 } catch(e) {} })();
 )js";
 
@@ -593,7 +634,9 @@ namespace
 } catch(e) {} })();
 )js";
 
-	constexpr const char* k_esp_preview_tex[] = { "botox_esp_preview_menu", "botox_esp_preview_hud" };
+	/* [ visible, occluded twin ][ root kind ]; no name may contain another ( hook matches with strstr ) */
+	constexpr const char* k_esp_preview_tex[ 2 ][ 2 ] = { { "botox_esp_preview_menu", "botox_esp_preview_hud" },
+		                                                  { "botox_esp_occluded_menu", "botox_esp_occluded_hud" } };
 	constexpr std::uint64_t k_esp_preview_want_ms  = 400;
 	constexpr std::uint64_t k_esp_preview_fresh_ms = 2000;
 
@@ -601,7 +644,9 @@ namespace
 	std::atomic< std::uint64_t > g_esp_preview_wanted{ 0 };
 	/* game thread: 0 = main menu root, 1 = hud root; hook takes only the live root's layer so a second panel can't flip-flop */
 	std::atomic< int > g_esp_preview_root_kind{ 0 };
-	std::atomic< std::uint64_t > g_esp_preview_seen{ 0 };
+	std::atomic< std::uint64_t > g_esp_preview_seen[ 2 ]{ };
+	/* bumped per fresh panel set: esp drops its agent pairing ( esp.cpp update_preview ) */
+	std::atomic< std::uint32_t > g_esp_preview_gen{ 0 };
 
 	/* game thread */
 	struct esp_preview_state_t {
@@ -609,11 +654,13 @@ namespace
 		std::uint64_t m_next  = 0;
 		bool m_shown          = false;
 		bool m_cleaned        = false;
+		bool m_occ_asked      = false;
+		std::uint32_t m_synced_twin = 0;
 	} g_esp_preview{ };
 
 	/* srv refs we own; replaced views retire ( render thread may still have them in this frame's draw data ), freed on unload */
 	std::mutex g_esp_srv_lock;
-	ID3D11ShaderResourceView* g_esp_srv = nullptr;
+	ID3D11ShaderResourceView* g_esp_srv[ 2 ]{ };
 	std::vector< ID3D11ShaderResourceView* > g_esp_srv_retired{ };
 	bool g_esp_srv_dead = false;
 
@@ -640,17 +687,17 @@ namespace
 		}
 	}
 
-	void esp_preview_store( ID3D11ShaderResourceView* view )
+	void esp_preview_store( ID3D11ShaderResourceView* view, const int which )
 	{
-		g_esp_preview_seen.store( GetTickCount64( ), std::memory_order_relaxed );
+		g_esp_preview_seen[ which ].store( GetTickCount64( ), std::memory_order_relaxed );
 		{
 			std::lock_guard lock( g_esp_srv_lock );
-			if ( g_esp_srv_dead || view == g_esp_srv )
+			if ( g_esp_srv_dead || view == g_esp_srv[ which ] )
 				return;
 			view->AddRef( );
-			if ( g_esp_srv )
-				g_esp_srv_retired.push_back( g_esp_srv );
-			g_esp_srv = view;
+			if ( g_esp_srv[ which ] )
+				g_esp_srv_retired.push_back( g_esp_srv[ which ] );
+			g_esp_srv[ which ] = view;
 			while ( g_esp_srv_retired.size( ) > 64 ) {
 				g_esp_srv_retired.front( )->Release( );
 				g_esp_srv_retired.erase( g_esp_srv_retired.begin( ) );
@@ -673,7 +720,7 @@ namespace
 			resource->Release( );
 		}
 		MESSAGE_INFO( "[f_view] esp preview: agent layer srv %p %ux%u fmt %d ( %s )", view, desc.Width, desc.Height, static_cast< int >( desc.Format ),
-		              k_esp_preview_tex[ g_esp_preview_root_kind.load( ) ] );
+		              k_esp_preview_tex[ which ][ g_esp_preview_root_kind.load( ) ] );
 	}
 
 	ID3D11ShaderResourceView* __fastcall hk_get_resource_view( void* manager, void** handle, const char dimension, const char srgb, const char* parameter )
@@ -683,10 +730,14 @@ namespace
 		     GetTickCount64( ) - g_esp_preview_wanted.load( std::memory_order_relaxed ) > k_esp_preview_want_ms )
 			return srv;
 
-		ID3D11ShaderResourceView* view = nullptr;
-		if ( !seh_preview_view( handle, k_esp_preview_tex[ g_esp_preview_root_kind.load( std::memory_order_relaxed ) ], view ) )
-			return srv;
-		esp_preview_store( view ? view : srv );
+		const int kind = g_esp_preview_root_kind.load( std::memory_order_relaxed );
+		for ( int which = 0; which < 2; ++which ) {
+			ID3D11ShaderResourceView* view = nullptr;
+			if ( seh_preview_view( handle, k_esp_preview_tex[ which ][ kind ], view ) ) {
+				esp_preview_store( view ? view : srv, which );
+				break;
+			}
+		}
 		return srv;
 	}
 
@@ -721,25 +772,42 @@ namespace
 			return;
 		}
 
+		/* occluded twin spawns only once esp has paired the visible agent, so the next new agent is the twin */
 		const bool root_changed = root != g_esp_preview.m_root;
-		if ( !root_changed && g_esp_preview.m_shown && now < g_esp_preview.m_next )
+		const bool occ          = !root_changed && n_esp::preview_paired_gen( ) == g_esp_preview_gen.load( std::memory_order_relaxed );
+
+		const std::uint32_t twin = n_esp::preview_twin_serial( );
+		if ( !root_changed && twin != g_esp_preview.m_synced_twin ) {
+			g_esp_preview.m_synced_twin = twin;
+			const bool synced = run_on( root, k_esp_preview_sync );
+			MESSAGE_INFO( "[f_view] esp preview: twin %u paired, anim resync %s", twin, synced ? "ok" : "FAILED" );
+		}
+		if ( !root_changed && g_esp_preview.m_shown && now < g_esp_preview.m_next && occ == g_esp_preview.m_occ_asked )
 			return;
 
-		/* esc menu in game is the main menu root: park its copy so only the hud one renders */
-		if ( root_changed && in_game )
-			if ( void* const menu = menu_panel( ) )
-				run_on( menu, k_esp_preview_pause );
+		/* esc menu in game is the main menu root: drop its copy ( its paused agents would confuse the pairing ), hud one renders */
+		if ( root_changed ) {
+			if ( in_game )
+				if ( void* const menu = menu_panel( ) )
+					run_on( menu, k_esp_preview_delete );
+			g_esp_preview_gen.fetch_add( 1, std::memory_order_relaxed );
+		}
 
-		g_esp_preview_root_kind.store( in_game ? 1 : 0 );
+		const int kind = in_game ? 1 : 0;
+		g_esp_preview_root_kind.store( kind );
 		std::string js = k_esp_preview_ensure;
-		replace( js, "${tex}", k_esp_preview_tex[ in_game ? 1 : 0 ] );
+		replace( js, "${tex}", k_esp_preview_tex[ 0 ][ kind ] );
+		replace( js, "${tex_occ}", k_esp_preview_tex[ 1 ][ kind ] );
+		replace( js, "${occ}", occ ? "true" : "false" );
+		replace( js, "${fresh}", root_changed ? "true" : "false" );
 		const bool ok = run_on( root, js.c_str( ) );
 		if ( root_changed )
 			MESSAGE_INFO( "[f_view] esp preview: ensure on %s root %p %s", in_game ? "hud" : "main menu", root, ok ? "ok" : "FAILED" );
 
-		g_esp_preview.m_root  = root;
-		g_esp_preview.m_shown = ok;
-		g_esp_preview.m_next  = now + 2000;
+		g_esp_preview.m_root      = root;
+		g_esp_preview.m_shown     = ok;
+		g_esp_preview.m_occ_asked = occ;
+		g_esp_preview.m_next      = now + 2000;
 	}
 }
 
@@ -757,15 +825,17 @@ void n_view::esp_preview_setup( )
 }
 
 /* render thread ( menu ): marks the preview wanted, nullptr until the agent layer is live */
-ID3D11ShaderResourceView* n_view::esp_preview_texture( )
+ID3D11ShaderResourceView* n_view::esp_preview_texture( const int which )
 {
 	const std::uint64_t now = GetTickCount64( );
 	g_esp_preview_wanted.store( now, std::memory_order_relaxed );
-	if ( now - g_esp_preview_seen.load( std::memory_order_relaxed ) > k_esp_preview_fresh_ms )
+	if ( now - g_esp_preview_seen[ which ].load( std::memory_order_relaxed ) > k_esp_preview_fresh_ms )
 		return nullptr;
 	std::lock_guard lock( g_esp_srv_lock );
-	return g_esp_srv_dead ? nullptr : g_esp_srv;
+	return g_esp_srv_dead ? nullptr : g_esp_srv[ which ];
 }
+
+std::uint32_t n_view::esp_preview_generation( ) { return g_esp_preview_gen.load( std::memory_order_relaxed ); }
 
 /* render thread while unloading: last reader of the srvs is this thread, so freeing here can't pull one out of queued draw data */
 void n_view::esp_preview_release( )
@@ -774,9 +844,11 @@ void n_view::esp_preview_release( )
 	if ( g_esp_srv_dead )
 		return;
 	g_esp_srv_dead = true;
-	if ( g_esp_srv )
-		g_esp_srv->Release( );
-	g_esp_srv = nullptr;
+	for ( ID3D11ShaderResourceView*& view : g_esp_srv ) {
+		if ( view )
+			view->Release( );
+		view = nullptr;
+	}
 	for ( ID3D11ShaderResourceView* const view : g_esp_srv_retired )
 		view->Release( );
 	g_esp_srv_retired.clear( );

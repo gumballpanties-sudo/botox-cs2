@@ -77,6 +77,8 @@ void SolaceVars::Sync( )
 	HeadSurfSimple    = On( g_variables.m_mv_head_surf_simple );
 	HeadSurfDistance  = Int( g_variables.m_mv_head_surf_distance, 100, 2000 );
 	HeadSurfReverseBrake = On( g_variables.m_mv_head_surf_reverse_brake );
+	HeadSurfAdvanced     = On( g_variables.m_mv_head_surf_advanced );
+	HeadSurfAdvancedMs   = Flt( g_variables.m_mv_head_surf_advanced_ms, 1.f, 50.f );
 	MoriAs::Type = std::clamp( GET_VARIABLE( g_variables.m_mv_air_strafe_type, int ), 0, 1 );
 
 	MoriAs::Enabled         = On( g_variables.m_mv_air_stuck );
@@ -90,4 +92,5 @@ void SolaceVars::Sync( )
 	MoriFr::CrouchJump  = On( g_variables.m_mv_fireman_crouch_jump );
 	MoriFr::Approach    = On( g_variables.m_mv_fireman_approach );
 	MoriFr::Diagnostics = On( g_variables.m_mv_fireman_diagnostics );
+	MoriFr::RealBind    = GET_VARIABLE( g_variables.m_mv_fireman_key, key_bind_t ).m_key_style != 0;
 }

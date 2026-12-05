@@ -37,6 +37,8 @@ namespace RunCommandTrial
 	// (solace 0x180787e90 capped at 8; botox 64 for high ping. False when there are more or one cannot be read).
 	bool Unpredicted(CCSPlayerController* pController, C_CSPlayerPawn* pPawn, CUserCmd* pCommand, std::vector<CUserCmd*>& out);
 
+	// First call per cmd runs the game's prediction Update up to cmd - 1 (Mori/Reverie update_prediction): online a fresh
+	// server snapshot is re-predicted before the start is read.
 	// solace 0x180787e90: atStart runs with the player at the start of pCommand's tick (right away when the game predicted
 	// everything before it, else at the end of a trial that replays the unpredicted commands first). False: no start.
 	bool CommandStart(CCSPlayerController* pController, C_CSPlayerPawn* pPawn, CUserCmd* pCommand, const std::function<void()>& atStart);

@@ -71,8 +71,9 @@ namespace n_view
 
 	/* esp preview agent ( panorama.cpp ): setup at f_view::setup, texture + release on the render thread */
 	void esp_preview_setup( );
-	ID3D11ShaderResourceView* esp_preview_texture( );
+	ID3D11ShaderResourceView* esp_preview_texture( int which ); // 0 = visible agent, 1 = occluded twin
 	void esp_preview_release( );
+	std::uint32_t esp_preview_generation( );
 
 	/* screen_pass.cpp, render thread */
 	void screen_passes( );

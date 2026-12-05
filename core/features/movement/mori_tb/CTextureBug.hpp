@@ -205,7 +205,7 @@ private:
         int rise_jump_tick{};
         const char* branch="Entry search";
     };
-    auto LumiaTravelStep(const Context_t&,const Vector3&,const Trial_t&) const -> bool;
+    auto LumiaTravelStep(const Context_t&,const Vector3&,const Trial_t&,int tick=0) const -> bool;
     auto LumiaTravelSafe(const Context_t&,const LumiaPath_t&) const -> bool;
     auto LumiaTravelReplacement(const Context_t&,const LumiaPath_t&,const LumiaPath_t&) const -> bool;
     auto LumiaRecordTravel(const Context_t&,const LumiaPath_t&) -> void;

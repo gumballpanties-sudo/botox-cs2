@@ -2,6 +2,8 @@
 
 #include "../../lua/lua.h"
 #include "../../features/prediction/run_command_trial.h"
+#include "../../features/esp/esp.h"
+#include "../../menu/menu_deps.h"
 #include "../../../valve/structs/c_view_setup.h"
 
 #include <cmath>
@@ -108,6 +110,14 @@ void __fastcall LevelShutdown::hkLevelShutdown(void* pClientMode)
 	Globals::LocalPlayerController = nullptr;
 	Globals::ActiveWeapon = nullptr;
 	oLevelShutdown(pClientMode);
+}
+
+void* __fastcall DrawGlow::hkDrawGlow(void* pGlowProperty)
+{
+	void* result = oDrawGlow(pGlowProperty);
+	if (pGlowProperty && !g_ctx.m_unloading)
+		n_esp::reapply_glow(pGlowProperty);
+	return result;
 }
 
 bool __fastcall FireEventClientSide::hkFireEventClientSide(void* pManager, void* pEvent)

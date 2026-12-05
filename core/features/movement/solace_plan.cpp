@@ -385,7 +385,11 @@ namespace SolacePort
 			SetViewYaw(pBase, Yaw);
 		}
 
+		// a write in between may have dropped steps (DropEmptySteps): the slots stay allocated, so the count comes back first
 		const int count = static_cast<int>(Steps.size());
+		auto& moves = pBase->SubtickMoves;
+		if (moves.pRep && count > moves.nCurrentSize && count <= moves.pRep->nAllocatedSize)
+			moves.nCurrentSize = count;
 		for (int i = 0; i < count; ++i)
 		{
 			if (CSubtickMoveStep* pStep = StepAt(pBase, i))

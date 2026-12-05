@@ -19,7 +19,7 @@ namespace
 using Clock=std::chrono::steady_clock;
 double elapsed(Clock::time_point t){return std::chrono::duration<double,std::milli>(Clock::now()-t).count();}
 double now(){return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();}
-bool active{},side_active{},pressed_on_ladder{},was_active{},engaged{},jumped{},fault{},pending{};
+bool active{},side_active{},pressed_on_ladder{},was_active{},engaged{},jumped{},fault{},pending{},previous_air{};
 unsigned actor{},sequence{},previous_sequence{},cursor{},plan_sequence{};
 int previous_type=2;
 double used{},worst{},step_cost=.025,restore_cost=.15,launch_until{},ground_since{};
@@ -215,6 +215,19 @@ struct Probe
         out={h.fraction,start+(end-start)*h.fraction,{h.normal.x,h.normal.y,h.normal.z},h.start_solid,false};return true;
     }
 };
+// botox: the ladder the player is on as a measured Target (normal = m_vecLadderNormal, bottom / width / floor by probes)
+bool ladder_target(const prediction::State &root,Vec half,Target &out)
+{
+    const Vec n{root.ladder_normal[0],root.ladder_normal[1],0};const float len=horizontal(n);
+    if(len<.5f)return false;
+    Target t;t.normal=n*(1/len);t.tangent={-t.normal.y,t.normal.x,0};t.plane_slope=root.ladder_normal[2]/len;
+    const float support=std::abs(t.normal.x)*half.x+std::abs(t.normal.y)*half.y;
+    t.point=position(root)-t.normal*support;if(t.plane_slope<0)t.point.z+=half.z;
+    t.has_face=t.native_ladder=true;
+    Budget budget;budget.prior=used;Probe probe{host.pawn,host.movement,budget};
+    if(!measure_target(probe,t,root,half))return false;
+    out=t;return true;
+}
 bool collect_physics(void *pawn,void *movement,const prediction::State &root,Physics &out)
 {
     auto *cvars=Interfaces::pConVar;if(!cvars)return false;
@@ -277,7 +290,7 @@ bool begin(const Options &o,bool key_active,bool side_key_active,unsigned who,un
     const std::string current_map=native::map_key();
     if(actor!=who||map!=current_map||(previous_sequence&&next!=previous_sequence&&next!=previous_sequence+1))
     {
-        clear_plan();engaged=jumped=pressed_on_ladder=false;left_valid=false;launch_until=ground_since=0;target_locked=false;geometry_reset();
+        clear_plan();engaged=jumped=pressed_on_ladder=previous_air=false;left_valid=false;launch_until=ground_since=0;target_locked=false;geometry_reset();
         actor=who;map=current_map;was_active=false;previous_type=2;have_published=false;decision={};exit_state={};
     }
     if(sequence!=next){used=0;sample={};sequence=next;callbacks=0;trace_row={};trace_row.actor=who;trace_row.sequence=next;trace_row.map=current_map;}
@@ -288,7 +301,7 @@ bool begin(const Options &o,bool key_active,bool side_key_active,unsigned who,un
     diagnostic::journal.begin(o.diagnostics,active,who,next,current_map);
     sample.active=active;sample.side=side_active;sample.sequence=next;
     if(!active)have_published=false;
-    if(!active){clear_plan();engaged=jumped=pressed_on_ladder=false;launch_until=0;was_active=false;target_locked=false;left_valid=false;decision={};exit_state={};}
+    if(!active){clear_plan();engaged=jumped=pressed_on_ladder=previous_air=false;launch_until=0;was_active=false;target_locked=false;left_valid=false;decision={};exit_state={};}
     previous_sequence=next;
     return active;
 }
@@ -310,6 +323,10 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
     trace_row.native_before=previous_buttons;trace_row.prepared=true;
     if(!finite(root)||!root.ladder_valid){clear_plan();publish_status("Checked ladder state unavailable",start);return false;}
     trace_row.state=root;trace_row.state_valid=true;trace_row.half=half;
+    // botox: later CreateMove passes of the same command keep the previous command's answer
+    static unsigned air_sequence{};static bool was_air{};
+    if(air_sequence!=next){was_air=previous_air&&air_sequence+1==next;air_sequence=next;}
+    previous_air=!ladder(root)&&!ground(root);
     if(engaged||target_locked){trace_row.target=engaged?engaged_target:locked_target;trace_row.target_valid=true;}
     trace_row.native={previous_buttons,0,0};
     trace_row.expected_valid=have_published&&next==published_sequence+1;
@@ -318,8 +335,17 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
     trace_row.kind=diagnostic::Kind::Observe;diagnostic::journal.observe(trace_row);trace_row.kind=diagnostic::Kind::Decision;
     sample.height=root.origin[2];sample.vertical_speed=root.velocity[2];sample.cooldown=std::max(0.f,root.ladder_jump_time-float(root.tick+1)/64);
     const auto &hint=engaged?engaged_target:locked_target;
-    if(engaged||target_locked){trace_row.target=hint;trace_row.target_valid=true;sample.bottom_known=hint.bottom_known;sample.floor_known=hint.floor_known;sample.bottom=hint.bottom;sample.floor_z=hint.floor_z;sample.gap=horizontal(alignment_goal(root,hint,half,false,o.approach)-position(root));}
-    if(!was_active){pressed_on_ladder=ladder(root);was_active=true;exit_state={};}
+    if(engaged||target_locked){trace_row.target=hint;trace_row.target_valid=true;sample.bottom_known=hint.bottom_known;sample.floor_known=hint.floor_known;sample.bottom=hint.bottom;sample.floor_z=hint.floor_z;trace_row.gap=sample.gap=horizontal(alignment_goal(root,hint,half,false,o.approach)-position(root));}
+    if(!was_active)
+    {
+        pressed_on_ladder=ladder(root);was_active=true;exit_state={};
+        Target t;
+        if(pressed_on_ladder&&!engaged&&o.real_bind&&!side_active&&ladder_target(root,half,t)&&hands_adopt(root,t,true))
+        {
+            pressed_on_ladder=false;engaged=target_locked=true;engaged_target=locked_target=t;
+            if(configured.diagnostics)MESSAGE_INFO("[fireman] hands off on a climbed ladder: slide %.0fu to %.0f",root.origin[2]-t.bottom,t.bottom);
+        }
+    }
     const bool rising=engaged&&exit_state.rising(root,next);exit_state.observe(root,next);
     // Reuse the selected action rather than searching9..11 times per command.
     // The final callback validates it from the current state, not an old render
@@ -365,6 +391,19 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
             ladder(decision.expected)&&root.tick==decision.expected.tick&&
             matches(root,decision.expected)&&face_matches(root,decision.target))
         {engaged=true;engaged_target=decision.target;locked_target=decision.target;}
+        // botox csgo ours_ladder (log 12-05: a published catch landed off its exact forecast, ownership was withheld and the
+        // player hung on the ladder): caught out of our own active fall = ride it; the ride plan is trial-checked anyway
+        if(!engaged&&fell_onto(root,was_air))
+        {
+            Target t;
+            if(target_locked&&face_matches(root,locked_target))t=locked_target;
+            else if(!side_active)ladder_target(root,half,t);
+            if(t.bottom_known)
+            {
+                engaged=target_locked=true;engaged_target=locked_target=t;
+                if(configured.diagnostics)MESSAGE_INFO("[fireman] fall catch adopted off the forecast: z %.1f vz %.1f bottom %.1f",root.origin[2],root.velocity[2],t.bottom);
+            }
+        }
         if(!engaged){clear_plan();publish_status(target_locked?"Attached state did not match the published catch; ownership withheld":"Manual ladder movement",start);previous_type=9;return false;}
         sample.hit=true;
     }
@@ -490,7 +529,7 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
     if(engaged)chosen.target=engaged_target;
     sample.phase=chosen.end==End::catching?"Late catch":chosen.end==End::approach?"Stand-off / approach":chosen.end==End::launch?"Bottom exit / jump":"Descent / cooldown";
     sample.bottom_known=chosen.target.bottom_known;sample.floor_known=chosen.target.floor_known;sample.bottom=chosen.target.bottom;sample.floor_z=chosen.target.floor_z;
-    sample.gap=horizontal(alignment_goal(root,chosen.target,half,false,o.approach)-position(root));
+    trace_row.gap=sample.gap=horizontal(alignment_goal(root,chosen.target,half,false,o.approach)-position(root));
     // Require the current prefix and actual state to agree before publication.
     trace_row.expected=chosen.states[1];trace_row.expected_valid=true;trace_row.action=chosen.actions[0];trace_row.target=chosen.target;trace_row.target_valid=true;
     trace_row.truncated=chosen.truncated;trace_row.plan_end=chosen.end;
@@ -594,6 +633,7 @@ namespace MovementInternal
 		o.crouch_jump = MoriFr::CrouchJump;
 		o.approach = MoriFr::Approach;
 		o.diagnostics = MoriFr::Diagnostics;
+		o.real_bind = MoriFr::RealBind;
 
 		const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
 		const unsigned actor = static_cast<unsigned>(pawn ^ (pawn >> 32));

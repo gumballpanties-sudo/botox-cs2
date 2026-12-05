@@ -1095,7 +1095,7 @@ try {
                horizontal-align can actually centre it, and it never grows past the
                row and off the right edge of the screen. */
             var nIcons = icons.length;
-            var cellW  = nIcons > 1 ? Math.max(18, Math.min(48, Math.floor(216 / nIcons))) : 48;
+            var cellW  = nIcons > 1 ? Math.max(18, Math.min(48, Math.floor(216 / nIcons))) : 216;
             var iconH  = nIcons > 1 ? Math.max(16, Math.min(34, cellW - 6)) : 42;
             var rowW   = Math.min(216, nIcons * cellW);
 

@@ -28,6 +28,7 @@ bool HooksManager::Setup()
 	CreateHook("AirMove", "client.dll", "48 8B C4 55 53 56 57 41 56 48 8D 68 C8 48 81 EC 10 01 00 00 0F 29 70 C8 4C 8D 05", false, &AirProbe::oAirMove, AirProbe::hkAirMove);
 	CreateHook("CheckFalling", "client.dll", "40 55 57 48 81 EC C8 01 00 00 48 83 79 38 00 48 8B EA 48 8B", false, &CheckFallingHook::oCheckFalling, CheckFallingHook::hkCheckFalling);
 	CreateHook("FireEventClientSide", "client.dll", "40 53 56 41 54 48 83 EC 30 48 8B F2 48 8D 99 E0 00 00 00", false, &FireEventClientSide::oFireEventClientSide, FireEventClientSide::hkFireEventClientSide);
+	CreateHook("DrawGlow", "client.dll", "40 53 48 83 EC 20 48 8B 54 24 ? 48 8D 59 30 48 8B CB", false, &DrawGlow::oDrawGlow, DrawGlow::hkDrawGlow);
     Features::Setup();
     return true;
 }

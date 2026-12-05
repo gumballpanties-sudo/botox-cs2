@@ -606,8 +606,7 @@ namespace
 		return false;
 	}
 
-	// "Source2ClientPrediction001" (+0x38) + 0x8c (solace uStack_2f8 + 0x8c)
-	uint8_t* PredictionByte()
+	uint8_t* PredictionInterface()
 	{
 		static uint8_t* pPrediction = nullptr;
 		static bool resolved = false;
@@ -621,12 +620,85 @@ namespace
 					pPrediction = static_cast<uint8_t*>(create("Source2ClientPrediction001", nullptr));
 			}
 		}
+		return pPrediction;
+	}
 
+	// "Source2ClientPrediction001" (+0x38) + 0x8c (solace uStack_2f8 + 0x8c)
+	uint8_t* PredictionByte()
+	{
+		uint8_t* pPrediction = PredictionInterface();
 		if (!pPrediction)
 			return nullptr;
 
 		uint8_t* pData = *reinterpret_cast<uint8_t**>(pPrediction + 0x38);
 		return Snapshot::IsPointer(reinterpret_cast<uint64_t>(pData)) ? pData + 0x8c : nullptr;
+	}
+
+	enum class Sync { Off, Skip, Fault, Stale, Ok };
+
+	bool CallUpdate(void* pPrediction, void* fn, uint32_t* pCounter, uint32_t number)
+	{
+		const uint32_t old = *pCounter;
+		__try
+		{
+			*pCounter = number - 1;
+			__try { reinterpret_cast<void (*)(void*, int)>(fn)(pPrediction, 0); }
+			__finally { *pCounter = old; }
+			return true;
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
+	// Mori jump_timing.cpp update_prediction (Reverie): the game's prediction Update (vt[11], client 0x180bee010 1.42.0.1)
+	// with the cmd ring's latest number held at cmd - 1, so a server snapshot that came in since the last predict is
+	// re-predicted before a trial reads its start. Offline nothing is pending and it is a no op.
+	Sync SyncPrediction(CCSPlayerController* pController, CUserCmd* pCommand)
+	{
+		static bool checked = false, usable = false;
+		uint8_t* pPrediction = PredictionInterface();
+		if (!checked && pPrediction)
+		{
+			checked = true;
+			static constexpr uint8_t prologue[] = { 0x48, 0x8b, 0xc4, 0x89, 0x50, 0x10, 0x48, 0x89, 0x48, 0x08, 0x55, 0x53, 0x56, 0x57, 0x41, 0x56 };
+			void* fn = (*reinterpret_cast<void***>(pPrediction))[11];
+			usable = fn && !std::memcmp(fn, prologue, sizeof(prologue));
+			MESSAGE_INFO("[prediction] update sync %s", usable ? "ready" : "disabled: vt[11] bytes differ (game update)");
+		}
+		if (!usable || !pPrediction)
+			return Sync::Off;
+
+		// +0x34 in prediction, +0xd4 Mori/Reverie skip flag
+		if (At<bool>(reinterpret_cast<uintptr_t>(pPrediction), 0x34) || At<bool>(reinterpret_cast<uintptr_t>(pPrediction), 0xd4))
+			return Sync::Skip;
+
+		CUserCmdArray* pRing = CUserCmdArray::Get(pController);
+		const uint32_t number = pCommand->CommandNumber;
+		if (!pRing || number == 0 || pRing->m_nCommandNumber != number ||
+			reinterpret_cast<uint8_t*>(pRing) + (number % 150) * 0x98 != reinterpret_cast<uint8_t*>(pCommand))
+			return Sync::Skip;
+
+		if (!CallUpdate(pPrediction, (*reinterpret_cast<void***>(pPrediction))[11], &pRing->m_nCommandNumber, number))
+			return Sync::Fault;
+
+		// Reverie IsValidCommand: our controller's context predicted up to cmd - 1 and the tick base lines up
+		const uintptr_t prediction = reinterpret_cast<uintptr_t>(pPrediction);
+		const int count = At<int>(prediction, 0x50);
+		const uintptr_t contexts = At<uintptr_t>(prediction, 0x58);
+		if (!contexts || count < 1 || count > 64)
+			return Sync::Stale;
+		const Offsets& o = GetOffsets();
+		for (int i = 0; i < count; ++i)
+		{
+			const uintptr_t context = contexts + i * 0xb8;
+			if (At<CCSPlayerController*>(context, 0x18) != pController)
+				continue;
+			const int last = At<int>(context, 0x80);
+			if (At<int>(context, 0x48) <= 0 || static_cast<int>(number) <= last || !o.TickBase)
+				return Sync::Stale;
+			const int tick = At<int>(reinterpret_cast<uintptr_t>(pController), o.TickBase);
+			return tick == At<int>(prediction, 0x44) + static_cast<int>(number) - last - 1 ? Sync::Ok : Sync::Stale;
+		}
+		return Sync::Stale;
 	}
 
 	// solace runs the game's code under a guard ("FAULT in RunCommand"); no C++ objects in here
@@ -1184,7 +1256,16 @@ namespace RunCommandTrial
 
 		// online tell: offline every start is "now", online unacked cmds get replayed first
 		static uint32_t nNow = 0, nReplay = 0, nMiss = 0, nFail = 0, maxBefore = 0, maxGap = 0, nOverCap = 0;
+		static uint32_t nSync[5] = {};
+		static uint32_t syncedCommand = 0;
 		static ULONGLONG lastLog = 0;
+
+		// later features / passes of the same cmd: already synced
+		if (pController && pCommand && !InTrial && pCommand->CommandNumber != syncedCommand)
+		{
+			syncedCommand = pCommand->CommandNumber;
+			++nSync[static_cast<int>(SyncPrediction(pController, pCommand))];
+		}
 		const auto report = [&]()
 			{
 				const ULONGLONG now = GetTickCount64();
@@ -1193,9 +1274,11 @@ namespace RunCommandTrial
 				lastLog = now;
 				const uint32_t last = pPawn && GetOffsets().MovementServices && GetOffsets().LastCommandProcessed
 					? At<uint32_t>(At<uintptr_t>(reinterpret_cast<uintptr_t>(pPawn), GetOffsets().MovementServices), GetOffsets().LastCommandProcessed) : 0;
-				MESSAGE_INFO("[prediction] cmd start: now=%u replay=%u (max %u before) no_start=%u replay_fail=%u gap max %u over cap %u | cmd %u last processed %u",
-					nNow, nReplay, maxBefore, nMiss, nFail, maxGap, nOverCap, pCommand ? pCommand->CommandNumber : 0u, last);
+				MESSAGE_INFO("[prediction] cmd start: now=%u replay=%u (max %u before) no_start=%u replay_fail=%u gap max %u over cap %u | cmd %u last processed %u | sync ok=%u stale=%u skip=%u fault=%u off=%u",
+					nNow, nReplay, maxBefore, nMiss, nFail, maxGap, nOverCap, pCommand ? pCommand->CommandNumber : 0u, last,
+					nSync[4], nSync[3], nSync[1], nSync[2], nSync[0]);
 				nNow = nReplay = nMiss = nFail = maxBefore = maxGap = nOverCap = 0;
+				std::memset(nSync, 0, sizeof(nSync));
 			};
 
 		static std::vector<CUserCmd*> before;

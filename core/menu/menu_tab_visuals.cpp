@@ -388,6 +388,17 @@ void n_menu::impl_t::tab_visuals( )
 			}
 
 			ImGui::Checkbox( "remove ragdolls", &GET_VARIABLE( g_variables.m_remove_ragdolls, bool ) );
+			ImGui::Checkbox( "remove smoke", &GET_VARIABLE( g_variables.m_remove_smoke, bool ) );
+			ImGui::Checkbox( "remove flash", &GET_VARIABLE( g_variables.m_remove_flash, bool ) );
+			if ( GET_VARIABLE( g_variables.m_remove_flash, bool ) ) {
+				ImGui::OptionPopup(
+					"remove flash settings",
+					[]( ) {
+						ImGui::SliderFloat( "opacity##remove flash", &GET_VARIABLE( g_variables.m_remove_flash_opacity, float ), 0.f,
+					                        100.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
 			ImGui::Checkbox( "remove first person legs", &GET_VARIABLE( g_variables.m_remove_first_person_legs, bool ) );
 			ImGui::Checkbox( "remove visual recoil", &GET_VARIABLE( g_variables.m_remove_visual_recoil, bool ) );
 			ImGui::Checkbox( "remove scope overlay", &GET_VARIABLE( g_variables.m_remove_scope, bool ) );

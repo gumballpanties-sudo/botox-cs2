@@ -51,6 +51,8 @@ namespace Variables::Misc
 	inline bool HeadSurfSimple = false;
 	inline int HeadSurfDistance = 500;
 	inline bool HeadSurfReverseBrake = false; // Mori "endpoint braking": off = no brake / reverse at a lip end
+	inline bool HeadSurfAdvanced = false;     // Mori "advanced": head surf + texturebug seam solver race per cmd
+	inline float HeadSurfAdvancedMs = 9.f;    // Mori "CPU allowance" 1 .. 50
 }
 
 namespace SolaceVars

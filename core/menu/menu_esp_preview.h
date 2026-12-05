@@ -7,7 +7,7 @@
 #include <vector>
 
 struct ID3D11ShaderResourceView;
-namespace n_view { ID3D11ShaderResourceView* esp_preview_texture( ); }
+namespace n_view { ID3D11ShaderResourceView* esp_preview_texture( int which ); }
 
 inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 {
@@ -48,7 +48,9 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		static int s_drag    = 0; // 0 = none, 1 = rotate, 2 = split
 
 		// real agent from the game ( hidden panorama MapPlayerPreviewPanel ), null until its layer is live
-		ID3D11ShaderResourceView* const agent = n_view::esp_preview_texture( );
+		ID3D11ShaderResourceView* const agent = n_view::esp_preview_texture( 0 );
+		// occluded twin: same agent behind a wall ( occluded chams / glow only ), drawn right of the split
+		ID3D11ShaderResourceView* const twin = n_view::esp_preview_texture( 1 );
 
 		const float split_x = body.x + body_size.x * s_split;
 		if ( interactive ) {
@@ -74,14 +76,37 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		const float agent_side = box_h / ( k_agent_b - k_agent_t );
 		const float box_w      = agent ? agent_side * ( k_agent_r - k_agent_l ) : 110.f;
 
+		const ImVec2 img_min( cx - agent_side * ( k_agent_l + k_agent_r ) * 0.5f, cy - box_h * 0.5f - agent_side * k_agent_t );
+		const ImVec2 img_max( img_min.x + agent_side, img_min.y + agent_side );
 		if ( agent ) {
-			const ImVec2 img_min( cx - agent_side * ( k_agent_l + k_agent_r ) * 0.5f, cy - box_h * 0.5f - agent_side * k_agent_t );
-			list->AddImage( static_cast< ImTextureID >( agent ), img_min, ImVec2( img_min.x + agent_side, img_min.y + agent_side ) );
+			list->PushClipRect( body, ImVec2( split_x, body_end.y ), true );
+			list->AddImage( static_cast< ImTextureID >( agent ), img_min, img_max );
+			list->PopClipRect( );
 		}
+
+		// live agent bones + panel camera ( esp.cpp update_preview ): esp projected the way the game drew the image, like botox csgo
+		n_esp::preview_agent_t live{ };
+		const bool bones = agent && n_esp::preview_agent( live );
+		const auto dot   = [ ]( const Vector3D& a, const Vector3D& b ) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+		auto live_w2s    = [ & ]( const Vector3D& world, Vector2D& screen ) -> bool {
+			const Vector3D d = world - live.cam_origin;
+			const float z    = dot( d, live.cam_forward );
+			if ( z < 1.f )
+				return false;
+			const float k = 0.5f / ( z * live.tan_half_fov ); // square layer: same fov both axes
+			screen.x      = img_min.x + agent_side * ( 0.5f + dot( d, live.cam_right ) * k );
+			screen.y      = img_min.y + agent_side * ( 0.5f - dot( d, live.cam_up ) * k );
+			return true;
+		};
 
 		// Right side of split = occluded wall preview tint
 		if ( s_split < 0.99f ) {
 			list->AddRectFilled( ImVec2( split_x, body.y ), body_end, IM_COL32( 16, 18, 26, 220 ), rounding, ImDrawFlags_RoundCornersRight );
+			if ( agent && twin ) {
+				list->PushClipRect( ImVec2( split_x, body.y ), body_end, true );
+				list->AddImage( static_cast< ImTextureID >( twin ), img_min, img_max );
+				list->PopClipRect( );
+			}
 		}
 
 		// image can't turn, so 3d box / skeleton stay facing it
@@ -89,6 +114,8 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		const float cos_y = std::cos( yaw );
 		const float sin_y = std::sin( yaw );
 		auto preview_w2s  = [ & ]( const Vector3D& world, Vector2D& screen ) -> bool {
+			if ( bones )
+				return live_w2s( world, screen );
 			const float rx = world.x * cos_y - world.y * sin_y;
 			const float rz = world.y * cos_y + world.x * sin_y;
 			const float persp = 1.f / ( 1.f + rz * 0.0022f );
@@ -172,6 +199,37 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		player.has_los   = true;
 		player.los_start = head;
 		player.los_end   = Vector3D( head.x, head.y + 36.f, head.z );
+
+		if ( bones ) {
+			// botox csgo: standing hull through the agent frame, 2d box = its projected corners
+			const Vector3D mins( -16.f, -16.f, 0.f ), maxs( 16.f, 16.f, 72.f );
+			const auto& m = live.frame.data;
+			float l = FLT_MAX, t = FLT_MAX, r = -FLT_MAX, b = -FLT_MAX;
+			bool projected = true;
+			for ( int i = 0; i < 8 && projected; i++ ) {
+				const Vector3D p( ( i & 1 ) ? maxs.x : mins.x, ( i & 2 ) ? maxs.y : mins.y, ( i & 4 ) ? maxs.z : mins.z );
+				const Vector3D w( m[ 0 ][ 0 ] * p.x + m[ 0 ][ 1 ] * p.y + m[ 0 ][ 2 ] * p.z + m[ 0 ][ 3 ],
+				                  m[ 1 ][ 0 ] * p.x + m[ 1 ][ 1 ] * p.y + m[ 1 ][ 2 ] * p.z + m[ 1 ][ 3 ],
+				                  m[ 2 ][ 0 ] * p.x + m[ 2 ][ 1 ] * p.y + m[ 2 ][ 2 ] * p.z + m[ 2 ][ 3 ] );
+				Vector2D s{ };
+				projected = live_w2s( w, s );
+				l = ImMin( l, s.x ), t = ImMin( t, s.y ), r = ImMax( r, s.x ), b = ImMax( b, s.y );
+			}
+			if ( projected ) {
+				player.box.left   = l;
+				player.box.top    = t;
+				player.box.right  = r;
+				player.box.bottom = b;
+				player.box.width  = r - l;
+				player.box.height = b - t;
+			}
+			player.obb_mins       = mins;
+			player.obb_maxs       = maxs;
+			player.frame          = live.frame;
+			player.skeleton_edges = live.edges;
+			player.los_start      = live.head;
+			player.los_end        = live.head + live.forward * 36.f;
+		}
 
 		// Visible pass (left of split)
 		player.visible = true;

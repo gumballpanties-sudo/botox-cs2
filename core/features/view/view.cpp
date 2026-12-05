@@ -186,6 +186,65 @@ namespace
 
 		return o_post_fx( a, b, c, d, fx );
 	}
+
+	/* ---- botox csgo remove smoke: skip the smoke volume draw ( velocity render_smoke ). csgo wireframe / opacity modes have no cs2 path ---- */
+	using render_smoke_fn = void( __fastcall* )( void*, void*, int, int, void*, void* );
+	render_smoke_fn o_render_smoke = nullptr;
+
+	void __fastcall hk_render_smoke( void* a, void* b, int c, int d, void* e, void* f )
+	{
+		if ( GET_VARIABLE( g_variables.m_remove_smoke, bool ) && !g_ctx.m_unloading )
+			return;
+		o_render_smoke( a, b, c, d, e, f );
+	}
+
+	/* ---- remove flash: scale max / overlay / screenshot alpha by opacity on local + spectated pawn, only for this draw ----
+	   overlay alpha is built from max alpha before the draw, so max alone = no change ( only 0 = skip draw worked ) */
+	using draw_flash_fn = void( __fastcall* )( void*, int, void*, void*, void* );
+	draw_flash_fn o_draw_flash = nullptr;
+
+	void __fastcall hk_draw_flash( void* a, int b, void* c, void* d, void* e )
+	{
+		if ( !GET_VARIABLE( g_variables.m_remove_flash, bool ) || g_ctx.m_unloading || !EntitySystem::pEntitySystem )
+			return o_draw_flash( a, b, c, d, e );
+
+		const float opacity = std::clamp( GET_VARIABLE( g_variables.m_remove_flash_opacity, float ), 0.f, 100.f );
+		if ( opacity <= 0.f )
+			return;
+		if ( opacity >= 100.f )
+			return o_draw_flash( a, b, c, d, e );
+
+		C_CSPlayerPawn* const pawn  = C_CSPlayerPawn::GetLocalPlayer( );
+		void** const services       = n_view::field< void* >( pawn, "C_BasePlayerPawn", "m_pObserverServices" );
+		const std::uint32_t* handle = services && *services ? n_view::field< std::uint32_t >( *services, "CPlayer_ObserverServices", "m_hObserverTarget" ) : nullptr;
+		C_BaseEntity* const target  = handle ? n_hud::from_handle( *handle ) : nullptr;
+		void* const pawns[ 2 ]{ pawn, target && target != reinterpret_cast< C_BaseEntity* >( pawn ) ? target : nullptr };
+
+		struct slot_t { float* p; float saved, wrote; };
+		static constexpr const char* k_names[ 3 ]{ "m_flFlashMaxAlpha", "m_flFlashOverlayAlpha", "m_flFlashScreenshotAlpha" };
+		slot_t slots[ 6 ]{ };
+		int count       = 0;
+		const float k   = opacity * 0.01f;
+		for ( void* const base : pawns )
+			for ( const char* const name : k_names )
+				if ( float* const p = n_view::field< float >( base, "C_CSPlayerPawnBase", name ) ) {
+					slots[ count ] = { p, *p, *p * k };
+					*p             = slots[ count++ ].wrote;
+				}
+
+		static float s_last_log = -1.f;
+		if ( count >= 3 && slots[ 1 ].saved > 1.f && std::fabs( slots[ 1 ].saved - s_last_log ) > 40.f ) {
+			s_last_log = slots[ 1 ].saved;
+			MESSAGE_INFO( "[f_view] flash pre: max %.0f overlay %.0f shot %.0f k %.2f", slots[ 0 ].saved, slots[ 1 ].saved, slots[ 2 ].saved, k );
+		}
+
+		o_draw_flash( a, b, c, d, e );
+
+		/* game rewrote it in the draw = keep game value ( client-only, recomputed next frame ), else restore */
+		for ( int i = 0; i < count; ++i )
+			if ( *slots[ i ].p == slots[ i ].wrote )
+				*slots[ i ].p = slots[ i ].saved;
+	}
 }
 
 /* ---- shared helpers ---- */
@@ -301,6 +360,19 @@ void f_view::setup( )
 	if ( !HooksManager::CreateHook( "f_view PostFxLayers", "client.dll", "48 89 5C 24 18 55 56 41 54 41 56 41 57 48 8D 6C 24 D1 48 81", false, &o_post_fx,
 	                                reinterpret_cast< void* >( hk_post_fx ) ) )
 		MESSAGE_ERROR( "[f_view] post fx hook failed: remove scope off" );
+	if ( !HooksManager::CreateHook( "f_view DrawFlashEffect", "client.dll", "85 D2 0F 88 ? ? ? ? 48 89 4C 24 ? 55 56", false, &o_draw_flash,
+	                                reinterpret_cast< void* >( hk_draw_flash ) ) )
+		MESSAGE_ERROR( "[f_view] draw flash hook failed: remove flash off" );
+	/* call site inside SmokeVolumeDrawArray -> E8 target */
+	std::uint8_t* const smoke_call = Utils::Memory::SignatureScan( "client.dll", "5C 24 28 48 89 44 24 20 E8 ? ? ? ? 48 8B 5C 24 60" );
+	std::uint8_t* const smoke_fn   = smoke_call ? Utils::Memory::RelativeAddress( smoke_call + 8, 1, 5 ) : nullptr;
+	const bool smoke_ok = smoke_fn && MH_CreateHook( smoke_fn, reinterpret_cast< void* >( hk_render_smoke ), reinterpret_cast< void** >( &o_render_smoke ) ) == MH_OK &&
+	                      MH_EnableHook( smoke_fn ) == MH_OK;
+	if ( smoke_ok ) {
+		MESSAGE_INFO( "[f_view] render smoke hooked at %p", smoke_fn );
+	} else {
+		MESSAGE_ERROR( "[f_view] render smoke hook failed ( pattern %p ): remove smoke off", smoke_call );
+	}
 	n_view::esp_preview_setup( );
 
 	const CConVar* const vm_fov = convar( "viewmodel_fov" );

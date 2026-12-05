@@ -169,6 +169,22 @@ inline bool catch_window(const prediction::State &s,const Target &t,Vec half)
 }
 inline bool fastfall_catch(const prediction::State &s,const Target &t,Vec half,float entry_speed,float reserve=catch_margin)
 {return ground(s)||(s.velocity[2]<=entry_speed+2&&fastfall_time(s,t,half)<=fastfall_left(s)-reserve);}
+// botox csgo far gate: steer only toward a face the air can close before the catch window; beside the column (64u) never refuses
+inline float time_to_height(float z,float vz,float h,float g)
+{const float drop=z-h;return drop>0&&g>0?(vz+std::sqrt(vz*vz+2*g*drop))/g:0.f;}
+inline bool reachable(const prediction::State &s,const Target &t,Vec half,const Physics &physics)
+{
+    const float gap=horizontal(alignment_goal(s,t,half,false,true)-position(s));
+    if(gap<=64)return true;
+    const float window=time_to_height(s.origin[2],s.velocity[2],catch_height(t,half),physics.gravity)-.2f;
+    return window>0&&gap<=std::max(horizontal(velocity(s)),physics.air_cap)*window+8;
+}
+// botox csgo ours_ladder: a ladder caught out of our own active airborne command is ours, forecast endpoint or not
+inline bool fell_onto(const prediction::State &s,bool was_air){return was_air&&ladder(s)&&!ground(s);}
+// botox csgo hands adopt: hanging on a climbed ladder, no keys, hold / toggle bind (always-on would slide every ladder pause),
+// not at its foot
+inline bool hands_adopt(const prediction::State &s,const Target &t,bool real_bind)
+{return real_bind&&ladder(s)&&!ground(s)&&t.bottom_known&&s.origin[2]-t.bottom>16;}
 inline bool jump_ready(const prediction::State &s)
 {return float(s.tick+1)*(1.f/64)+.00001f>=s.ladder_jump_time;}
 inline float into_yaw(const Target &t){return std::atan2(-t.normal.y,-t.normal.x)*57.295779513f;}
@@ -251,6 +267,7 @@ template<class Driver>bool catch_plan(Driver &d,const prediction::State &root,co
     const auto contact=face_contact(root,target,half);
     if(!target.bottom_known||root.origin[2]+half.z<target.bottom-.5f||
         (!approach&&(!contact.overlap||contact.gap<-.5f||contact.gap>2.f||!catch_window(root,target,half))))return fail("Outside validated catch contact / timing window");
+    if(approach&&!reachable(root,target,half,physics))return fail("Ladder out of reach before the catch window");
     const bool support=floor_exit(target,half);
     int first=-1;bool caught=false,rejected=false;float entry_speed{};Plan p;const char *rejection="Catch forecast rejected";
     if(!rollout(d,root,ticks,[&](const auto &s,int index){if(ladder(s)){Action a;a.jump=1;a.pitch=pitch;a.yaw=into_yaw(target);return a;}

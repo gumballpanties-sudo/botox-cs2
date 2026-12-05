@@ -400,8 +400,8 @@ auto CTextureBug::TimeLeft( Context_t& Ctx ) -> bool
 {
 	const double budget=Ctx.m_bLumia?std::clamp(double(Settings::Misc::LumiaTextureBugSearchMs),.5,50.):TB_TIME_CAP;
 	const double time=Ctx.m_bLumiaSeed?budget*.5:budget;
-	const int sims=Ctx.m_bLumiaSeed?48:Ctx.m_bLumia?96:48;
-	const int steps=Ctx.m_bLumia?384:192;
+	const int sims=Ctx.m_bLumiaSeed?48:Ctx.m_bLumia?LUMIA_TRIAL_CAP:48;
+	const int steps=Ctx.m_bLumia?LUMIA_STEP_CAP:192;
 	if(Ctx.m_bLumia) {
 		unsigned causes=0;
 		if(Ctx.m_Timer.Ms()>=time)causes|=limit_time;

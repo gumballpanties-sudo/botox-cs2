@@ -344,6 +344,9 @@ void n_menu::impl_t::tab_movement( )
 						ImGui::Label( "head surf keybind" );
 						ImGui::Keybind( "head surf key", &GET_VARIABLE( g_variables.m_mv_head_surf_key, key_bind_t ) );
 						ImGui::Checkbox( "reverse & brake##mvhsbrake", &GET_VARIABLE( g_variables.m_mv_head_surf_reverse_brake, bool ) );
+						ImGui::Checkbox( "advanced##mvhsadv", &GET_VARIABLE( g_variables.m_mv_head_surf_advanced, bool ) );
+						if ( GET_VARIABLE( g_variables.m_mv_head_surf_advanced, bool ) )
+							ImGui::SliderFloat( "cpu allowance##mvhsadvms", &GET_VARIABLE( g_variables.m_mv_head_surf_advanced_ms, float ), 1.f, 50.f, "%.1f ms" );
 						ImGui::Checkbox( "visualise##mvhsviz", &GET_VARIABLE( g_variables.m_mv_head_surf_visualise, bool ) );
 						ImGui::Checkbox( "lines##mvhslines", &GET_VARIABLE( g_variables.m_mv_head_surf_lines, bool ) );
 						ImGui::Checkbox( "simple visuals##mvhssimple", &GET_VARIABLE( g_variables.m_mv_head_surf_simple, bool ) );

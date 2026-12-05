@@ -132,6 +132,8 @@ struct GeometryCheck
 };
 struct DropGeometry { bool checked{};CandidateKey input{};GeometryCheck root{},forecast{}; };
 enum LimitCause : unsigned { limit_time=1,limit_trials=2,limit_steps=4,limit_traces=8,limit_fault=16 };
+// botox 12-05 eve: Mori 96 / 384. The trial cap ended 5 of 25 rides before search ms ran out; search ms still bounds the CPU
+inline constexpr int LUMIA_TRIAL_CAP=160,LUMIA_STEP_CAP=640;
 struct LimitSnapshot
 {
     unsigned causes{},first{};

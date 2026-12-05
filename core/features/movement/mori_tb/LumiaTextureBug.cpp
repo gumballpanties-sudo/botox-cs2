@@ -56,20 +56,22 @@ auto CTextureBug::SameHull(const SolaceMove::Hull_t& a,const SolaceMove::Hull_t&
 
 namespace {
 // Small native contact/encoding losses are allowed; a useful moving ride must
-// retain at least 98% of its root tangent speed, losing at most 2 u/s over the
-// complete measured horizon. Normal velocity is deliberately not constrained.
-double travel_minimum(double speed) {return speed-(std::min)(2.,speed*.02);}
+// retain at least 98% of its root tangent speed per tick, losing at most 2 u/s a
+// tick. Normal velocity is deliberately not constrained.
+// botox 12-05 eve: was 2 u/s over the whole horizon = every 3+ tick hold proof failed on a wall that costs ~1 u/s a tick, the
+// ride ended ("no sustainable holding input", travel rejects) while the published first tick lost the same speed anyway
+double travel_minimum(double speed,int tick) {return speed-(std::min)(2.,speed*.02)*double(tick+1);}
 }
 // The travel checks below: Mori asks them only in its wallsurf solver (stance search), so plain texturebug published braking
 // rides (user 12-05 "tb loses speed"; interium Texture Bug "not taken where it would cost speed"). Now always, except AirStuck
 // (brakes on purpose) and reverse & brake.
-auto CTextureBug::LumiaTravelStep(const Context_t& ctx,const Vector3& before,const Trial_t& state) const -> bool
+auto CTextureBug::LumiaTravelStep(const Context_t& ctx,const Vector3& before,const Trial_t& state,int tick) const -> bool
 {
     if(ctx.m_bStationary||ctx.m_bReverseBrake)return true;
     const double root=double(ctx.m_vecVelocity.m_x)*ctx.m_flTangent[0]+double(ctx.m_vecVelocity.m_y)*ctx.m_flTangent[1];
     if(!std::isfinite(root)||!state.m_bValid)return false;
     if(std::fabs(root)<=.1)return true; // no existing useful tangent travel to preserve
-    const double sign=root<0?-1.:1.,minimum=travel_minimum(std::fabs(root));
+    const double sign=root<0?-1.:1.,minimum=travel_minimum(std::fabs(root),(std::max)(0,tick));
     const auto& coders=decision().coders;
     const double speed=sign*(double(shared::physics::Quantize(&coders[0],state.m_vecVelocity.m_x))*ctx.m_flTangent[0]+
         double(shared::physics::Quantize(&coders[1],state.m_vecVelocity.m_y))*ctx.m_flTangent[1]);
@@ -82,7 +84,7 @@ auto CTextureBug::LumiaTravelStep(const Context_t& ctx,const Vector3& before,con
 auto CTextureBug::LumiaTravelSafe(const Context_t& ctx,const LumiaPath_t& path) const -> bool
 {
     if(ctx.m_bStationary||ctx.m_bReverseBrake)return true;
-    for(int i=0;i<path.count;++i)if(!LumiaTravelStep(ctx,i?path.states[i-1].m_vecOrigin:ctx.m_vecOrigin,path.states[i]))return false;
+    for(int i=0;i<path.count;++i)if(!LumiaTravelStep(ctx,i?path.states[i-1].m_vecOrigin:ctx.m_vecOrigin,path.states[i],i))return false;
     return path.count>0;
 }
 auto CTextureBug::LumiaTravelReplacement(const Context_t& ctx,const LumiaPath_t& candidate,const LumiaPath_t& selected) const -> bool
@@ -115,7 +117,7 @@ auto CTextureBug::LumiaRecordTravel(const Context_t& ctx,const LumiaPath_t& path
     t.raw_forward=ctx.m_Base.m_flForward.value_or(0);t.raw_left=ctx.m_Base.m_flLeft.value_or(0);t.raw_buttons=ctx.m_Base.m_nButtons[0];
     t.opening_forward=ctx.m_flOpeningForward;t.opening_left=ctx.m_flOpeningLeft;
     const double root=double(ctx.m_vecVelocity.m_x)*ctx.m_flTangent[0]+double(ctx.m_vecVelocity.m_y)*ctx.m_flTangent[1];
-    t.start_speed=std::fabs(root);t.minimum_speed=travel_minimum(t.start_speed);t.branch=path.branch;t.score=path.score;
+    t.start_speed=std::fabs(root);t.minimum_speed=travel_minimum(t.start_speed,0);t.branch=path.branch;t.score=path.score;
     t.coverage_ticks=0;t.forecast_contact=false;t.braking=false;t.first_progress=t.total_progress=0;
     if(!path.count)return;
     const double sign=root<0?-1.:1.;
@@ -449,7 +451,7 @@ auto CTextureBug::LumiaTrial(Context_t &ctx,LumiaPath_t &path,int suffix_mode,fl
     path.failure={};path.failure.horizon=path.count;
     if(path.count<1||path.count>LUMIA_HORIZON)return false;
     if(!TimeLeft(ctx)){path.failure.valid=true;path.failure.code=host().operation_failed||host().fault?7:6;path.failure.reason=decision().rejected;return false;}
-    if(host().sample.steps+path.count>384){decision().truncated=true;++decision().rejects[6];decision().rejected="Lumia native-step reserve exhausted";
+    if(host().sample.steps+path.count>LUMIA_STEP_CAP){decision().truncated=true;++decision().rejects[6];decision().rejected="Lumia native-step reserve exhausted";
         LumiaLimit(ctx,limit_steps,path.count);
         path.failure.valid=true;path.failure.code=6;path.failure.reason=decision().rejected;return false;}
     ++ctx.m_nSims;++decision().evaluated;
@@ -623,7 +625,7 @@ auto CTextureBug::LumiaTrial(Context_t &ctx,LumiaPath_t &path,int suffix_mode,fl
             if(path.score.held_ticks>=2)path.score.quality=3;
         }
         else path.score.quality=1;
-        if(!LumiaTravelStep(ctx,beforeP,state)) {++decision().travel.rejected;return reject(4,"Wallsurf tangent travel is not preserved");}
+        if(!LumiaTravelStep(ctx,beforeP,state,tick)) {++decision().travel.rejected;return reject(4,"Wallsurf tangent travel is not preserved");}
         if(!path.score.observe(v.m_x,v.m_y,ctx.m_flTangent[0],ctx.m_flTangent[1],decision().coders))return reject(0,"Lumia speed encoding failed");
         path.score.key=InputKey(path.inputs[0]);
         ++completed;return false;
@@ -720,7 +722,7 @@ auto CTextureBug::LumiaBrake(Context_t& ctx,LumiaPath_t& selected) -> void
     const double baselineTerminalGap=std::fabs(EndGap(ctx,fallback.states[fallback.count-1])-target);
     const double baselineFirstGap=std::fabs(EndGap(ctx,fallback.states[0])-target);
     const double gapCell=(std::max)(.00000001,std::fabs(ctx.m_flSpacing)*.5);
-    const int ceiling=(std::min)(96,ctx.m_nSims+36);
+    const int ceiling=(std::min)(LUMIA_TRIAL_CAP,ctx.m_nSims+36);
     auto consider=[&](float push,float strength,int normalMode,bool preserveCatch=false) {
             if(ctx.m_nSims>=ceiling||!TimeLeft(ctx))return false;
             braking.m_BrakeInto.reset();
@@ -812,8 +814,8 @@ auto CTextureBug::LumiaRise(Context_t& ctx,LumiaPath_t& path) -> bool
     auto& d=decision().rise;d.requested=true;
     const double remaining=std::clamp(double(Settings::Misc::LumiaTextureBugSearchMs),.5,50.)-ctx.m_Timer.Ms();
     d.allowance=(std::min)(2.5,(std::max)(0.,remaining)*.4);
-    const unsigned steps=unsigned((std::max)(0,(std::min)(64,384-host().sample.steps-12)));
-    const unsigned trials=unsigned((std::max)(0,(std::min)(24,96-ctx.m_nSims-12)));
+    const unsigned steps=unsigned((std::max)(0,(std::min)(64,LUMIA_STEP_CAP-host().sample.steps-12)));
+    const unsigned trials=unsigned((std::max)(0,(std::min)(24,LUMIA_TRIAL_CAP-ctx.m_nSims-12)));
     const unsigned traces=unsigned((std::max)(0,(std::min)(96,SolaceMove::TracesLeft()-16)));
     auto proposal=solace_port::acquire_rise(ctx.m_pCmd,ctx.m_pPawn,host().movement,ctx.m_pController,host().actor,host().sequence,
                                            d.allowance,trials,steps,traces);
@@ -892,7 +894,7 @@ auto CTextureBug::LumiaPreventDrift(Context_t& ctx,LumiaPath_t& selected) -> voi
     d.preventive=true;
     std::array<Input_t,20> pool{};const int size=LumiaHoldCandidates(ctx,selected.inputs[0],pool);
     const auto baseline=selected;
-    const int ceiling=(std::min)(96,ctx.m_nSims+32);
+    const int ceiling=(std::min)(LUMIA_TRIAL_CAP,ctx.m_nSims+32);
     for(int i=0;i<size&&ctx.m_nSims<ceiling&&TimeLeft(ctx);++i) {
         for(bool feedback:{true,false}) {
             if(ctx.m_nSims>=ceiling||!TimeLeft(ctx))break;
@@ -1053,7 +1055,7 @@ auto CTextureBug::LumiaSearch(Context_t &ctx) -> void
         f.expected_velocity={expected.m_vecVelocity.m_x,expected.m_vecVelocity.m_y,expected.m_vecVelocity.m_z};
     };
     LumiaPath_t blocked;
-    auto extend_prefix=[&](LumiaPath_t prefix,int ceiling=96) {
+    auto extend_prefix=[&](LumiaPath_t prefix,int ceiling=LUMIA_TRIAL_CAP) {
         if(ctx.m_bStationary&&prefix.catch_tick>=0)ceiling=(std::min)(ceiling,84);
         if(ctx.m_bStationary&&best.count&&best.catch_tick==0&&best.score.quality==3)return;
         while(prefix.count<LUMIA_HORIZON&&ctx.m_nSims<ceiling&&TimeLeft(ctx)) {
@@ -1094,8 +1096,8 @@ auto CTextureBug::LumiaSearch(Context_t &ctx) -> void
         d.warm_checked=true;d.warm_valid=trial(warm);
         if(d.warm_valid) {
             accept(warm);
-            const int repairReserve=(std::min)(12,(std::max)(0,96-ctx.m_nSims)/2);
-            extend_prefix(warm,96-repairReserve);
+            const int repairReserve=(std::min)(12,(std::max)(0,LUMIA_TRIAL_CAP-ctx.m_nSims)/2);
+            extend_prefix(warm,LUMIA_TRIAL_CAP-repairReserve);
             if(best.count&&!host().operation_failed&&!host().fault) {
                 if(best.count==LUMIA_HORIZON||!blocked.count) {
                     if(!ctx.m_bStationary)LumiaPreventDrift(ctx,best);
@@ -1164,7 +1166,7 @@ auto CTextureBug::LumiaSearch(Context_t &ctx) -> void
     // whose ordinary continuation failed enters this bounded recovery search.
     if(consecutive&&holding&&TimeLeft(ctx)) {
         std::array<Input_t,16> recovery{};const int size=LumiaRecoveryCandidates(ctx,recovery);
-        const int ceiling=(std::min)(96,ctx.m_nSims+16);
+        const int ceiling=(std::min)(LUMIA_TRIAL_CAP,ctx.m_nSims+16);
         for(int i=0;i<size&&ctx.m_nSims<ceiling&&TimeLeft(ctx);++i) {
             LumiaPath_t path;path.count=1;path.inputs[0]=recovery[i];
             const double angle=recovery[i].m_flYaw*.0174532925199433;
@@ -1202,7 +1204,7 @@ auto CTextureBug::LumiaSearch(Context_t &ctx) -> void
     entryCount=(std::min)(entryCount,ctx.m_bAutoCrouch?40:ctx.m_bStanceSearch?28:24);
     // Protect entry coverage from speculative follow-ups. With a tight
     // remaining allowance, reserve only what can fit alongside catch proof.
-    const int coverage=(std::min)(entryCount,(std::max)(4,(96-ctx.m_nSims)/2));
+    const int coverage=(std::min)(entryCount,(std::max)(4,(LUMIA_TRIAL_CAP-ctx.m_nSims)/2));
     auto entryBudget=[&] {
         if(!ctx.m_bStationary)return true;
         const double allowance=std::clamp(double(Settings::Misc::LumiaTextureBugSearchMs),.5,50.);
@@ -1210,8 +1212,8 @@ auto CTextureBug::LumiaSearch(Context_t &ctx) -> void
     };
     for(int entryStart=0;entryStart<entryCount&&entryBudget()&&TimeLeft(ctx);entryStart+=4) {
         const int entryEnd=(std::min)(entryStart+4,entryCount);
-        const int cohortCeiling=(std::min)(96,ctx.m_nSims+12);
-        const int futureCeiling=(std::min)(cohortCeiling,96-(std::max)(0,coverage-entryEnd));
+        const int cohortCeiling=(std::min)(LUMIA_TRIAL_CAP,ctx.m_nSims+12);
+        const int futureCeiling=(std::min)(cohortCeiling,LUMIA_TRIAL_CAP-(std::max)(0,coverage-entryEnd));
         std::array<LumiaPath_t,LUMIA_WIDTH> beam{};int beamCount=1;
         ++d.entry_cohorts;
         for(int depth=0;depth<LUMIA_HORIZON&&beamCount&&entryBudget()&&TimeLeft(ctx)&&(!depth||ctx.m_nSims<futureCeiling);++depth) {
@@ -1253,7 +1255,7 @@ auto CTextureBug::LumiaSearch(Context_t &ctx) -> void
                     if(path.score.quality==2&&path.catch_tick+3<=LUMIA_HORIZON&&d.proof_bursts<3) {
                         ++d.proof_bursts;const int start=ctx.m_nSims;
                         const int visited=depth?entryEnd:entryStart+i+1;
-                        const int proofCeiling=(std::min)({96-(std::max)(0,coverage-visited),cohortCeiling,start+10});
+                        const int proofCeiling=(std::min)({LUMIA_TRIAL_CAP-(std::max)(0,coverage-visited),cohortCeiling,start+10});
                         extend_prefix(path,proofCeiling);d.proof_trials+=ctx.m_nSims-start;
                         if(host().operation_failed||host().fault)return;
                         if(best.count){publish();return;}

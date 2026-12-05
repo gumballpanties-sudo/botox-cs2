@@ -9,31 +9,8 @@
    generated a second time with an additive material whose mask band pans across the gun's uv */
 namespace
 {
-	/* CMeshPrimitiveOutputBuffer ( ZOPA c_mesh_primitive_output_buffer, 0x28 ): checked like ZOPA before every use */
-	struct output_buffer_t {
-		n_materials::draw_primitive_t* m_array;
-		int m_capacity;
-		int m_size;
-		int m_overflow_size;
-		int m_reserved;
-		n_materials::draw_primitive_t* m_overflow;
-		int m_overflow_capacity;
-		int m_flags;
-
-		int count( ) const
-		{
-			if ( m_size < 0 || m_overflow_size < 0 || m_capacity < 0 || m_overflow_capacity < 0 || m_size > m_capacity ||
-			     m_overflow_size > m_overflow_capacity || ( m_size && !m_array ) || ( m_overflow_size && !m_overflow ) || m_size > ( 1 << 20 ) - m_overflow_size )
-				return -1;
-			return m_size + m_overflow_size;
-		}
-
-		n_materials::draw_primitive_t* at( const int index ) const
-		{
-			return index < m_size ? &m_array[ index ] : &m_overflow[ index - m_size ];
-		}
-	};
-	static_assert( sizeof( output_buffer_t ) == 0x28 );
+	using n_materials::output_buffer_t;
+	using n_materials::prim_vector_t;
 
 	/* fresnel exp 0.001 / min 0 / max 1 = flat, what every stock csgo_effects vmat ships ( old 1.5 / 1 / 0 = the rim glow look ).
 	   the band = mask1 retake_gradient ( BC4, 4 soft rows per tile, peak ~0.047 tex wide, used panned by retakes_blocker_dynamic ),
@@ -101,8 +78,7 @@ namespace
 	int g_pending_key = -1;
 	float g_pending_since = 0.f;
 
-	using fn_generate_t = void*( __fastcall* )( void*, void*, void*, output_buffer_t* );
-	fn_generate_t o_generate = nullptr;
+	n_materials::fn_generate_t o_generate = nullptr;
 
 	using fn_sort_t = void( __fastcall* )( void*, void*, void*, unsigned int );
 	fn_sort_t o_sort = nullptr;
@@ -170,34 +146,6 @@ namespace
 		}
 	}
 
-	int seh_count( output_buffer_t* buffer )
-	{
-		__try {
-			return buffer->count( );
-		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
-			return -1;
-		}
-	}
-
-	/* m_pDuplicateDispatchPrimitives ( output buffer +0x8e8 ): 0x18007d7c0 puts a primitive here instead of the main array when
-	   the desc vtable[26] gate passes ( two render convars on, mesh +0x230 null ); CUtlVector count +0, memory +8, capacity +0x10 */
-	struct prim_vector_t {
-		int m_size;
-		int m_pad;
-		n_materials::draw_primitive_t* m_memory;
-		int m_capacity;
-	};
-
-	prim_vector_t* seh_dispatch( output_buffer_t* buffer )
-	{
-		__try {
-			auto* vector = *reinterpret_cast< prim_vector_t** >( reinterpret_cast< std::uint8_t* >( buffer ) + 0x8e8 );
-			return vector && vector->m_size >= 0 && vector->m_size <= vector->m_capacity && ( !vector->m_size || vector->m_memory ) ? vector : nullptr;
-		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
-			return nullptr;
-		}
-	}
-
 	void seh_paint_dispatch( prim_vector_t* vector, const int from, void* material, const std::uint32_t rgba )
 	{
 		__try {
@@ -231,88 +179,35 @@ namespace
 	void* __fastcall hk_generate( void* desc, void* object, void* view, output_buffer_t* buffer )
 	{
 		/* first person legs = own pawn model: never generated, so no primitive in either array ( also takes its shadow ) */
-		const int hidden = g_shared.m_hidden_pawn;
-		if ( hidden >= 0 && object && !g_ctx.m_unloading && seh_owner_index( object ) == hidden )
+		const int owner = object && !g_ctx.m_unloading ? seh_owner_index( object ) : -1;
+		if ( owner >= 0 && owner == g_shared.m_hidden_pawn )
 			return nullptr;
 
-		const int chams_before = ( !g_ctx.m_unloading && buffer && n_materials::chams_any_enabled( ) ) ? seh_count( buffer ) : -1;
-			
-		void* result           = o_generate( desc, object, view, buffer );
-
-		if ( chams_before >= 0 ) {
-			const int chams_after = seh_count( buffer );
-			if ( chams_after > chams_before ) {
-				bool dual = false;
-				for ( int i = chams_before; i < chams_after; ++i ) {
-					if ( n_materials::chams_wants_dual_pass( buffer->at( i ) ) ) {
-						dual = true;
-						break;
-					}
-				}
-				if ( dual ) {
-					for ( int i = chams_before; i < chams_after; ++i )
-						n_materials::chams_paint_prim( buffer->at( i ), true );
-					o_generate( desc, object, view, buffer );
-					const int chams_after2 = seh_count( buffer );
-					for ( int i = chams_after; i < chams_after2; ++i )
-						n_materials::chams_paint_prim( buffer->at( i ), false );
-				} else {
-					for ( int i = chams_before; i < chams_after; ++i ) {
-						if ( !n_materials::chams_paint_prim( buffer->at( i ), false ) )
-							n_materials::chams_paint_prim( buffer->at( i ), true );
-					}
-				}
-			}
-		}
-
-		if ( chams_before >= 0 ) {
-			const int chams_after = seh_count( buffer );
-			if ( chams_after > chams_before ) {
-				bool dual = false;
-				for ( int i = chams_before; i < chams_after; ++i ) {
-					if ( n_materials::chams_wants_dual_pass( buffer->at( i ) ) ) {
-						dual = true;
-						break;
-					}
-				}
-				if ( dual ) {
-					for ( int i = chams_before; i < chams_after; ++i )
-						n_materials::chams_paint_prim( buffer->at( i ), true );
-					o_generate( desc, object, view, buffer );
-					const int chams_after2 = seh_count( buffer );
-					for ( int i = chams_after; i < chams_after2; ++i )
-						n_materials::chams_paint_prim( buffer->at( i ), false );
-				} else {
-					for ( int i = chams_before; i < chams_after; ++i ) {
-						if ( !n_materials::chams_paint_prim( buffer->at( i ), false ) )
-							n_materials::chams_paint_prim( buffer->at( i ), true );
-					}
-				}
-			}
-		}
+		void* result = nullptr;
+		if ( owner < 0 || !buffer || !n_materials::chams_generate( o_generate, desc, object, view, buffer, owner, result ) )
+			result = o_generate( desc, object, view, buffer );
 
 		if ( g_shared.m_weapon >= 0 && object )
-			note_owner( seh_owner_index( object ) );
+			note_owner( owner );
 
 		const std::uint32_t rgba = g_shared.m_rgba;
 		if ( g_ctx.m_unloading || g_shared.m_weapon < 0 || !( rgba >> 24 ) || !object || !buffer )
 			return result;
-		const int owner = seh_owner_index( object );
-		bool ours       = false;
+		bool ours = false;
 		for ( const auto& weapon : g_shared.m_weapons )
 			ours = ours || ( owner >= 0 && weapon.load( std::memory_order_relaxed ) == owner );
 		if ( !ours )
 			return result;
 
 		void* const material = n_materials::handle_material( g_shared.m_material );
-		const int before     = seh_count( buffer );
+		const int before     = n_materials::buffer_count( buffer );
 		if ( !material || before < 0 )
 			return result;
-		prim_vector_t* const dispatch = seh_dispatch( buffer );
+		prim_vector_t* const dispatch = n_materials::dispatch_prims( buffer );
 		const int dispatch_before     = dispatch ? dispatch->m_size : 0;
 
 		o_generate( desc, object, view, buffer );
-		const int after          = seh_count( buffer );
+		const int after          = n_materials::buffer_count( buffer );
 		const int dispatch_after = dispatch ? dispatch->m_size : 0;
 		if ( after > before )
 			seh_paint( buffer, before, after, material, rgba );
@@ -340,6 +235,27 @@ namespace
 		for ( int i = found; i < k_weapons; i++ )
 			g_shared.m_weapons[ i ] = -1;
 		return found ? found : -1;
+	}
+}
+
+int n_materials::buffer_count( output_buffer_t* buffer )
+{
+	__try {
+		return buffer->count( );
+	} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+		return -1;
+	}
+}
+
+/* 0x18007d7c0 puts a primitive here instead of the main array when the desc vtable[26] gate passes ( two render convars on,
+   mesh +0x230 null ) */
+n_materials::prim_vector_t* n_materials::dispatch_prims( output_buffer_t* buffer )
+{
+	__try {
+		auto* vector = *reinterpret_cast< prim_vector_t** >( reinterpret_cast< std::uint8_t* >( buffer ) + 0x8e8 );
+		return vector && vector->m_size >= 0 && vector->m_size <= vector->m_capacity && ( !vector->m_size || vector->m_memory ) ? vector : nullptr;
+	} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+		return nullptr;
 	}
 }
 

@@ -1083,10 +1083,13 @@ namespace
 	}
 
 	// the speed off the wall that brings the hull to the gap wanted and still can be stopped there
-	float SpeedTo(float off)
+	float SpeedTo(float off, float brake = 0.f)
 	{
 		// the offset in one tick, at most 45 (lab 12-05 nuke: the old 11 + half, at most 27, came too late 41 times; 643 vs 629 of 756 caught)
-		const float speed = (std::min)(std::fabs(off) * 64.f, 45.f);
+		float speed = (std::min)(std::fabs(off) * 64.f, 45.f);
+		// rising (air friction 0.25) only brake u/s a tick: no faster than still stops in the offset, else over the top and landed
+		if (brake > 0.f)
+			speed = (std::min)(speed, std::sqrt(2.25f * brake * brake + 128.f * brake * std::fabs(off)) - 1.5f * brake);
 		return off > 0.f ? -speed : speed;
 	}
 
@@ -1742,10 +1745,12 @@ namespace
 			const float gap = GapTo(search, edge, player.Origin);
 			const float top = TopAt(edge, player.Origin);
 			const float end = player.Origin.z + (EdgeVz(edge, player) - half) * 0.015625f + player.Remainder;
-			if (player.Origin.z - top < 0.f)
+			// still rising to it: the apex may clear the top (was "under it" every rising cmd = no approach until ~2 ticks before the apex)
+			const bool below = player.Origin.z - top < 0.f;
+			if (below && EdgeVz(edge, player) <= 0.f)
 				return no("under it");
 
-			if (end < top + 0.04f)
+			if (!below && end < top + 0.04f)
 			{
 				// nothing to be done about it any more
 				if (i > 0)
@@ -1769,8 +1774,10 @@ namespace
 			}
 
 			const float away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
+			// rising ticks ahead brake at air friction 0.25 (air_model FrictionOf), also when this one still has 1
+			const float brake = player.Velocity.z > 0.f ? 2.f * edge.Accel * 0.25f : 0.f;
 			float x, y;
-			MovePlan plan = KeyFor(search, edge, player, away - SpeedTo(gap - ENTRY_GAP), x, y);
+			MovePlan plan = KeyFor(search, edge, player, away - SpeedTo(gap - ENTRY_GAP, brake), x, y);
 			if (!haveFirst)
 			{
 				first = plan;
@@ -1803,13 +1810,14 @@ namespace
 					const auto aimAt = [&](float aim, AirModel::Player& after)
 						{
 							float ax, ay;
-							const MovePlan p = KeyFor(search, edge, player, away - SpeedTo(gap - aim), ax, ay);
+							const MovePlan p = KeyFor(search, edge, player, away - SpeedTo(gap - aim, brake), ax, ay);
 							after = player;
 							AirModel::Tick(edge.Air, after, ax, ay, p.Left != 0.f ? 1.f : 0.f);
 						};
 					const auto crossesNext = [&](const AirModel::Player& after) -> bool
 						{
-							return after.Origin.z + (EdgeVz(edge, after) - half) * 0.015625f + after.Remainder < TopAt(edge, after.Origin) + 0.04f;
+							const float afterTop = TopAt(edge, after.Origin);
+							return after.Origin.z >= afterTop && after.Origin.z + (EdgeVz(edge, after) - half) * 0.015625f + after.Remainder < afterTop + 0.04f;
 						};
 					const auto crossCatches = [&](const AirModel::Player& after) -> bool
 						{
@@ -1856,7 +1864,7 @@ namespace
 							caught = true;
 						}
 					}
-					plan = KeyFor(search, edge, player, away - SpeedTo(gap - chosen), x, y);
+					plan = KeyFor(search, edge, player, away - SpeedTo(gap - chosen, brake), x, y);
 					first = plan;
 					if (crossingNext && Every(CrossLog, 250))
 						MESSAGE_INFO("[ps] approach: the next command crosses the ledge, %s (gap %.4f)", caught ? "aimed where it catches" : "no aim catches there", gap);

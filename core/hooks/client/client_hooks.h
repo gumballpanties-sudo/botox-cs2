@@ -35,6 +35,14 @@ public:
 	static void __fastcall hkLevelShutdown(void* pClientMode);
 };
 
+// CGlowProperty getter the glow pass calls per entity ( rcx = CGlowProperty, returns m_iGlowType ); Andromeda Hook_DrawGlow
+class DrawGlow {
+public:
+	typedef void*(__fastcall* fn)(void*);
+	static inline fn oDrawGlow = nullptr;
+	static void* __fastcall hkDrawGlow(void* pGlowProperty);
+};
+
 // CGameEventManager vtable[8]
 class FireEventClientSide {
 public:

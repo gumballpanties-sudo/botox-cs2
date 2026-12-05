@@ -10,6 +10,8 @@
 #include "../../config/variables.h"
 
 #include "mori_tb/air_stuck.h"
+#include "mori_tb/edge_surf.h"
+#include "edgesurf_search.h"
 
 // Mori solace_port reference host: Log says nothing while an AirStuck acquisition runs the planner; the advanced headsurf
 // budget is not in botox (Mori's plain-headsurf values)
@@ -21,7 +23,7 @@ using MoriAirStuck::head_acquisition_phase;
 namespace head_wallbug = mori::movement::solace_port::head_wallbug;
 namespace
 {
-	constexpr double HeadSearchLimit = 1e30, HeadSearchDeadline = 1e30;
+	double HeadSearchLimit = 1e30, HeadSearchDeadline = 1e30;   // advanced head surf narrows them per search
 }
 
 // ---- head surf: a one to one port of solace's features::movement::headsurf::on_create_move (solace_fixed.dll 0x18048a310) ----
@@ -2175,7 +2177,7 @@ namespace MovementInternal
 {
 	bool HeadSurfActive = false;
 
-	void HeadSurf(CUserCmd* pCommand, const PreState& pre)
+	void HeadSurfSearch(CUserCmd* pCommand, const PreState& pre)
 	{
 		// later CreateMove pass of the same cmd: Prediction::Run already moved the pawn part way into this tick, so a new
 		// search would plan from the wrong start. Keep the first pass's plan (Mori plans from the root each pass)
@@ -2480,9 +2482,200 @@ namespace MovementInternal
 		HeadSurfActive = State.Active;
 	}
 
+	// Mori solace_port/head_surf.cpp checkpoint: an unselected advanced search leaves no trace in the head surf
+	struct HeadCheckpoint
+	{
+		HeadSurfState state; RailRun surf; decltype(RailCommand) rail;
+		bool steered{}, announced{}, observed{}, caught{}, active{}, last_caught{};
+		ULONGLONG coming_off{}; int64_t end_logged{}, root_command{}; double approach{}; int surf_caught{}, surf_commands{};
+		PlanCheck planned;
+	} HeadBefore;
+	bool HeadStaged = false;
+	void stage_head()
+	{
+		HeadBefore = { State, Surf, RailCommand, Steered, Announced, ObservedHeadCatch, HeadPlanCatch, HeadSurfActive, LastLipCaught, ComingOff, EndLoggedCommand,
+			RootCommand, LastLipApproach, SurfCaught, SurfCommands, Planned };
+		HeadStaged = true;
+	}
+	void resolve_head(bool selected)
+	{
+		if (!HeadStaged)
+			return;
+		HeadStaged = false;
+		if (selected)
+			return;
+		// botox: what the player really did (FollowLive) and what was already logged stay: rolling them back replayed the hit
+		// sound / detection and the "on" lines every cmd the seam owned
+		const RunState seen = State.Run;
+		State = HeadBefore.state; Surf = HeadBefore.surf; RailCommand = HeadBefore.rail; Steered = HeadBefore.steered;
+		ObservedHeadCatch = HeadBefore.observed; HeadPlanCatch = HeadBefore.caught; HeadSurfActive = HeadBefore.active; LastLipCaught = HeadBefore.last_caught;
+		ComingOff = HeadBefore.coming_off; RootCommand = HeadBefore.root_command; LastLipApproach = HeadBefore.approach;
+		SurfCaught = HeadBefore.surf_caught; SurfCommands = HeadBefore.surf_commands; Planned = HeadBefore.planned;
+		RunState& run = State.Run;
+		run.Live = seen.Live; run.HaveLast = seen.HaveLast; run.LastProcessed = seen.LastProcessed; run.LastOrigin = seen.LastOrigin;
+		run.LastVelocity = seen.LastVelocity; run.LastDucked = seen.LastDucked; run.HitLogged = seen.HitLogged;
+	}
+
+	// Mori solace_port/adapter.cpp run(): advanced head surf = the head surf and a texturebug seam solver both search the cmd
+	// inside one cpu allowance, the better validated result (catch / continuation) is published
+	struct AdvancedState
+	{
+		edgesurf_search::Budget budget;
+		int64_t command = -1;
+		edgesurf_search::Controller owner = edgesurf_search::Controller::none, logged = edgesurf_search::Controller::none;
+		int64_t preferred_command = -1;
+		edgesurf_search::Controller preferred = edgesurf_search::Controller::none;
+		int preferred_quality = 0;
+		ULONGLONG log = 0;
+		bool active = false;
+	} Advanced;
+	int64_t SeamCommand = -1;   // the seam solver's cmd: WriteHeadSurf replays it
+
+	void ResetAdvanced()
+	{
+		SeamCommand = -1;
+		if (!Advanced.active)
+			return;
+		Advanced = {};
+		mori::movement::texturebug::reset_edgesurf();
+	}
+
+	void HeadSurf(CUserCmd* pCommand, const PreState& pre)
+	{
+		using edgesurf_search::Controller;
+		namespace tb = mori::movement::texturebug;
+		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
+		CCSPlayerController* pController = Globals::LocalPlayerController;
+		const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
+		const uintptr_t services = pPawn ? Read<uintptr_t>(pawn, Field("C_BasePlayerPawn", "m_pMovementServices"), 0) : 0;
+		const bool advanced = Variables::Misc::HeadSurfAdvanced && Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive() && pCommand &&
+			pCommand->CSGOUserCmd.BaseUserCmd && pController && services && pPawn->IsEntityAlive() && !EdgeBugActive && !PixelSurfActive && !RiseBugActive && !TextureBugActive;
+		if (!advanced)
+		{
+			ResetAdvanced();
+			HeadSurfSearch(pCommand, pre);
+			return;
+		}
+
+		Advanced.active = true;
+		const int64_t number = static_cast<int64_t>(pCommand->CommandNumber);
+
+		// later CreateMove pass of the same cmd: the first pass's pick again, no new search (Mori advanced_replay)
+		if (number == Advanced.command)
+		{
+			if (Advanced.owner == Controller::head)
+				HeadSurfSearch(pCommand, pre);
+			else if (Advanced.owner == Controller::texture)
+				HeadSurfActive = tb::replay_edgesurf(pCommand);
+			return;
+		}
+
+		Advanced.command = number;
+		Advanced.owner = Controller::none;
+		SeamCommand = -1;
+		const unsigned actor = static_cast<unsigned>(pawn ^ (pawn >> 32));
+		const unsigned sequence = pCommand->CommandNumber;
+		Advanced.budget.begin(actor, sequence, std::clamp(static_cast<double>(Variables::Misc::HeadSurfAdvancedMs), 1.0, 50.0));
+
+		Controller warm = Controller::none;
+		if (Advanced.preferred_command + 1 == number && Advanced.preferred_quality >= 2)
+		{
+			if (Advanced.preferred == Controller::texture && tb::edgesurf_continuation(actor, sequence))
+				warm = Controller::texture;
+			else if (Advanced.preferred == Controller::head && State.Run.Holding)
+				warm = Controller::head;
+		}
+
+		CommandSave original, headCommand;
+		if (!original.Save(pCommand, pre.ViewAngles.y))
+		{
+			ResetAdvanced();
+			HeadSurfSearch(pCommand, pre);
+			return;
+		}
+
+		edgesurf_search::Candidate head{}, seam{};
+		bool headSearched = false, seamSearched = false, seamHit = false;
+		double headMs = 0.0, seamMs = 0.0;
+		const auto searchHead = [&](double allowance)
+		{
+			headSearched = true;
+			const double began = EdgeRoute::Clock();
+			stage_head();
+			HeadSearchLimit = allowance;
+			HeadSearchDeadline = allowance < 1e29 ? began + allowance : 1e30;
+			original.Restore(pCommand);
+			HeadSurfSearch(pCommand, pre);
+			HeadSearchLimit = HeadSearchDeadline = 1e30;
+			const bool owns = HeadSurfActive && State.Active && State.Command == pCommand->CommandNumber;
+			if (owns)
+				headCommand.Save(pCommand, pre.ViewAngles.y);
+			original.Restore(pCommand);
+			head = { owns, HeadPlanCatch && ObservedHeadCatch ? 3 : HeadPlanCatch ? 2 : 1, HeadPlanCatch ? 0 : (std::numeric_limits<int>::max)() };
+			headMs = EdgeRoute::Clock() - began;
+			return head;
+		};
+		const auto searchSeam = [&](double allowance)
+		{
+			seamSearched = true;
+			const double began = EdgeRoute::Clock();
+			tb::stage_edgesurf();
+			original.Restore(pCommand);
+			const auto found = tb::solve_edgesurf(pCommand, pPawn, reinterpret_cast<void*>(services), pController, actor, sequence, allowance, Variables::Misc::HeadSurfReverseBrake);
+			original.Restore(pCommand);
+			seamHit = found.hit;
+			seam = { found.owns && !found.fault, found.holding && found.quality >= 2 ? 3 : found.quality >= 2 ? 2 : 1,
+				found.quality >= 2 ? found.catch_in : (std::numeric_limits<int>::max)() };
+			seamMs = EdgeRoute::Clock() - began;
+			return seam;
+		};
+
+		Controller owner = edgesurf_search::choose(true, Advanced.budget, warm, searchHead, searchSeam, [] { return EdgeRoute::Clock(); });
+		original.Restore(pCommand);
+		if (owner == Controller::head)
+			headCommand.Restore(pCommand);
+		else if (owner == Controller::texture && !tb::replay_edgesurf(pCommand))
+			owner = Controller::none;
+		resolve_head(owner == Controller::head);
+		tb::resolve_edgesurf(owner == Controller::texture);
+		if (owner == Controller::texture)
+		{
+			HeadSurfActive = true;
+			SeamCommand = number;
+			if (seamHit)
+				TextureBugHitAt = GetTickCount64();
+		}
+		else if (owner == Controller::none)
+			HeadSurfActive = false;
+
+		Advanced.owner = owner;
+		if (owner != Controller::none)
+		{
+			Advanced.preferred_command = number;
+			Advanced.preferred = owner;
+			Advanced.preferred_quality = owner == Controller::head ? head.quality : seam.quality;
+		}
+
+		const auto name = [](Controller c) { return c == Controller::head ? "head surf" : c == Controller::texture ? "seam" : "none"; };
+		if (owner != Advanced.logged || (owner != Controller::none && Every(Advanced.log, 1000)))
+		{
+			Advanced.logged = owner;
+			MESSAGE_INFO("[headsurf] advanced: head %s q%d %.2f ms, seam %s q%d %.2f ms, %.1f of %.1f ms used, warm %s -> %s", headSearched ? (head.owns ? "owns" : "no") : "-",
+				head.quality, headMs, seamSearched ? (seam.owns ? "owns" : "no") : "-", seam.quality, seamMs, Advanced.budget.used, Advanced.budget.limit, name(warm), name(owner));
+		}
+	}
+
 	// the plan once more, as the last thing that touches the cmd (see WriteRiseBug). True: this cmd is the head surf's.
 	bool WriteHeadSurf(CUserCmd* pCommand)
 	{
+		if (SeamCommand >= 0 && SeamCommand == static_cast<int64_t>(pCommand->CommandNumber) && HeadSurfActive && Variables::Misc::HeadSurf)
+		{
+			// a failed replay restores the cmd to the first pass's seam write: keep it whole, nothing else writes over it
+			mori::movement::texturebug::replay_edgesurf(pCommand);
+			MoveRebuiltCommand = pCommand->CommandNumber;
+			return true;
+		}
+
 		if (!HeadSurfActive || !State.Active || State.Command != pCommand->CommandNumber || !Variables::Misc::HeadSurf)
 			return false;
 
@@ -2651,7 +2844,7 @@ void plan_air_stuck_head(CUserCmd* cmd,const MovementInternal::PreState& pre,uns
         HeadSurfActive=RiseBugActive=EdgeBugActive=PixelSurfActive=TextureBugActive=false;
         {
             struct AcquisitionPhase {head_wallbug::Work& work;AcquisitionPhase(head_wallbug::Work& value):work(value){head_acquisition_phase(true);}~AcquisitionPhase(){work.acquisition_limited=head_acquisition_phase(false);}} phase(work);
-            original.Restore(cmd);HeadSurf(cmd,pre);
+            original.Restore(cmd);HeadSurfSearch(cmd,pre);
         }
         wallbug_acquisition_work=scope.acquisition;
         if(!State.Active)return false;

@@ -4,6 +4,7 @@
 #include "adapter.h"
 #include "knobs.h"
 #include "air_stuck.h"
+#include "edge_surf.h"
 #include <cstring>
 #include <string>
 #include <tuple>
@@ -27,6 +28,7 @@ int last_type=-1;unsigned actor{},last_sequence{};bool have_sequence{};
 std::array<std::uint32_t,8> last_settings{};
 std::array<std::uint32_t,43> last_start{};unsigned start_sequence{};bool have_start{};
 DecisionWork command_work;
+DecisionWork* borrowed_work{}; // Mori thread_local: the edgesurf solver's work while it runs (game thread only, no thread_local)
 // botox: the host context of the published command, for WriteTextureBug's rewrite (Mori replay_edgesurf's context)
 source_move::Host published;bool have_published{};unsigned published_command{};
 bool last_owns{},last_hit{};
@@ -49,6 +51,24 @@ void track_ride(bool owns,bool valid,const std::array<float,3>& velocity,const c
     r.riding=false;
 }
 
+// botox 12-05 eve: why a held bind did not take an airborne cmd (the ride line only starts once caught), once a second
+struct MissLog {ULONGLONG last{};int total{},count{};std::array<const char*,6> reason{};std::array<int,6> times{};} miss;
+void track_miss(bool owns,bool entered,const char* reason)
+{
+    auto& m=miss;
+    if(owns||!entered||!reason||(host().root.flags&FL_ONGROUND))return;
+    ++m.total;
+    int at=0;
+    while(at<m.count&&std::strcmp(m.reason[at],reason)!=0)++at;
+    if(at<m.count)++m.times[at];
+    else if(m.count<int(m.reason.size())){m.reason[m.count]=reason;m.times[m.count++]=1;}
+    if(!SolacePort::Every(m.last,1000))return;
+    std::string text;
+    for(int i=0;i<m.count;++i)text+=(i?"; ":"")+std::string(m.reason[i])+" x"+std::to_string(m.times[i]);
+    MESSAGE_INFO("[texturebug] not caught (%d airborne cmds): %s",m.total,text.c_str());
+    const ULONGLONG last=m.last;m={};m.last=last;
+}
+
 auto start_identity() -> std::array<std::uint32_t,43>
 {
     const auto &h=host();std::array<std::uint32_t,43> key{};unsigned at=0;
@@ -61,7 +81,7 @@ auto start_identity() -> std::array<std::uint32_t,43>
         h.gravity,h.gravity_scale,h.maxspeed,h.friction,h.airaccelerate,h.airmaxwish,h.root.duck,h.root.stamina,h.root.surface_friction})key[at++]=float_key(v);
     key[at++]=h.root.flags;key[at++]=h.root.ground;key[at++]=unsigned(h.root.tick);key[at++]=h.root.move_type;key[at++]=h.root.actual_move_type;
     key[at++]=h.move_type;key[at]=h.subtick;
-    if(Settings::Misc::LumiaAirStuck) {
+    if(Settings::Misc::LumiaAirStuck||borrowed_work) {
         const auto response=ReadAirResponse(h.root);
         key[40]=response.valid;key[41]=float_key(response.server_maxspeed);key[42]=float_key(response.weapon_maxspeed);
     }
@@ -112,8 +132,8 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,void *controller,unsigned id,un
         auto try_head=[&] {
             const double elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
             const double allowance=(std::min)(8.,(std::max)(0.,double(o.search_ms)-elapsed));
-            const unsigned trials=unsigned((std::max)(0,(std::min)(32,96-command_work.evaluated)));
-            const unsigned steps=unsigned((std::max)(0,(std::min)(128,384-host().sample.steps)));
+            const unsigned trials=unsigned((std::max)(0,(std::min)(32,LUMIA_TRIAL_CAP-command_work.evaluated)));
+            const unsigned steps=unsigned((std::max)(0,(std::min)(128,LUMIA_STEP_CAP-host().sample.steps)));
             const unsigned traces=unsigned((std::max)(0,(std::min)(256,SolaceMove::TracesLeft())));
             auto head=solace_port::acquire_head_stuck(cmd,pawn,movement,controller,id,sequence,allowance,trials,steps,traces);
             command_work.head_wallbug=head;command_work.evaluated+=int(head.trials);host().sample.steps+=int(head.steps);
@@ -158,6 +178,7 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,void *controller,unsigned id,un
     if(work.fault||preparation_failed||!entered){GetTextureBug()->Reset();have_start=false;}
     if(!owns)have_published=false;
     track_ride(owns,command_work.root_valid,command_work.velocity,work.reason);
+    track_miss(owns,entered,work.reason);
     if(!entered)
     {
         static ULONGLONG last=0;
@@ -179,7 +200,85 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,void *controller,unsigned id,un
 }
 }
 
-DecisionWork &decision(){return command_work;}
+DecisionWork &decision(){return borrowed_work?*borrowed_work:command_work;}
+
+// Mori texturebug/adapter.cpp EdgeSolver: a second controller on the advanced head surf's command (botox host: no NativeSave,
+// the head surf side restores the cmd around it; replay = our replay() pattern)
+namespace {
+struct EdgeSolver {
+ CTextureBug controller;DecisionWork work;source_move::Host context;
+ double allowance{};
+ unsigned actor{},sequence{},root_sequence{},command_number{};bool have_context{},have_root{},published{};
+ std::array<std::uint32_t,43> root{};std::array<std::uint32_t,7> options{};
+ void copy_from(const EdgeSolver& other){controller.CopySolverState(other.controller);
+  std::tie(work,context,allowance,actor,sequence,root_sequence,command_number,have_context,have_root,published,root,options)=
+  std::tie(other.work,other.context,other.allowance,other.actor,other.sequence,other.root_sequence,other.command_number,other.have_context,other.have_root,other.published,other.root,other.options);
+ }
+} edge_solver,edge_before;
+bool edge_staged{};
+struct EdgeSettings {
+ decltype(std::tuple{Settings::Misc::TextureBugType,Settings::Misc::TextureBugSilent,Settings::Misc::TextureBugChatLog,
+  Settings::Misc::LxTextureBugAdvanced,Settings::Misc::LxTextureBugNeedsKeys,
+  Settings::Misc::LxTextureBugLongHold,Settings::Misc::LxTextureBugGrabRange,Settings::Misc::LxTextureBugSearchMs,
+  Settings::Misc::LxTextureBugHoldTicks,Settings::Misc::LxTextureBugHoldVariants,Settings::Misc::LumiaTextureBugSearchMs,
+  Settings::Misc::LumiaAirStuck,Settings::Debug::TextureBugLog}) saved;
+ EdgeSettings(const Options& o,double allowance):saved{Settings::Misc::TextureBugType,Settings::Misc::TextureBugSilent,Settings::Misc::TextureBugChatLog,
+  Settings::Misc::LxTextureBugAdvanced,Settings::Misc::LxTextureBugNeedsKeys,
+  Settings::Misc::LxTextureBugLongHold,Settings::Misc::LxTextureBugGrabRange,Settings::Misc::LxTextureBugSearchMs,
+  Settings::Misc::LxTextureBugHoldTicks,Settings::Misc::LxTextureBugHoldVariants,Settings::Misc::LumiaTextureBugSearchMs,
+  Settings::Misc::LumiaAirStuck,Settings::Debug::TextureBugLog}{
+  Settings::Misc::TextureBugType=lumia;Settings::Misc::TextureBugSilent=true;Settings::Misc::TextureBugChatLog=false;
+  Settings::Misc::LumiaAirStuck=false;
+  Settings::Misc::LxTextureBugAdvanced=o.advanced;Settings::Misc::LxTextureBugNeedsKeys=o.needs_keys;Settings::Misc::LxTextureBugLongHold=o.long_hold;
+  Settings::Misc::LxTextureBugGrabRange=o.range;Settings::Misc::LxTextureBugSearchMs=float(allowance);Settings::Misc::LumiaTextureBugSearchMs=float(allowance);
+  Settings::Misc::LxTextureBugHoldTicks=o.hold_ticks;Settings::Misc::LxTextureBugHoldVariants=o.hold_variants;Settings::Debug::TextureBugLog=false;
+ }
+ ~EdgeSettings(){std::tie(Settings::Misc::TextureBugType,Settings::Misc::TextureBugSilent,Settings::Misc::TextureBugChatLog,
+  Settings::Misc::LxTextureBugAdvanced,Settings::Misc::LxTextureBugNeedsKeys,
+  Settings::Misc::LxTextureBugLongHold,Settings::Misc::LxTextureBugGrabRange,Settings::Misc::LxTextureBugSearchMs,
+  Settings::Misc::LxTextureBugHoldTicks,Settings::Misc::LxTextureBugHoldVariants,Settings::Misc::LumiaTextureBugSearchMs,
+  Settings::Misc::LumiaAirStuck,Settings::Debug::TextureBugLog)=saved;}
+};
+struct BorrowWork {DecisionWork* previous=borrowed_work;explicit BorrowWork(DecisionWork& work){borrowed_work=&work;}~BorrowWork(){borrowed_work=previous;}};
+}
+void stage_edgesurf(){edge_before.copy_from(edge_solver);edge_staged=true;}
+void resolve_edgesurf(bool selected){if(!edge_staged)return;edge_staged=false;if(!selected)edge_solver.copy_from(edge_before);}
+bool edgesurf_continuation(unsigned actor,unsigned sequence){return edge_solver.published&&edge_solver.actor==actor&&edge_solver.sequence+1==sequence&&edge_solver.work.selected.quality>=2;}
+void reset_edgesurf(){edge_solver.controller.Reset();edge_solver.published=edge_solver.have_context=edge_solver.have_root=false;edge_solver.actor=edge_solver.sequence=0;}
+EdgeCandidate solve_edgesurf(CUserCmd* cmd,void* pawn,void* movement,void* controller,unsigned id,unsigned sequence,double allowance,bool reverse_brake){
+ const Options o{}; // Mori Settings::Lumia::Runtime()->movement.texturebug = the texturebug defaults
+ EdgeCandidate out;edge_solver.published=false;if(!cmd||allowance<.5)return out;
+ allowance=std::clamp(allowance,.5,50.);const auto began=std::chrono::steady_clock::now();
+ const std::array<std::uint32_t,7> settings={unsigned(o.advanced),unsigned(o.needs_keys),unsigned(o.long_hold),unsigned(o.hold_ticks),unsigned(o.hold_variants),float_key(o.range),unsigned(reverse_brake)};
+ if(!edge_solver.have_context||id!=edge_solver.actor||settings!=edge_solver.options||(sequence<edge_solver.sequence))reset_edgesurf();
+ const auto prior_work=edge_solver.work;const auto prior_root=edge_solver.root;const bool repeated=edge_solver.have_root&&edge_solver.root_sequence==sequence;
+ edge_solver.allowance=allowance;edge_solver.actor=id;edge_solver.sequence=sequence;edge_solver.options=settings;edge_solver.have_context=true;
+ edge_solver.work={};auto& work=edge_solver.work;BorrowWork borrow(work);EdgeSettings config(o,allowance);
+ work.encoded=shared::velocity_encoding(pawn,work.coders);if(!work.encoded){out.reason="Seam velocity encoders unavailable";edge_solver.controller.Reset();return out;}
+ source_move::Diagnostics sample;
+ out.owns=source_move::reference(cmd,pawn,movement,controller,id,sequence,true,[&]{
+  const auto key=start_identity();if(edge_solver.have_root&&edge_solver.root_sequence==sequence&&key!=edge_solver.root)edge_solver.controller.Reset();
+  edge_solver.root=key;edge_solver.root_sequence=sequence;edge_solver.have_root=true;
+  std::copy_n(host().root.origin,3,work.origin.begin());std::copy_n(host().root.velocity,3,work.velocity.begin());work.root_valid=true;
+  edge_solver.controller.SolveCommand(cmd,true,false,true,reverse_brake);
+  const bool owns=edge_solver.controller.IsActiveThisTick()&&!host().fault&&!host().operation_failed;
+  if(owns){if(repeated&&work.evaluated==0&&key==prior_root&&prior_work.expected_valid){work=prior_work;}edge_solver.context=host();edge_solver.command_number=cmd->CommandNumber;}return owns;
+ },sample);
+ out.hit=out.owns&&edge_solver.controller.IsHitThisTick();out.holding=out.owns&&work.holding;
+ out.forecast=out.owns&&work.expected_valid;out.quality=work.selected.quality;out.catch_in=work.selected.catch_tick;out.trials=sample.branches;
+ out.reason=out.owns?"Texturebug-style seam plan":"No usable seam continuation";
+ out.milliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();edge_solver.published=out.owns;
+ out.fault=sample.fault;if(sample.fault){reset_edgesurf();out.owns=out.hit=false;}return out;
+}
+bool replay_edgesurf(CUserCmd* cmd){
+ if(!cmd||!edge_solver.published||cmd->CommandNumber!=edge_solver.command_number)return false;
+ auto saved=host();host()=edge_solver.context;host().command=cmd;BorrowWork borrow(edge_solver.work);const Options o{};EdgeSettings settings(o,edge_solver.allowance);
+ const source_move::MoveBase_t backup=source_move::CaptureMove(cmd);
+ bool wrote=false;
+ try{wrote=edge_solver.controller.ReplayCurrent(cmd);}catch(...){wrote=false;}
+ if(!wrote||host().fault){wrote=false;source_move::RestoreMove(cmd,backup);}
+ const bool fault=host().fault;host()=saved;host().fault|=fault;if(!wrote)edge_solver.published=false;return wrote;
+}
 
 // Mori ui::notifications::post; only AirStuck's "hit notification" turns it on (texturebug keeps its detections line)
 void NotifyHit(const char *message)

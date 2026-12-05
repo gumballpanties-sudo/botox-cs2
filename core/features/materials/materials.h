@@ -55,13 +55,51 @@ namespace n_materials
 	void sheen_setup( );
 	void sheen_frame( bool restore );
 
+	/* CMeshPrimitiveOutputBuffer ( ZOPA c_mesh_primitive_output_buffer, 0x28 ): checked like ZOPA before every use */
+	struct output_buffer_t {
+		draw_primitive_t* m_array;
+		int m_capacity;
+		int m_size;
+		int m_overflow_size;
+		int m_reserved;
+		draw_primitive_t* m_overflow;
+		int m_overflow_capacity;
+		int m_flags;
+
+		int count( ) const
+		{
+			if ( m_size < 0 || m_overflow_size < 0 || m_capacity < 0 || m_overflow_capacity < 0 || m_size > m_capacity ||
+			     m_overflow_size > m_overflow_capacity || ( m_size && !m_array ) || ( m_overflow_size && !m_overflow ) || m_size > ( 1 << 20 ) - m_overflow_size )
+				return -1;
+			return m_size + m_overflow_size;
+		}
+
+		draw_primitive_t* at( const int index ) const
+		{
+			return index < m_size ? &m_array[ index ] : &m_overflow[ index - m_size ];
+		}
+	};
+	static_assert( sizeof( output_buffer_t ) == 0x28 );
+
+	/* m_pDuplicateDispatchPrimitives ( output buffer +0x8e8 ), CUtlVector count +0, memory +8, capacity +0x10 */
+	struct prim_vector_t {
+		int m_size;
+		int m_pad;
+		draw_primitive_t* m_memory;
+		int m_capacity;
+	};
+	/* sheen.cpp, seh: nullptr = none / insane */
+	prim_vector_t* dispatch_prims( output_buffer_t* buffer );
+	int buffer_count( output_buffer_t* buffer );
+
+	/* CAnimatableSceneObjectDesc vtable[4] GeneratePrimitives */
+	using fn_generate_t = void*( __fastcall* )( void*, void*, void*, output_buffer_t* );
+
 	/* chams.cpp */
-	using fn_draw_array_t = void*( __fastcall* )( void*, void*, void*, int, void*, void*, void*, void* );
 	void chams_frame( bool restore );
-	bool chams_any_enabled( );
-	bool chams_wants_dual_pass( draw_primitive_t* prim );
-	bool chams_paint_prim( draw_primitive_t* prim, bool occluded );
-	bool chams_draw( fn_draw_array_t original, void* a1, void* a2, void* data, int count, void* a5, void* a6, void* a7, void* a8, void*& result );
+	void chams_set_preview( int vis, int occ ); // esp preview agent + occluded twin entity index, -1 = none
+	/* render workers: owner = scene object owner entity index. true = drew the object's layers ( caller skips its own generate ) */
+	bool chams_generate( fn_generate_t original, void* desc, void* object, void* view, output_buffer_t* buffer, int owner, void*& result );
 
 	/* materials.cpp; event helpers = CGameEvent vtable[7] GetInt / [9] GetFloat with a murmur2 key */
 	int event_int( void* event, const char* key );

@@ -20,7 +20,7 @@ struct Row
     std::uint64_t native_before{},encoding_previous{};bool prepared{};
     std::array<float,4> jump_when{};std::array<bool,4> jump_pressed{};unsigned jump_events{};
     unsigned steps{},traces{},targets{},measured{},rejected{},horizon{},subticks{};
-    float position_error{},velocity_error{},view_pitch{},view_yaw{},first_pitch{},first_yaw{};
+    float position_error{},velocity_error{},view_pitch{},view_yaw{},first_pitch{},first_yaw{},gap{};
     double milliseconds{};
 };
 // botox: Mori's bounded jsonl journal + "Fireman logs" window -> throttled [fireman] MESSAGE_INFO lines (attempt,
@@ -58,10 +58,10 @@ public:
     static std::string line(const Row &r)
     {
         char text[640];
-        std::snprintf(text,sizeof(text),"[fireman] attempt %llu cmd %u %s: %s%s%s | z %.2f vz %.2f type %u ground %d | target %s bottom %.2f floor %s%.2f side %d | action f%d l%d jump%d duck%d yaw %.1f | plan %d%s | %u targets %u measured %u rejected %u skipped | %u steps %u traces %.3f ms%s%s",
+        std::snprintf(text,sizeof(text),"[fireman] attempt %llu cmd %u %s: %s%s%s | z %.2f vz %.2f type %u ground %d | target %s bottom %.2f floor %s%.2f side %d gap %.1f | action f%d l%d jump%d duck%d yaw %.1f | plan %d%s | %u targets %u measured %u rejected %u skipped | %u steps %u traces %.3f ms%s%s",
             static_cast<unsigned long long>(r.attempt),r.sequence,kind(r.kind),r.reason.c_str(),r.search_reason.empty()?"":" / ",r.search_reason.c_str(),
             r.state.origin[2],r.state.velocity[2],unsigned(r.state.actual_move_type),int(ground(r.state)),
-            r.target_valid?(r.target.native_ladder?"native":"hint"):"none",r.target.bottom,r.target.floor_known?"":"unknown ",r.target.floor_z,int(r.target.side),
+            r.target_valid?(r.target.native_ladder?"native":"hint"):"none",r.target.bottom,r.target.floor_known?"":"unknown ",r.target.floor_z,int(r.target.side),r.gap,
             r.action.forward,r.action.left,r.action.jump,int(r.action.duck),r.action.yaw,int(r.plan_end),r.truncated?" truncated":"",
             r.targets,r.measured,r.rejected,r.skipped,r.steps,r.traces,r.milliseconds,
             r.prediction_reason.empty()?"":" | prediction: ",r.prediction_reason.c_str());

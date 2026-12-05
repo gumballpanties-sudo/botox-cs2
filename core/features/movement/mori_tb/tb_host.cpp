@@ -621,9 +621,9 @@ auto WriteMove( CUserCmd* pUserCmd , const MoveBase_t& Base , const MoveWrite_t&
 // ---- Mori common.cpp: SolaceMove ----
 namespace SolaceMove
 {
-namespace {unsigned command{};int remaining=900;bool have_command{};}
+namespace {unsigned command{};int remaining=1500;bool have_command{};}
 void BeginCommand(uint32_t n)
-{if(!have_command||command!=n){command=n;remaining=900;have_command=true;}}
+{if(!have_command||command!=n){command=n;remaining=1500;have_command=true;}}
 bool TakeTrace(int n)
 {
     if(n<=0)return true;
