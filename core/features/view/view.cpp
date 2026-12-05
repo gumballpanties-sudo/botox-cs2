@@ -1,0 +1,437 @@
+#include "view.h"
+#include "../misc/misc.h"
+#include "../hud/hud.h"
+
+#include "../../../valve/structs/c_view_setup.h"
+#include "../../../valve/structs/c_csgo_input.h"
+#include "../../../valve/structs/c_user_cmd.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <thread>
+
+namespace
+{
+	/* CViewSetup ( client 0x180b97597 builder, runs after OverrideView ): +0x551 bit 2 = explicit aspect at +0x4d4, else w / h
+	   and fov / viewmodel fov ( +0x498 / +0x49c ) get ScaleFOVByWidthRatio( aspect * 0.75 ); with the bit set both are skipped */
+	constexpr std::ptrdiff_t k_setup_aspect = 0x4d4, k_setup_flags = 0x551;
+	constexpr std::uint8_t k_explicit_aspect = 1u << 1;
+
+	std::atomic< bool > g_unload_done{ false };
+	bool g_set_aspect_flag = false;
+
+	float scale_fov( const float fov, const float ratio )
+	{
+		constexpr float k_half = 3.14159265f / 360.f;
+		return std::atan( std::tan( fov * k_half ) * ratio ) / k_half;
+	}
+
+	CConVar* convar( const char* name ) { return Interfaces::pConVar ? Interfaces::pConVar->GetConVar( name ) : nullptr; }
+
+	C_CSPlayerPawn* local_alive( )
+	{
+		if ( !Interfaces::pEngineClient || !Interfaces::pEngineClient->IsInGame( ) || !EntitySystem::pEntitySystem )
+			return nullptr;
+		C_CSPlayerPawn* const pawn = C_CSPlayerPawn::GetLocalPlayer( );
+		return pawn && pawn->GetHealth( ) > 0 ? pawn : nullptr;
+	}
+
+	void* camera_services( C_CSPlayerPawn* pawn )
+	{
+		void** const services = n_view::field< void* >( pawn, "C_BasePlayerPawn", "m_pCameraServices" );
+		return services ? *services : nullptr;
+	}
+
+	/* ---- convar owned features ---- */
+	n_view::owned_convar_t g_hand{ "cl_prefer_lefthanded" };
+	n_view::owned_convar_t g_post{ "r_csgo_postprocess_enable" };
+	n_view::owned_convar_t g_radar{ "cl_radar_square_always" };
+	n_view::owned_convar_t g_xhair_style{ "cl_crosshaircolor" };
+	n_view::owned_convar_t g_xhair_r{ "cl_crosshaircolor_r" };
+	n_view::owned_convar_t g_xhair_g{ "cl_crosshaircolor_g" };
+	n_view::owned_convar_t g_xhair_b{ "cl_crosshaircolor_b" };
+	n_view::owned_convar_t g_xhair_a{ "cl_crosshairalpha" };
+
+	void convar_features( const bool off )
+	{
+		/* gun inside the mirror: other hand so it lands on the usual side */
+		const bool flip_hand = !off && n_view::g_mirroring.load( ) && !GET_VARIABLE( g_variables.m_flip_world_mirror_hand, bool );
+		if ( flip_hand && !g_hand.m_owned ) {
+			const std::string current = n_view::convar_string( g_hand.m_name );
+			g_hand.want( true, current == "1" || current == "true" ? "0" : "1" );
+		}
+		else if ( !flip_hand )
+			g_hand.want( false, { } );
+
+		g_post.want( !off && GET_VARIABLE( g_variables.m_disable_post_processing, bool ) && !GET_VARIABLE( g_variables.m_safe_mode, bool ), "0" );
+		g_radar.want( !off && GET_VARIABLE( g_variables.m_square_radar, bool ), "1" );
+
+		const bool on       = !off && GET_VARIABLE( g_variables.m_panorama_crosshair_color, bool );
+		const c_color color = GET_VARIABLE( g_variables.m_panorama_crosshair_color_value, c_color );
+		g_xhair_style.want( on, "5" );
+		g_xhair_r.want( on, std::to_string( color[ 0 ] ) );
+		g_xhair_g.want( on, std::to_string( color[ 1 ] ) );
+		g_xhair_b.want( on, std::to_string( color[ 2 ] ) );
+		g_xhair_a.want( on, std::to_string( color[ 3 ] ) );
+	}
+
+	/* ---- instant scope: fov lerp start put at its end ( csgo m_iFOVStart = fov ) ---- */
+	void instant_scope( )
+	{
+		if ( !GET_VARIABLE( g_variables.m_instant_scope, bool ) || n_view::ejecting( ) )
+			return;
+		C_CSPlayerPawn* const pawn = local_alive( );
+		void* const camera         = pawn ? camera_services( pawn ) : nullptr;
+		std::uint32_t* const fov   = n_view::field< std::uint32_t >( camera, "CCSPlayerBase_CameraServices", "m_iFOV" );
+		std::uint32_t* const start = n_view::field< std::uint32_t >( camera, "CCSPlayerBase_CameraServices", "m_iFOVStart" );
+		if ( !fov || !start )
+			return;
+
+		static bool logged = false;
+		if ( !logged && *fov != *start ) {
+			logged = true;
+			MESSAGE_INFO( "[f_view] instant scope: fov %u start %u ( start snaps to fov )", *fov, *start );
+		}
+		if ( *start != *fov )
+			*start = *fov;
+	}
+
+	/* ---- flip world input: mouse yaw delta mirrored once a frame, strafe keys swapped in the cmd ---- */
+	struct flip_input_t {
+		bool m_active = false;
+		float m_yaw   = 0.f;
+	} g_flip{ };
+
+	void flip_mouse( )
+	{
+		const bool want = n_view::g_mirroring.load( ) && !UI::Toggled && local_alive( ) && Interfaces::pCSGOInput;
+		if ( !want ) {
+			g_flip.m_active = false;
+			return;
+		}
+
+		Vector3D* const view = Interfaces::pCSGOInput->GetViewAngles( );
+		if ( !view )
+			return;
+
+		if ( !g_flip.m_active ) {
+			g_flip = { true, view->y };
+			MESSAGE_INFO( "[f_view] flip world: mouse yaw mirror on ( yaw %.1f )", view->y );
+			return;
+		}
+
+		float delta = view->y - g_flip.m_yaw;
+		delta       = std::remainder( delta, 360.f );
+		if ( std::fabs( delta ) < 1e-4f )
+			return;
+
+		Vector3D mirrored = *view;
+		mirrored.y        = std::remainder( g_flip.m_yaw - delta, 360.f );
+		Interfaces::pCSGOInput->SetViewAngles( mirrored );
+		g_flip.m_yaw = mirrored.y;
+	}
+
+	void flip_cmd( CUserCmd* cmd )
+	{
+		if ( !cmd || !n_view::g_mirroring.load( ) )
+			return;
+
+		CBaseUserCmdPB* const base = cmd->Base( );
+		if ( !base )
+			return;
+
+		const std::uint64_t lr = cmd->ButtonState.Value & ( IN_MOVELEFT | IN_MOVERIGHT );
+		if ( lr == IN_MOVELEFT || lr == IN_MOVERIGHT ) {
+			cmd->SetButton( IN_MOVELEFT, lr == IN_MOVERIGHT );
+			cmd->SetButton( IN_MOVERIGHT, lr == IN_MOVELEFT );
+		}
+		base->SideMove = -base->SideMove;
+		base->SetBits( BASE_BITS_LEFTMOVE );
+
+		for ( int i = 0; i < base->SubtickMoves.nCurrentSize && base->SubtickMoves.pRep; ++i ) {
+			CSubtickMoveStep* const step = base->SubtickMoves.pRep->tElements[ i ];
+			if ( !step )
+				continue;
+			if ( step->Buttons == IN_MOVELEFT )
+				step->Buttons = IN_MOVERIGHT;
+			else if ( step->Buttons == IN_MOVERIGHT )
+				step->Buttons = IN_MOVELEFT;
+			step->AnalogLeftDelta = -step->AnalogLeftDelta;
+		}
+	}
+
+	/* ---- post fx layer builder ( client 0x1811f0150 ): 5th arg -> { float health boost amount, bool legacy sniper scope } ---- */
+	using post_fx_fn = void*( __fastcall* )( void*, void*, void*, void*, std::uint8_t* );
+	post_fx_fn o_post_fx = nullptr;
+
+	void* __fastcall hk_post_fx( void* a, void* b, void* c, void* d, std::uint8_t* fx )
+	{
+		if ( g_ctx.m_unloading || !fx )
+			return o_post_fx( a, b, c, d, fx );
+
+		static std::atomic< bool > seen_scope{ false }, seen_boost{ false };
+		if ( fx[ 4 ] && !seen_scope.exchange( true ) )
+			MESSAGE_INFO( "[f_view] post fx: legacy sniper scope layer requested ( remove scope %s )",
+			              GET_VARIABLE( g_variables.m_remove_scope, bool ) ? "on" : "off" );
+		float boost = 0.f;
+		std::memcpy( &boost, fx, sizeof( boost ) );
+		if ( boost > 0.f && !seen_boost.exchange( true ) )
+			MESSAGE_INFO( "[f_view] post fx: health boost layer %.3f", boost );
+
+		if ( fx[ 4 ] && GET_VARIABLE( g_variables.m_remove_scope, bool ) && !g_ctx.m_unloading )
+			fx[ 4 ] = 0;
+
+		return o_post_fx( a, b, c, d, fx );
+	}
+}
+
+/* ---- shared helpers ---- */
+bool n_view::ejecting( ) { return g_ctx.m_unloading.load( ); }
+
+std::string n_view::convar_string( const char* name )
+{
+	CConVar* const var = convar( name );
+	if ( !var )
+		return { };
+
+	/* EConVarType: 0 bool, 3 int32, 4 uint32, 7 float32 ( types of reference convars are checked at setup ) */
+	char text[ 64 ]{ };
+	switch ( var->nType ) {
+	case 0: return var->value.i1 ? "1" : "0";
+	case 1: std::snprintf( text, sizeof( text ), "%d", var->value.i16 ); break;
+	case 2: std::snprintf( text, sizeof( text ), "%u", var->value.u16 ); break;
+	case 3: std::snprintf( text, sizeof( text ), "%d", var->value.i32 ); break;
+	case 4: std::snprintf( text, sizeof( text ), "%u", var->value.u32 ); break;
+	case 7: std::snprintf( text, sizeof( text ), "%g", var->value.fl ); break;
+	case 8: std::snprintf( text, sizeof( text ), "%g", var->value.db ); break;
+	default: return { };
+	}
+	return text;
+}
+
+void n_view::owned_convar_t::want( const bool on, const std::string& value )
+{
+	if ( on ) {
+		if ( !m_owned ) {
+			m_saved = convar_string( m_name );
+			m_owned = true;
+			m_last.clear( );
+			MESSAGE_INFO( "[f_view] convar %s taken ( was '%s' )", m_name, m_saved.c_str( ) );
+		}
+		/* re-sent when the game or the player moved it, at most once a second ( a locked convar never takes it ) */
+		const std::string current = convar_string( m_name );
+		const std::uint64_t now   = GetTickCount64( );
+		if ( value != m_last || ( !current.empty( ) && current != value && now >= m_retry ) ) {
+			n_misc_impl::exec_now( ( std::string( m_name ) + " " + value ).c_str( ) );
+			const std::string after = convar_string( m_name );
+			if ( value != m_last && !after.empty( ) && after != value )
+				MESSAGE_INFO( "[f_view] convar %s still '%s' after '%s' ( cheat / locked convar? )", m_name, after.c_str( ), value.c_str( ) );
+			m_last  = value;
+			m_retry = now + 1000;
+		}
+		return;
+	}
+
+	if ( !m_owned )
+		return;
+	if ( !m_saved.empty( ) )
+		n_misc_impl::exec_now( ( std::string( m_name ) + " " + m_saved ).c_str( ) );
+	m_owned = false;
+	m_last.clear( );
+}
+
+bool n_view::spoof_enabled( ) { return GET_VARIABLE( g_variables.m_resolution_spoof, bool ) && !ejecting( ); }
+bool n_view::stretch_res( ) { return spoof_enabled( ) && GET_VARIABLE( g_variables.m_resolution_spoof_stretch, bool ); }
+
+static bool aspect_var( const bool value ) { return value && GET_VARIABLE( g_variables.m_aspect_ratio_enable, bool ) && !n_view::ejecting( ); }
+
+bool n_view::aspect_on( ) { return stretch_res( ) || aspect_var( true ); }
+
+float n_view::aspect_wanted( )
+{
+	if ( !stretch_res( ) )
+		return GET_VARIABLE( g_variables.m_aspect_ratio, float );
+	return static_cast< float >( std::max( GET_VARIABLE( g_variables.m_resolution_spoof_width, int ), 32 ) ) /
+	       static_cast< float >( std::max( GET_VARIABLE( g_variables.m_resolution_spoof_height, int ), 32 ) );
+}
+
+bool n_view::aspect_hud( ) { return stretch_res( ) || aspect_var( GET_VARIABLE( g_variables.m_aspect_ratio_hud, bool ) ); }
+bool n_view::aspect_crosshair( ) { return stretch_res( ) || aspect_var( GET_VARIABLE( g_variables.m_aspect_ratio_overlay, bool ) ); }
+bool n_view::aspect_cheat_overlay( ) { return stretch_res( ) || aspect_var( GET_VARIABLE( g_variables.m_aspect_ratio_cheat_overlay, bool ) ); }
+
+float n_view::aspect_scale( )
+{
+	if ( !aspect_on( ) )
+		return 1.f;
+	const float wanted = aspect_wanted( );
+	const int width = g_screen_width.load( ), height = g_screen_height.load( );
+	if ( wanted <= 0.f || width <= 0 || height <= 0 )
+		return 1.f;
+	return std::clamp( static_cast< float >( width ) / static_cast< float >( height ) / wanted, 0.25f, 4.f );
+}
+
+float n_view::overlay_aspect_scale( ) { return aspect_cheat_overlay( ) ? 1.f : aspect_crosshair( ) ? aspect_scale( ) : 1.f; }
+
+void n_view::healthshot( const int trigger )
+{
+	if ( !GET_VARIABLE( g_variables.m_healthshot_effect, bool ) || ejecting( ) )
+		return;
+	const auto& on = GET_VARIABLE( g_variables.m_healthshot_triggers, std::vector< bool > );
+	if ( trigger < 0 || trigger >= static_cast< int >( on.size( ) ) || !on[ trigger ] )
+		return;
+
+	C_CSPlayerPawn* const pawn = local_alive( );
+	CGlobalVars* const globals = Interfaces::GlobalVars( );
+	float* const expire        = n_view::field< float >( pawn, "C_CSPlayerPawn", "m_flHealthShotBoostExpirationTime" );
+	if ( !expire || !globals )
+		return;
+
+	const float duration = std::clamp( GET_VARIABLE( g_variables.m_healthshot_duration, float ), 0.1f, 5.f );
+	*expire              = globals->CurTime + duration;
+	MESSAGE_INFO( "[f_view] healthshot trigger %d: expire %.2f ( curtime %.2f ), expect '[f_view] post fx: health boost layer'", trigger, *expire,
+	              globals->CurTime );
+}
+
+/* ---- module ---- */
+void f_view::setup( )
+{
+	if ( !HooksManager::CreateHook( "f_view PostFxLayers", "client.dll", "48 89 5C 24 18 55 56 41 54 41 56 41 57 48 8D 6C 24 D1 48 81", false, &o_post_fx,
+	                                reinterpret_cast< void* >( hk_post_fx ) ) )
+		MESSAGE_ERROR( "[f_view] post fx hook failed: remove scope off" );
+
+	const CConVar* const vm_fov = convar( "viewmodel_fov" );
+	const CConVar* const color  = convar( "cl_crosshaircolor" );
+	MESSAGE_INFO( "[f_view] convar types: viewmodel_fov %u ( float = 7 ), cl_crosshaircolor %u ( int32 = 3 )", vm_fov ? vm_fov->nType : 99u,
+	              color ? color->nType : 99u );
+}
+
+/* unload thread: game thread restores on its next on_paint ( console commands + panorama are game thread only ) */
+void f_view::shutdown( )
+{
+	for ( int i = 0; i < 100 && !g_unload_done; ++i )
+		std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+	n_view::screen_release( );
+}
+
+void f_view::on_frame_stage( int )
+{
+	if ( g_ctx.m_unloading )
+		return;
+	instant_scope( );
+}
+
+void f_view::on_override_view( CViewSetup* setup )
+{
+	if ( !setup || g_ctx.m_unloading ) {
+		if ( setup && g_set_aspect_flag ) {
+			*reinterpret_cast< std::uint8_t* >( reinterpret_cast< std::uintptr_t >( setup ) + k_setup_flags ) &= static_cast< std::uint8_t >( ~k_explicit_aspect );
+			g_set_aspect_flag = false;
+		}
+		return;
+	}
+
+	auto* const bytes = reinterpret_cast< std::uint8_t* >( setup );
+
+	if ( n_view::aspect_on( ) ) {
+		const float ratio = std::clamp( n_view::aspect_wanted( ), 0.25f, 4.f );
+		/* viewmodel fov is written after OverrideView: with the explicit bit it stays unscaled ( 4:3 = factor 1, exact ) */
+		setup->Fov = std::clamp( scale_fov( setup->Fov, ratio * 0.75f ), 1.f, 179.f );
+		std::memcpy( bytes + k_setup_aspect, &ratio, sizeof( ratio ) );
+		bytes[ k_setup_flags ] |= k_explicit_aspect;
+		if ( !g_set_aspect_flag )
+			MESSAGE_INFO( "[f_view] aspect ratio %.3f on view setup ( fov now %.1f )", ratio, setup->Fov );
+		g_set_aspect_flag = true;
+	}
+	else if ( g_set_aspect_flag ) {
+		bytes[ k_setup_flags ] &= static_cast< std::uint8_t >( ~k_explicit_aspect );
+		g_set_aspect_flag = false;
+	}
+
+	/* camera at the input angles = no aim punch / view punch on screen ( csgo removed view punch + punch * scale ) */
+	if ( GET_VARIABLE( g_variables.m_remove_visual_recoil, bool ) && Interfaces::pCSGOInput && local_alive( ) &&
+	     !Interfaces::pCSGOInput->IsInThirdPerson( ) ) {
+		if ( const Vector3D* const view = Interfaces::pCSGOInput->GetViewAngles( ) ) {
+			static bool logged = false;
+			if ( !logged && ( std::fabs( setup->Angles.x - view->x ) > 0.05f || std::fabs( setup->Angles.z ) > 0.05f ) ) {
+				logged = true;
+				MESSAGE_INFO( "[f_view] visual recoil: camera %.2f %.2f %.2f -> input %.2f %.2f", setup->Angles.x, setup->Angles.y, setup->Angles.z, view->x,
+				              view->y );
+			}
+			setup->Angles = Vector3D( view->x, view->y, 0.f );
+		}
+	}
+}
+
+void f_view::on_paint( )
+{
+	if ( g_ctx.m_unloading ) {
+		if ( !g_unload_done ) {
+			convar_features( true );
+			g_flip.m_active = false;
+			g_unload_done   = true;
+		}
+		/* drain every frame: other modules queue restore js after this paint */
+		n_view::panorama_frame( );
+		return;
+	}
+
+	convar_features( false );
+	flip_mouse( );
+	n_view::panorama_frame( );
+	n_view::overlays_paint( );
+}
+
+void f_view::on_render( ImDrawList* )
+{
+	g_render.m_overlay_stretch = !g_ctx.m_unloading && n_view::aspect_cheat_overlay( ) ? n_view::aspect_scale( ) : 1.f;
+	if ( g_ctx.m_unloading )
+		return;
+	n_view::screen_passes( );
+	n_view::overlays_render( );
+}
+
+void f_view::on_create_move( CUserCmd* cmd )
+{
+	if ( g_ctx.m_unloading )
+		return;
+	flip_cmd( cmd );
+}
+
+void f_view::on_event( void* event, const char* name )
+{
+	if ( g_ctx.m_unloading || !name )
+		return;
+
+	if ( !std::strcmp( name, "round_start" ) ) {
+		n_view::panorama_round_reset( );
+		return;
+	}
+	if ( std::strcmp( name, "player_death" ) )
+		return;
+
+	C_CSPlayerPawn* const local = C_CSPlayerPawn::GetLocalPlayer( );
+	if ( !local )
+		return;
+	C_BaseEntity* const attacker = n_hud::from_handle( n_hud::event_pawn( event, "attacker" ) );
+	C_BaseEntity* const victim   = n_hud::from_handle( n_hud::event_pawn( event, "userid" ) );
+	if ( attacker == reinterpret_cast< C_BaseEntity* >( local ) && victim && victim != attacker )
+		n_view::healthshot( 0 );
+}
+
+void f_view::on_level_init( const char* ) { n_view::panorama_level_change( ); }
+void f_view::on_level_shutdown( ) { n_view::panorama_level_change( ); }
+
+bool view_is_mirroring( ) { return n_view::g_mirroring.load( ); }
+
+void view_screen_size( float& w, float& h )
+{
+	w = g_ctx.m_width;
+	h = g_ctx.m_height;
+	if ( w < 1.f || h < 1.f ) {
+		w = ImGui::GetIO( ).DisplaySize.x;
+		h = ImGui::GetIO( ).DisplaySize.y;
+	}
+}

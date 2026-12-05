@@ -1,0 +1,440 @@
+1809B81C010 +0281C010 A Clouds Color
+1809B81C050 +0281C050 A Sun Color
+1809B81C070 +0281C070 A Removals
+1809B81C090 +0281C090 A Skybox
+1809B81C0B0 +0281C0B0 A 3D Skybox
+1809B81C0D0 +0281C0D0 A Lighting
+1809B81C0F0 +0281C0F0 A Color
+1809B81C110 +0281C110 A %.0f%%
+1809B81C130 +0281C130 A Override
+1809B81C170 +0281C170 A Pitch
+1809B81C210 +0281C210 A Near Blurry
+1809B81C250 +0281C250 A Far Blurry
+1809B81C290 +0281C290 A Color
+1809B81C2D0 +0281C2D0 A Start
+1809B81C350 +0281C350 A Density
+1809B81C390 +0281C390 A Exponent
+1809B81C3B0 +0281C3B0 A Weather
+1809B81C3F0 +0281C3F0 A Disabled
+1809B81C450 +0281C450 A Draw Color
+1809B81C490 +0281C490 A Glow Color
+1809B81C4D0 +0281C4D0 A Density
+1809B81C510 +0281C510 A Velocity
+1809B81C530 +0281C530 A Stars
+1809B81C550 +0281C550 A Draw Color
+1809B81C590 +0281C590 A Density
+1809B81C5B0 +0281C5B0 A Lightning
+1809B81C5D0 +0281C5D0 A Draw Color
+1809B81C5F0 +0281C5F0 A Glow Color
+1809B81C610 +0281C610 A %.0f/min
+1809B81C630 +0281C630 A Frequency
+1809B81C650 +0281C650 A %.1fsec
+1809B81C670 +0281C670 A Duration
+1809B81C690 +0281C690 A Wetness
+1809B81C6D0 +0281C6D0 A Coverage
+1809B81C750 +0281C750 A Puddle Ripple
+1809B81C770 +0281C770 A On Ground
+1809B81C790 +0281C790 A Disabled
+1809B81C7B0 +0281C7B0 A Override
+1809B81C7D0 +0281C7D0 A Replace
+1809B81C7F0 +0281C7F0 A Frost
+1809B81C810 +0281C810 A Natural
+1809B81C830 +0281C830 A %.0f%%
+1809B81C850 +0281C850 A Amount
+1809B81C870 +0281C870 A Snow Cover
+1809B81C890 +0281C890 A %.0f%%
+1809B81C8B0 +0281C8B0 A Coverage
+1809B81C8D0 +0281C8D0 A %.0f%%
+1809B81C8F0 +0281C8F0 A Slope
+1809B81C930 +0281C930 A Depth
+1809B81C990 +0281C990 A Direction
+1809B81C9D0 +0281C9D0 A Strength
+1809B81CA10 +0281CA10 A Frequency
+1809B81CA30 +0281CA30 A Post Processing
+1809B81CA50 +0281CA50 A Tonemap
+1809B81CA70 +0281CA70 A %.0f%%
+1809B81CA90 +0281CA90 A Exposure Bias
+1809B81CAD0 +0281CAD0 A Shoulder Strength
+1809B81CB20 +0281CB20 A Linear Strength
+1809B81CB60 +0281CB60 A Linear Angle
+1809B81CBA0 +0281CBA0 A Toe Strength
+1809B81CBE0 +0281CBE0 A Toe Numerator
+1809B81CC20 +0281CC20 A Toe Denominator
+1809B81CC60 +0281CC60 A White Point
+1809B81CC80 +0281CC80 A Vignette
+1809B81CCC0 +0281CCC0 A Strength
+1809B81CD00 +0281CD00 A Radius
+1809B81CD40 +0281CD40 A Feather
+1809B81CD80 +0281CD80 A Roundness
+1809B81CDC0 +0281CDC0 A Ambient
+1809B81CDE0 +0281CDE0 A Ambient Color
+1809B81CE00 +0281CE00 A Color Correction
+1809B81CE50 +0281CE50 A Intensity
+1809B81CE70 +0281CE70 A Tone Curve
+1809B81CE90 +0281CE90 A Linear
+1809B81CEB0 +0281CEB0 A S-Curve
+1809B81CED0 +0281CED0 A Filmic
+1809B81CF30 +0281CF30 A Contrast
+1809B81CF70 +0281CF70 A Highlights
+1809B81CFB0 +0281CFB0 A Shadows
+1809B81CFF0 +0281CFF0 A Saturation
+1809B81D030 +0281D030 A Vibrance
+1809B81D070 +0281D070 A Temperature
+1809B81D0D0 +0281D0D0 A Local Contrast
+1809B81D110 +0281D110 A Strength
+1809B81D150 +0281D150 A Edge Strength
+1809B81D190 +0281D190 A Vignette Start
+1809B81D1D0 +0281D1D0 A Vignette End
+1809B81D210 +0281D210 A Vignette Blur
+1809B81D230 +0281D230 A Bloom
+1809B81D270 +0281D270 A Screen Strength
+1809B81D2B0 +0281D2B0 A Blur Strength
+1809B81D2F0 +0281D2F0 A Threshold
+1809B81D330 +0281D330 A Threshold Width
+1809B81D370 +0281D370 A Blur Weight 1
+1809B81D3B0 +0281D3B0 A Blur Weight 2
+1809B81D3F0 +0281D3F0 A Blur Weight 3
+1809B81D430 +0281D430 A Blur Weight 4
+1809B81D470 +0281D470 A Blur Weight 5
+1809B81D490 +0281D490 A Tint 1
+1809B81D4B0 +0281D4B0 A Tint 2
+1809B81D4D0 +0281D4D0 A Tint 3
+1809B81D4F0 +0281D4F0 A Tint 4
+1809B81D510 +0281D510 A Tint 5
+1809B81D530 +0281D530 A Screen Tint
+1809B81D550 +0281D550 A Screen Tint Color
+1809B81D580 +0281D580 A Removals
+1809B81D5A0 +0281D5A0 A Post Processing
+1809B81D5C0 +0281D5C0 A Cubemap Fog
+1809B81D5E0 +0281D5E0 A Sunlight
+1809B81D600 +0281D600 A Dynamic Shadows
+1809B81D620 +0281D620 A CROSSHAIR
+1809B81D640 +0281D640 A Force Sniper Crosshair
+1809B81D670 +0281D670 A Custom Scope Overlay
+1809B81D6A0 +0281D6A0 A Color
+1809B81D6C0 +0281D6C0 A Lines
+1809B81D700 +0281D700 A Bottom
+1809B81D740 +0281D740 A Right
+1809B81D760 +0281D760 A %.0fpx
+1809B81D7A0 +0281D7A0 A %.0fpx
+1809B81D8A0 +0281D8A0 A %.0f%%
+1809B81D8E0 +0281D8E0 A Penetration Reticle
+1809B81D910 +0281D910 A World
+1809B81D930 +0281D930 A Screen
+1809B81D950 +0281D950 A %.0fpx
+1809B81D990 +0281D990 A %.0fpx
+1809B81D9B0 +0281D9B0 A Thickness
+1809B81D9D0 +0281D9D0 A Inaccuracy Overlay
+1809B81DA00 +0281DA00 A Primary Color
+1809B81DA20 +0281DA20 A Secondary Color
+1809B81DA60 +0281DA60 A Glow Radius
+1809B81DA80 +0281DA80 A Movement
+1809B81DAA0 +0281DAA0 A JUMPING
+1809B81DAC0 +0281DAC0 A Bunny Hop
+1809B81DAE0 +0281DAE0 A Edge Jump
+1809B81DB00 +0281DB00 A Automatically performs a jump right before leaving an edge or a ladder
+1809B81DB4A +0281DB4A A  Provides the maximum possible jump distance from the very edge
+1809B81DBA0 +0281DBA0 A Long Jump
+1809B81DBC0 +0281DBC0 A Enables the first jump to reach 57 units of height
+1809B81DBF6 +0281DBF6 A  Does not press jump by itself
+1809B81DC18 +0281DC18 A  Compatible with Bunny Hop, Edge Jump and manual +jump
+1809B81DC60 +0281DC60 A Mini Jump
+1809B81DC80 +0281DC80 A Enables the first jump to reach 48 units of height
+1809B81DCB6 +0281DCB6 A  Does not press jump by itself
+1809B81DCD8 +0281DCD8 A  Compatible with Bunny Hop, Edge Jump and manual +jump
+1809B81DD20 +0281DD20 A LANDING
+1809B81DD40 +0281DD40 A Auto Duck
+1809B81DD60 +0281DD60 A Automatically crouches mid-air when the surface is only reachable while crouched
+1809B81DDB4 +0281DDB4 A  Assists in landing on edges and ledges that are out of reach standing
+1809B81DE10 +0281DE10 A Jump Bug
+1809B81DE30 +0281DE30 A Jump Bug
+1809B81DE50 +0281DE50 A Poses
+1809B81DE90 +0281DE90 A Standing
+1809B81DEB0 +0281DEB0 A Crouching
+1809B81DED0 +0281DED0 A Crouch Bug
+1809B81DEF0 +0281DEF0 A Poses
+1809B81DF30 +0281DF30 A Standing
+1809B81DF50 +0281DF50 A Crouching
+1809B81DF70 +0281DF70 A No Fall Damage
+1809B81DF90 +0281DF90 A No Land Inaccuracy
+1809B81DFC0 +0281DFC0 A Edge Bug
+1809B81DFE0 +0281DFE0 A Prediction
+1809B81E000 +0281E000 A Poses
+1809B81E040 +0281E040 A Crouching
+1809B81E060 +0281E060 A Standing
+1809B81E080 +0281E080 A Player poses used in the edgebug simulation
+1809B81E0AF +0281E0AF A  Crouching and standing land at different heights and hit different edgebugs
+1809B81E0FC +0281E0FC A Tip: 'Both' covers the largest number of scenarios
+1809B81E133 +0281E133 A Performance warning: may run 2
+1809B81E153 +0281E153 A  simulations for every method
+1809B81E190 +0281E190 A %.3fs
+1809B81E1B0 +0281E1B0 A Advanced Type
+1809B81E1D0 +0281E1D0 A Advanced Method 
+1809B81E1F3 +0281E1F3 A  Continues the player's strafes using the Magic Angle formula
+1809B81E234 +0281E234 A  The slider sets the prediction window of the edgebug search
+1809B81E271 +0281E271 A Tip: 0.000s disables the method
+1809B81E295 +0281E295 A Performance warning: may use up to 64 simulations
+1809B81E2E0 +0281E2E0 A %.3fs
+1809B81E300 +0281E300 A Ultimate Type
+1809B81E320 +0281E320 A Ultimate Method 
+1809B81E343 +0281E343 A  Strafes using the Rage Auto Strafer for maximum air control
+1809B81E383 +0281E383 A  Uses the Magic Angle formula
+1809B81E3A4 +0281E3A4 A  The slider sets the prediction window of the edgebug search
+1809B81E3E1 +0281E3E1 A Tip: 0.000s disables the method
+1809B81E405 +0281E405 A Performance warning: may use up to 64 simulations
+1809B81E450 +0281E450 A Magic Formula
+1809B81E470 +0281E470 A Linear
+1809B81E490 +0281E490 A EaseOut
+1809B81E4B0 +0281E4B0 A EaseIn
+1809B81E4D0 +0281E4D0 A EaseInOut
+1809B81E4F0 +0281E4F0 A Hyperbolic
+1809B81E530 +0281E530 A Magic Angle
+1809B81E550 +0281E550 A Maximum angle the strafe may deviate from the view direction, shared by both methods
+1809B81E5A8 +0281E5A8 A  Higher values - wider trajectory search, more edgebugs found
+1809B81E5E9 +0281E5E9 A  Lower values - the trajectory stays closer to the original flight path
+1809B81E631 +0281E631 A Tip: 45
+1809B81E63A +0281E63A A  provides the widest search; lower it if the correction feels too sharp
+1809B81E6A0 +0281E6A0 A Allow Dirty Detections
+1809B81E6D0 +0281E6D0 A Detects not only clean edgebugs, but any strafe near an edge
+1809B81E710 +0281E710 A  Increases the detection count, but the extra detections are not actual edgebugs
+1809B81E761 +0281E761 A Tip: useful for practicing new spots; keep disabled for clean detections only
+1809B81E7C0 +0281E7C0 A %.0f%%
+1809B81E7E0 +0281E7E0 A Mouse Speed
+1809B81E800 +0281E800 A Mouse sensitivity while an edgebug is being executed
+1809B81E838 +0281E838 A  100% - full mouse control, the found trajectory is easy to disrupt
+1809B81E87F +0281E87F A  0% - the view is fully locked until the landing
+1809B81E8B0 +0281E8B0 A Tip: low values protect the trajectory from accidental mouse movement
+1809B81E910 +0281E910 A Automatically detects and executes edgebugs - sliding along an edge without a registered landing
+1809B81E974 +0281E974 A  Preserves speed and prevents fall damage
+1809B81E9A1 +0281E9A1 A  Search methods and poses are configured in the gear menu
+1809B81E9F0 +0281E9F0 A Texture Bug
+1809B81EA10 +0281EA10 A Leg Surf
+1809B81EA30 +0281EA30 A The fall is reset on a line of a wall or of a prop through the bottom of the bbox, and the line is ridden along with the speed kept
+1809B81EAD0 +0281EAD0 A Head Surf
+1809B81EAF0 +0281EAF0 A The fall is reset as the top of the bbox passes a line of the wall, and held there tick after tick with the speed kept
+1809B81EB80 +0281EB80 A Leg Bounce
+1809B81EBA0 +0281EBA0 A On the way up beside a wall: the rise is cut on a line through the bottom of the bbox, the speed kept
+1809B81EC09 +0281EC09 A  Not taken where it would cost speed. A bounce ends the rise: a line the jump would have surfed after it is not reached
+1809B81ECA0 +0281ECA0 A Head Bounce
+1809B81ECC0 +0281ECC0 A On the way up beside a wall: the rise is cut as the top of the bbox meets a line, as under a ceiling, the speed kept
+1809B81ED38 +0281ED38 A  Not taken where it would cost speed. A bounce ends the rise: a line the jump would have surfed after it is not reached
+1809B81EDC0 +0281EDC0 A Air Stuck
+1809B81EDE0 +0281EDE0 A First of all: wherever the hull can be caught on a line in the air it is braked to a stop there and held hanging, tick after tick
+1809B81EE65 +0281EE65 A  Works on its own: while it is on, the hull is ridden along a line to its hang whatever Leg Surf and Head Surf are set to
+1809B81EEE2 +0281EEE2 A  Where it cannot be hung the surfs and bounces take the tick as usual
+1809B81EF2B +0281EF2B A  Costs more time a tick than the surfs while it hangs
+1809B81EF80 +0281EF80 A Use Duck Pose
+1809B81EFA0 +0281EFA0 A Ducks in the air for a line the feet no longer reach standing, or stands up for one the head is already under: only for a catch the next tick goes on from. The duck key gets the pose back once the ride is over
+1809B81F090 +0281F090 A Acceleration
+1809B81F0B0 +0281F0B0 A Speeds up a ride along a line: the tick's catch is cut in parts of 4 / 64, each leaning to take the whole air speed-up, and kept only where the game's own movement still holds the catch with more speed
+1809B81F17D +0281F17D A  Standing or ducked, on the map's ledges and on props
+1809B81F1B6 +0281F1B6 A  Ducked, the game gives about a third of the standing speed-up
+1809B81F1F8 +0281F1F8 A  Costs more time a tick while it speeds up
+1809B81F240 +0281F240 A Assist
+1809B81F280 +0281F280 A Max FOV
+1809B81F2A0 +0281F2A0 A Steers the flight from afar to a wall, a curb or a ledge that lies within this many degrees of the way you move ( your view when you stand still ): 0 is off
+1809B81F340 +0281F340 A  Only where Texture Bug itself has the catch there, and not where it already takes your own flight at that line
+1809B81F3B3 +0281F3B3 A  While it steers, A, D, W, S do not steer and the mouse only looks around; the jump key lets go, and no other approach starts before that line has passed
+1809B81F480 +0281F480 A Max Ticks
+1809B81F4A0 +0281F4A0 A How far ahead a wall's line is looked for, in ticks ( 64 a second ): 0 is off
+1809B81F500 +0281F500 A Texture Bug: one search for the hull in the air beside a wall, judged by the game's own movement: surfs, bounces and Air Stuck are what it can make of a tick
+1809B81F5A1 +0281F5A1 A  Works while any of Leg Surf, Head Surf, Leg Bounce, Head Bounce or Air Stuck is on; each can take its own key
+1809B81F613 +0281F613 A  A, D, W, S do not steer while it holds the hull: let go of the switches' keys or jump to leave
+1809B81F676 +0281F676 A  Off the Valve DS only
+1809B81F6A0 +0281F6A0 A LADDER
+1809B81F6C0 +0281F6C0 A Fast Ladder
+1809B81F6E0 +0281F6E0 A Provides the fastest possible ladder climbing and descending
+1809B81F720 +0281F720 A  Movement angles are set automatically
+1809B81F760 +0281F760 A Instant Descent
+1809B81F780 +0281F780 A Slides down a ladder in a blink while you hold the key that climbs you down ( S facing it, or W looking down )
+1809B81F7F2 +0281F7F2 A  Only on a ladder you walked onto: on one you jumped onto it does nothing ( the game's rule )
+1809B81F853 +0281F853 A  You stay on the ladder: let go and you hang; it stops just above the floor or at the ladder's end
+1809B81F8B9 +0281F8B9 A  Needs sub-tick movement view angles and modern jumping
+1809B81F910 +0281F910 A Auto Fireman
+1809B81F930 +0281F930 A Falls down along a ladder and jumps off at the very bottom
+1809B81F96E +0281F96E A  Catches the ladder at the last moment and slides down at the fall's speed
+1809B81F9BC +0281F9BC A  Jumps off with full speed and a jump, no fall damage
+1809B81FA10 +0281FA10 A Ladder Glide
+1809B81FA30 +0281FA30 A Glides along a ladder without attaching to it
+1809B81FA61 +0281FA61 A  Preserves speed and trajectory when passing ladders
+1809B81FAB0 +0281FAB0 A STRAFING
+1809B81FAD0 +0281FAD0 A Rage Auto Strafer
+1809B81FB00 +0281FB00 A Options
+1809B81FB20 +0281FB20 A Viewangles
+1809B81FB40 +0281FB40 A Movement Keys
+1809B81FB60 +0281FB60 A Stop on Key Release
+1809B81FB90 +0281FB90 A Stop on Shift
+1809B81FBB0 +0281FBB0 A Viewangles - the strafe direction follows the view
+1809B81FBE3 +0281FBE3 A Movement Keys - held movement keys are taken into account
+1809B81FC1D +0281FC1D A Stop on Key Release - stops when the movement keys are released
+1809B81FC5D +0281FC5D A Stop on Shift - pauses while Shift is held
+1809B81FCA0 +0281FCA0 A %.0f%%
+1809B81FCC0 +0281FCC0 A Turn Speed
+1809B81FCE0 +0281FCE0 A Turn rate of the trajectory toward the target direction
+1809B81FD1B +0281FD1B A  100% - hardest turn the tick can produce
+1809B81FD48 +0281FD48 A  0% - gentlest turn, and the most speed gained per tick
+1809B81FD83 +0281FD83 A  Lowering it never costs speed - it trades turn for gain
+1809B81FDD0 +0281FDD0 A %.0f%%
+1809B81FDF0 +0281FDF0 A Subtick boost
+1809B81FE10 +0281FE10 A Amount of subtick-based acceleration in the strafe
+1809B81FE46 +0281FE46 A  100% - maximum speed gain from subticks
+1809B81FE72 +0281FE72 A  Not functional yet
+1809B81FEA0 +0281FEA0 A Ramp Boost
+1809B81FEC0 +0281FEC0 A Avoid Collisions
+1809B81FEF0 +0281FEF0 A Steers around walls and corners without speed loss
+1809B81FF26 +0281FF26 A  Trigger distances are configured below
+1809B81FF60 +0281FF60 A %.0fu
+1809B81FF80 +0281FF80 A Wall Distance
+1809B81FFA0 +0281FFA0 A Distance to a wall at which the avoidance activates
+1809B81FFF0 +0281FFF0 A %.0fu
+1809B820010 +02820010 A Corner Distance
+1809B820030 +02820030 A How far to each side the strafer looks for an obstacle's edge to go around
+1809B82007E +0282007E A  An obstacle with no edge within this distance is treated as a wall and not rounded
+1809B8200D5 +028200D5 A  Larger - rounds wider obstacles, with bigger swerves
+1809B820140 +02820140 A Angle Threshold
+1809B820160 +02820160 A Angle between the trajectory and a wall ( 90
+1809B82018E +0282018E A  head-on ) at which the strafer goes around it
+1809B8201C0 +028201C0 A  Shallower - turns along the wall
+1809B8201E5 +028201E5 A  This steep or steeper - rounds the nearer edge within Corner Distance
+1809B82022F +0282022F A  A steep wall with no edge in reach is not avoided
+1809B820280 +02820280 A Legit Auto Strafer
+1809B8202B0 +028202B0 A Check Mouse
+1809B8202D0 +028202D0 A Strafes only while the mouse turns, to the side it turns
+1809B82030C +0282030C A  Off - steers toward the nearest view side (forward, sideways or back), a still mouse included
+1809B820380 +02820380 A Check Buttons
+1809B8203A0 +028203A0 A Strafes only while the direction's strafe keys are held
+1809B8203DB +028203DB A  A key against the flight pauses it
+1809B820402 +02820402 A  Off - strafes without keys
+1809B820430 +02820430 A Null Strafes
+1809B820450 +02820450 A Cancels movement keys that conflict with the current strafe direction
+1809B820499 +02820499 A  Opposite inputs are nullified automatically
+1809B8204E0 +028204E0 A Snap Tap
+1809B820500 +02820500 A The last pressed movement key wins on each axis. Release it to resume the opposite held key.
+1809B820570 +02820570 A Mouse Speed Limit
+1809B8205A0 +028205A0 A Limits the mouse turn speed to the ideal strafe speed
+1809B8205D9 +028205D9 A  Prevents overturning and speed loss mid-air
+1809B820620 +02820620 A Fake Sideways
+1809B820640 +02820640 A Target Side
+1809B820680 +02820680 A Right
+1809B8206C0 +028206C0 A The side of the player model turned toward the movement direction
+1809B820720 +02820720 A Moves sideways or backwards toward the target while keeping normal controls
+1809B82076F +0282076F A  The facing side is selected in the gear menu
+1809B8207B0 +028207B0 A OTHER
+1809B8207D0 +028207D0 A Quick Stop
+1809B8207F0 +028207F0 A On Land
+1809B820810 +02820810 A Additionally performs the quick stop at the moment of landing
+1809B820860 +02820860 A Instantly stops the player with a counter-strafe
+1809B820894 +02820894 A  Removes the slide for a faster transition to accurate shooting
+1809B8208F0 +028208F0 A Edge Stop
+1809B820910 +02820910 A Keeps the player from walking or sliding off a ledge
+1809B820948 +02820948 A  Inactive while jumping
+1809B820980 +02820980 A Slow Walk
+1809B8209A0 +028209A0 A Moves slower than the regular walk
+1809B8209C6 +028209C6 A  Keeps the speed below the silent movement threshold
+1809B820A10 +02820A10 A Air Duck
+1809B820A30 +02820A30 A Holds the crouch while airborne
+1809B820A53 +02820A53 A  Provides a smaller hitbox and easier ledge climbing
+1809B820AA0 +02820AA0 A No Ladder Regrab
+1809B820AD0 +02820AD0 A Ignore Held Keys
+1809B820B00 +02820B00 A Keys still held from the ladder stay ignored in the air until you let them go
+1809B820B51 +02820B51 A  Keys pressed in the air work right away
+1809B820B90 +02820B90 A Ignores the movement keys while jumping off a ladder
+1809B820BC8 +02820BC8 A  Held keys no longer pull you back onto the ladder after the jump
+1809B820C0A +02820C0A A Tip: recommended to keep enabled
+1809B820C40 +02820C40 A Bind List
+1809B820C60 +02820C60 A Bind List
+1809B820CE0 +02820CE0 A Bind List  
+1809B820D20 +02820D20 A Bind List
+1809B820D40 +02820D40 A ##binditem_
+1809B820D60 +02820D60 A Bind List  
+1809B820D80 +02820D80 W dpi_scale
+1809B820DB0 +02820DB0 W Software\Int
+1809B820E40 +02820E40 A SFProTextBold
+1809B820E60 +02820E60 A SFProTextMedium
+1809B820E80 +02820E80 A MyIcons6
+1809B820EA0 +02820EA0 A Watermark
+1809B820EC0 +02820EC0 A Verdana
+1809B820EE0 +02820EE0 A Tiny5
+1809B820F00 +02820F00 A default
+1809B820F20 +02820F20 A segoeuib
+1809B820F40 +02820F40 A SFProTextBold
+1809B820F60 +02820F60 A Verdana
+1809B820F80 +02820F80 A seguiemj
+1809B820FA0 +02820FA0 A malgun
+1809B820FC0 +02820FC0 A MyIcons6
+1809B820FE0 +02820FE0 A Watermark
+1809B821000 +02821000 A SFProTextMedium
+1809B821020 +02821020 A seguiemj
+1809B821040 +02821040 A malgun
+1809B821060 +02821060 A MyIcons6
+1809B821080 +02821080 A Watermark
+1809B8210A0 +028210A0 A Tiny5
+1809B8210C0 +028210C0 A seguiemj
+1809B8210E0 +028210E0 A malgun
+1809B821100 +02821100 A MyIcons6
+1809B821120 +02821120 A Watermark
+1809B821140 +02821140 A Menu_LogoFont
+1809B821160 +02821160 A Menu_GroupFont
+1809B821180 +02821180 A Menu_MainFont
+1809B8211A0 +028211A0 A Overlay_MainFont
+1809B8211D0 +028211D0 A ESP_MainFont
+1809B8211F0 +028211F0 A ESP_Verdana
+1809B821210 +02821210 A ESP_Tiny5
+1809B821230 +02821230 W USERPROFILE
+1809B821260 +02821260 W C:\Windows\Fonts\
+1809B8212A0 +028212A0 W {}\AppData\Local\Microsoft\Windows\Fonts\
+1809B821310 +02821310 W {}\AppData\Roaming\INTERIUM\
+1809B821360 +02821360 W {}\AppData\Roaming\INTERIUM\Counter-Strike 2 [V2]\
+1809B8213E0 +028213E0 W {}\AppData\Roaming\INTERIUM\Counter-Strike 2 [V2]\config\
+1809B821470 +02821470 W {}\AppData\Roaming\INTERIUM\Counter-Strike 2 [V2]\helper\
+1809B821500 +02821500 A Watermark
+1809B8215A0 +028215A0 A INTERIUM
+1809B8215C0 +028215C0 A %H:%M
+1809B821820 +02821820 A panorama/interium_png.vtex_c
+1809B821850 +02821850 A particles/soul.vpcf_c
+1809B821880 +02821880 A particles/soul_passthrough.vpcf_c
+1809B8218C0 +028218C0 A particles/bullet_tracer.vpcf_c
+1809B8218F0 +028218F0 A particles/rain.vpcf_c
+1809B821920 +02821920 A particles/rain_edge_ground.vpcf_c
+1809B821960 +02821960 A particles/snow.vpcf_c
+1809B821990 +02821990 A particles/sphere_grid.vpcf_c
+1809B8219C0 +028219C0 A particles/sparks_directional.vpcf_c
+1809B821A00 +02821A00 A particles/sparks_directional_passthrough.vpcf_c
+1809B821A40 +02821A40 A particles/kill_lightning.vpcf_c
+1809B821A70 +02821A70 A particles/lightning_sky.vpcf_c
+1809B821AA0 +02821AA0 A particles/stars_skybox.vpcf_c
+1809B821AD0 +02821AD0 A particles/sparks_lightning.vpcf_c
+1809B821B10 +02821B10 A particles/leaf.vpcf_c
+1809B821B40 +02821B40 A particles/leaf_passthough.vpcf_c
+1809B821B80 +02821B80 A particles/soul.vpcf_c
+1809B821BB0 +02821BB0 A particles/soul_passthrough.vpcf_c
+1809B821BF0 +02821BF0 A particles/bullet_tracer.vpcf_c
+1809B821C20 +02821C20 A particles/rain.vpcf_c
+1809B821C50 +02821C50 A particles/rain_edge_ground.vpcf_c
+1809B821C90 +02821C90 A particles/snow.vpcf_c
+1809B821CC0 +02821CC0 A particles/sphere_grid.vpcf_c
+1809B821CF0 +02821CF0 A particles/sparks_directional.vpcf_c
+1809B821D30 +02821D30 A particles/sparks_directional_passthrough.vpcf_c
+1809B821D70 +02821D70 A particles/kill_lightning.vpcf_c
+1809B821DA0 +02821DA0 A particles/lightning_sky.vpcf_c
+1809B821DD0 +02821DD0 A particles/stars_skybox.vpcf_c
+1809B821E00 +02821E00 A particles/sparks_lightning.vpcf_c
+1809B821E40 +02821E40 A particles/leaf.vpcf_c
+1809B821E70 +02821E70 A particles/leaf_passthough.vpcf_c
+1809B821EB0 +02821EB0 A particles/soul.vpcf
+1809B821EE0 +02821EE0 A particles/soul_passthrough.vpcf
+1809B821F10 +02821F10 A particles/bullet_tracer.vpcf
+1809B821F40 +02821F40 A particles/rain.vpcf
+1809B821F70 +02821F70 A particles/rain_edge_ground.vpcf
+1809B821FA0 +02821FA0 A particles/snow.vpcf
+1809B821FD0 +02821FD0 A particles/sphere_grid.vpcf
+1809B822000 +02822000 A particles/sparks_directional.vpcf
+1809B822040 +02822040 A particles/sparks_directional_passthrough.vpcf
+1809B822080 +02822080 A particles/kill_lightning.vpcf
+1809B8220B0 +028220B0 A particles/lightning_sky.vpcf
+1809B8220E0 +028220E0 A particles/stars_skybox.vpcf
+1809B822110 +02822110 A particles/sparks_lightning.vpcf
+1809B822140 +02822140 A particles/leaf.vpcf
+1809B822170 +02822170 A particles/leaf_passthough.vpcf
+1809B8221A0 +028221A0 A panorama/interium_png.vtex_c
+1809B822260 +02822260 A generic

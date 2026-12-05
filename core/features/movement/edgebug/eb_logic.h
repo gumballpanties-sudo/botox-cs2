@@ -1,0 +1,256 @@
+#pragma once
+
+// botox csgo edgebug.cpp style 0, the parts with no game in them: detection bands, bend cone, autostrafe, plan heading.
+// cs2 = 64 tick only, so csgo's tick scale s is 1 and eb_ticks( n ) is n. tools\eb_check.cpp runs these offline.
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+#undef min
+#undef max
+
+namespace BotoxEb
+{
+	// A candidate at the end of a trial has no next state to prove the bounce.
+	inline bool candidate_has_followup( int tick, int max_ticks )
+	{
+		return tick + 1 < max_ticks;
+	}
+	inline bool clean_landing_snap( float candidate_vz, float half_gravity )
+	{
+		return candidate_vz < 0.f && std::fabs( candidate_vz + half_gravity ) <= 0.75f;
+	}
+	inline bool confirmed_candidate( bool landed, float next_vz, float before_vz, float candidate_vz, float half_gravity, bool strict )
+	{
+		if ( landed )
+			return !strict && before_vz < -15.f && clean_landing_snap( candidate_vz, half_gravity );
+		const float expected = candidate_vz - 2.f * half_gravity;
+		return next_vz <= 0.f && std::fabs( next_vz - expected ) <= ( strict ? 0.75f : 2.f );
+	}
+	inline bool confirmed_landing_hop( bool bhop_pressed, float next_vz, float candidate_vz, float half_gravity )
+	{
+		return bhop_pressed && next_vz > 0.f && clean_landing_snap( candidate_vz, half_gravity );
+	}
+	// indicators.cpp chat / sound rule ( lip zeroes vz, gravity leaves -g, xy kept ): bands alone took slope / wall clips
+	// ( log: vz -560 -> -553, -127, -217 ) that the game never shows as an eb, the plan held and the real eb was missed
+	inline bool physical_bug( float vz0, float vz, float g, float speed0, float speed )
+	{
+		return vz < 1.f - g && vz > -g - std::max( 1.f, vz0 * -0.25f ) && speed > 1.f && speed >= speed0 * 0.5f;
+	}
+	constexpr float k_rad2deg = 57.29577951308232f;
+	constexpr float k_deg2rad = 0.017453292519943295f;
+
+	// ---- detection bands ( csgo edgebug.cpp:31-126, verbatim, s = 1 ) ----
+
+	struct GravBand { float mul, off, fall, tol; };
+	struct AbsBand { float fall, tol; };
+	struct ChgBand { float change, fall, tol; };
+	struct RatioBand { float ratio, fall; };
+
+	template < std::size_t N >
+	inline bool any_band( const GravBand ( &bands )[ N ], float vz0, float vz, float g )
+	{
+		for ( const auto& b : bands )
+			if ( vz0 < -( g * b.mul + b.off + b.fall ) && std::fabs( vz + g ) < b.tol )
+				return true;
+		return false;
+	}
+	template < std::size_t N >
+	inline bool any_band( const AbsBand ( &bands )[ N ], float vz0, float vz )
+	{
+		for ( const auto& b : bands )
+			if ( vz0 < -b.fall && std::fabs( vz ) < b.tol )
+				return true;
+		return false;
+	}
+	template < std::size_t N >
+	inline bool any_band( const ChgBand ( &bands )[ N ], float vz0, float vz, float change )
+	{
+		for ( const auto& b : bands )
+			if ( change > b.change && vz0 < -b.fall && std::fabs( vz ) < b.tol )
+				return true;
+		return false;
+	}
+	template < std::size_t N >
+	inline bool any_band( const RatioBand ( &bands )[ N ], float vz0, float ratio )
+	{
+		for ( const auto& b : bands )
+			if ( ratio < b.ratio && vz0 < -b.fall )
+				return true;
+		return false;
+	}
+
+	inline constexpr GravBand k_normal_grav[] = {
+		{ 0.65f, 0.f, 0.f, 2.8f },  { 1.00f, 0.25f, 0.f, 4.8f }, { 1.40f, 0.f, 0.f, 5.8f },
+		{ 1.44f, 0.f, 0.f, 1.4f },  { 0.50f, 0.f, 0.f, 2.5f },   { 2.00f, 0.f, 0.f, 6.5f },
+		{ 0.40f, 0.f, 0.f, 2.0f },  { 2.50f, 0.f, 0.f, 7.0f },   { 0.30f, 0.f, 0.f, 1.7f },
+		{ 3.00f, 0.f, 0.f, 7.5f },  { 0.25f, 0.f, 0.f, 1.5f },   { 3.50f, 0.f, 0.f, 8.0f },
+	};
+	inline constexpr AbsBand k_normal_abs[] = {
+		{ 75.f, 14.5f }, { 18.f, 7.5f }, { 5.f, 2.2f },   { 95.f, 16.f },  { 3.f, 1.8f },
+		{ 105.f, 17.5f },{ 2.f, 1.5f },  { 115.f, 19.f }, { 1.5f, 1.2f },  { 125.f, 20.5f },
+	};
+	inline constexpr GravBand k_enhanced_grav[] = {
+		{ 0.60f, 0.f, 0.f, 3.0f },  { 1.12f, 0.f, 0.f, 1.8f },  { 1.10f, 0.f, 0.f, 3.8f },
+		{ 0.40f, 0.f, 0.f, 2.2f },  { 0.30f, 0.f, 0.f, 2.0f },  { 1.50f, 0.f, 0.f, 4.5f },
+		{ 2.00f, 0.f, 0.f, 5.5f },  { 0.25f, 0.f, 0.f, 1.8f },  { 2.50f, 0.f, 0.f, 6.0f },
+		{ 0.20f, 0.f, 0.f, 1.5f },  { 3.00f, 0.f, 0.f, 7.0f },  { 4.00f, 0.f, 0.f, 9.0f },
+		{ 5.00f, 0.f, 0.f, 10.5f },
+	};
+	inline constexpr AbsBand k_enhanced_abs[] = {
+		{ 20.f, 10.f }, { 4.f, 2.5f },  { 35.f, 13.f },  { 55.f, 18.f }, { 75.f, 23.f },
+		{ 3.f, 2.0f },  { 90.f, 28.f }, { 100.f, 32.f }, { 2.5f, 1.5f }, { 110.f, 35.f },
+		{ 120.f, 38.f },{ 2.0f, 1.2f }, { 1.0f, 0.8f },  { 130.f, 22.f },{ 140.f, 24.f },
+	};
+	inline constexpr GravBand k_edge_grav[] = { { 0.f, 0.f, 12.f, 4.5f }, { 0.f, 0.f, 18.f, 6.5f } };
+	inline constexpr AbsBand k_edge_abs[] = {
+		{ 25.f, 9.f },  { 8.f, 4.5f },  { 65.f, 28.f }, { 5.f, 3.5f },   { 40.f, 14.f }, { 80.f, 32.f },
+		{ 3.f, 2.5f },  { 50.f, 17.f }, { 90.f, 35.f }, { 100.f, 38.f }, { 2.f, 1.8f },
+	};
+	inline constexpr ChgBand k_enhanced_chg[] = {
+		{ 15.f, 20.f, 11.f }, { 25.f, 35.f, 15.f }, { 40.f, 50.f, 20.f }, { 10.f, 15.f, 8.f },
+		{ 35.f, 45.f, 18.f }, { 50.f, 60.f, 23.f }, { 60.f, 70.f, 25.f }, { 80.f, 85.f, 30.f },
+	};
+	inline constexpr RatioBand k_enhanced_ratio[] = {
+		{ 0.30f, 15.f }, { 0.20f, 10.f }, { 0.15f, 8.f }, { 0.25f, 12.f },
+		{ 0.18f, 9.f },  { 0.12f, 7.f },  { 0.08f, 5.f }, { 0.05f, 3.f },
+	};
+	inline constexpr AbsBand k_enhanced_rise[] = { { 30.f, 18.f }, { 45.f, 28.f } };
+
+	// vz0 = vel.z before the sim tick, vz = after, g = half gravity per tick. near_edge / steep_ring / on_slant = the traces,
+	// only asked when the bands already passed ( csgo order: traces per candidate, never per tick )
+	struct BugTick
+	{
+		float vz0 = 0.f, vz = 0.f, g = 6.25f;
+		bool was_falling = false, on_ground = false;
+		int mode = 0; // 0 normal 1 enhanced 2 ebanat
+	};
+
+	template < class NearEdge, class SteepRing, class OnSlant >
+	bool edgebug_check( const BugTick& c, NearEdge&& near_edge, SteepRing&& steep_ring, OnSlant&& on_slant )
+	{
+		if ( !c.was_falling || c.on_ground )
+			return false;
+		const float g = c.g, vz0 = c.vz0, vz = c.vz;
+		if ( c.mode == 2 ) {
+			if ( vz0 < -g && std::round( vz ) == -std::round( g ) )
+				return true;
+			return vz0 < -g + 0.25f && vz0 < vz && vz < -g + 0.25f && !steep_ring( );
+		}
+		if ( c.mode == 0 ) {
+			if ( any_band( k_normal_grav, vz0, vz, g ) || any_band( k_normal_abs, vz0, vz ) )
+				return true;
+			return vz0 < -g * 0.7f && std::round( vz ) == -std::round( g );
+		}
+		const float change = std::fabs( vz - vz0 );
+		const float ratio  = vz0 != 0.f ? std::fabs( vz / vz0 ) : 0.f;
+		const bool bands   = [ & ] {
+			if ( any_band( k_enhanced_grav, vz0, vz, g ) || any_band( k_enhanced_abs, vz0, vz ) || any_band( k_enhanced_chg, vz0, vz, change ) ||
+			     any_band( k_enhanced_ratio, vz0, ratio ) )
+				return true;
+			if ( ( any_band( k_edge_grav, vz0, vz, g ) || any_band( k_edge_abs, vz0, vz ) ) && near_edge( ) )
+				return true;
+			for ( const auto& b : k_enhanced_rise )
+				if ( vz0 < -b.fall && vz > vz0 + b.tol )
+					return true;
+			if ( vz0 < -g * 0.9f && std::round( vz ) == -std::round( g ) )
+				return true;
+			if ( vz0 < -12.f && std::fabs( vz - vz0 ) < 1.8f )
+				return true;
+			return vz0 < -15.f && vz > -2.f && vz < 2.f;
+		}( );
+		return bands && !on_slant( );
+	}
+
+	// ---- bend cone ( CommitStrafe ): cap how far the PATH bends off course_yaw. cs2 keys sit in the wish frame, so the
+	// cone mirrors the frame yaw. left = +1 key left ( csgo side -450 ), fwd = +1 key forward ----
+
+	inline float commit_yaw( float wish_yaw, int fwd, int left, float vel_yaw, float course_yaw, bool course_valid, float cap, float speed2d )
+	{
+		if ( cap >= 180.f || !course_valid || speed2d <= 1.f || ( fwd == 0 && left == 0 ) )
+			return wish_yaw;
+		const float dev      = std::remainder( vel_yaw - course_yaw, 360.f );
+		const float move_off = std::atan2( static_cast< float >( left ), static_cast< float >( fwd ) ) * k_rad2deg;
+		const float rel      = std::remainder( wish_yaw + move_off - vel_yaw, 360.f );
+		if ( std::fabs( dev ) >= cap && ( ( dev > 0.f ) == ( rel > 0.f ) ) )
+			return vel_yaw - rel - move_off;
+		return wish_yaw;
+	}
+
+	// ---- ApplyAutoStrafe ( csgo edgebug.cpp:433 ): one tick of the flip strafe. side / last_yaw = per run state ----
+
+	struct StrafeOut
+	{
+		float wish_yaw = 0.f; // frame of the keys, before the cone
+		int left = 0;
+	};
+
+	inline StrafeOut auto_strafe( float view_yaw, float vel_x, float vel_y, float& side, float& last_yaw )
+	{
+		side = -side;
+		const float speed = std::sqrt( vel_x * vel_x + vel_y * vel_y );
+		const float ideal = speed > 0.f ? std::clamp( std::atan( 15.f / speed ) * k_rad2deg, 0.f, 90.f ) : 90.f;
+		const float yaw_delta = std::remainder( view_yaw - last_yaw, 360.f );
+		const float abs_delta = std::fabs( yaw_delta );
+		last_yaw              = view_yaw;
+		StrafeOut out;
+		out.wish_yaw = view_yaw;
+		if ( abs_delta <= ideal || abs_delta >= 30.f ) {
+			const float vel_yaw   = std::atan2( vel_y, vel_x ) * k_rad2deg;
+			const float vel_delta = std::remainder( view_yaw - vel_yaw, 360.f );
+			const float retrack   = speed > 0.f ? std::clamp( std::atan( 30.f / speed ) * k_rad2deg, 0.f, 90.f ) * 2.f : 180.f;
+			if ( vel_delta <= retrack || speed <= 15.f ) {
+				if ( -retrack <= vel_delta || speed <= 15.f ) {
+					out.wish_yaw = view_yaw + side * ideal;
+					out.left     = side > 0.f ? -1 : 1; // csgo side_move = sidespeed * side ( + = right )
+				} else {
+					out.wish_yaw = vel_yaw - retrack;
+					out.left     = -1;
+				}
+			} else {
+				out.wish_yaw = vel_yaw + retrack;
+				out.left     = 1;
+			}
+		} else
+			out.left = yaw_delta > 0.f ? 1 : -1;
+		return out;
+	}
+
+	// heading error of start -> end vs aim yaw; 90 = path too short to have a heading
+	inline float aim_err( float sx, float sy, float ex, float ey, float aim_yaw )
+	{
+		const float dx = ex - sx, dy = ey - sy;
+		if ( dx * dx + dy * dy < 4.f )
+			return 90.f;
+		return std::fabs( std::remainder( std::atan2( dy, dx ) * k_rad2deg - aim_yaw, 360.f ) );
+	}
+
+	// csgo is_large_delta: only a near-180 flip counts
+	inline bool large_delta( float y1, float y2 )
+	{
+		float d = std::fabs( y1 - y2 );
+		if ( d > 180.f )
+			d = 360.f - d;
+		return d >= 179.f;
+	}
+
+	// ---- search budget ( csgo EdgeBugPostPredict:820-836 at 64 tick ): wall clock share of a tick ----
+
+	struct BudgetAsk
+	{
+		double share = 0.0;   // of a tick
+		int max_sims  = 0;    // runaway ceiling
+	};
+
+	inline BudgetAsk budget_ask( int mode, bool near_geometry, float effort, int run_ticks )
+	{
+		constexpr double ipt = 1.0 / 64.0;
+		effort               = std::clamp( effort, 0.25f, 3.f );
+		const double want_s  = ( mode >= 1 ? 0.45 : 0.30 ) * ipt * ( near_geometry ? 1.0 : 0.5 ) * effort;
+		BudgetAsk out;
+		out.share = std::min( std::min( 0.9, ( mode >= 1 ? 0.75 : 0.60 ) * std::max( 1.0, static_cast< double >( effort ) ) ), want_s / ipt );
+		out.max_sims = std::clamp( std::max( static_cast< int >( ipt * 1000000.0 * out.share / 8.0 ), run_ticks * ( mode >= 1 ? 6 : 4 ) ), 16, 2048 );
+		return out;
+	}
+}

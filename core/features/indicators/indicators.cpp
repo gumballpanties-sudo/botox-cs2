@@ -1,0 +1,828 @@
+#include "indicators.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <climits>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <format>
+#include <mutex>
+#include <random>
+#include <thread>
+
+#include "../../../valve/functions/trace_manager.h"
+#include "../../../valve/functions/entity_system.h"
+#include "../../../valve/structs/c_user_cmd.h"
+#include "../movement/movement.h"
+#include "../movement/edgebug/eb_logic.h"
+#include "../view/view.h"
+
+namespace MovementInternal
+{
+	extern bool JumpBugActive, EdgeBugActive, PixelSurfActive;
+	extern std::uint32_t BhopPressCommand;
+}
+
+namespace
+{
+	std::mutex s_snap_mutex;
+	n_indicators::snapshot_t s_snap{ };
+
+	std::atomic< bool > s_release_requested{ false }, s_released{ false };
+
+	template< class T >
+	T* field( void* base, const char* cls, const char* name, std::uint32_t& cache, bool& logged )
+	{
+		if ( !base )
+			return nullptr;
+		if ( !cache )
+			cache = SchemaManager::GetOffset( cls, name );
+		if ( !logged ) {
+			logged = true;
+			MESSAGE_INFO( "[f_indicators] schema %s::%s = 0x%x", cls, name, cache );
+		}
+		return cache ? reinterpret_cast< T* >( reinterpret_cast< std::uintptr_t >( base ) + cache ) : nullptr;
+	}
+
+	float stamina_of( C_CSPlayerPawn* pawn )
+	{
+		static std::uint32_t off = 0;
+		static bool logged       = false;
+		const float* v           = field< float >( pawn->GetMovementServices( ), "CCSPlayer_MovementServices", "m_flStamina", off, logged );
+		return v ? *v : 0.f;
+	}
+
+	float velocity_modifier_of( C_CSPlayerPawn* pawn )
+	{
+		static std::uint32_t off = 0;
+		static bool logged       = false;
+		const float* v           = field< float >( pawn, "C_CSPlayerPawn", "m_flVelocityModifier", off, logged );
+		return v ? *v : 1.f;
+	}
+
+	float half_gravity( )
+	{
+		static CConVar* gravity = nullptr;
+		if ( !gravity && Interfaces::pConVar )
+			gravity = Interfaces::pConVar->FindVar( "sv_gravity" );
+		const float g = gravity ? gravity->value.fl : 800.f;
+		return ( std::isfinite( g ) && g > 0.f ? g : 800.f ) * 0.5f * TICK_INTERVAL;
+	}
+
+	/* ---- chat print: FindHudElement( "CCSGO_HudVoiceStatus" ) - 0x20 = hud chat, the game's own call sites ( client 0x180cde332 ) ---- */
+	using find_hud_fn   = std::uint8_t*( __fastcall* )( const char* );
+	using chat_print_fn = void( __fastcall* )( void*, const char*, int, std::uint8_t* );
+
+	void chat_print( const std::string& html, const std::string& plain )
+	{
+		static find_hud_fn find   = nullptr;
+		static chat_print_fn print = nullptr;
+		static bool resolved       = false;
+		if ( !resolved ) {
+			resolved = true;
+			find     = reinterpret_cast< find_hud_fn >(
+                Utils::Memory::SignatureScan( "client.dll", "40 53 48 83 EC 20 48 8B 05 ? ? ? ? 48 8B D9 48 85 C0 74 ? 48 89 5C 24 38" ) );
+			print = reinterpret_cast< chat_print_fn >( Utils::Memory::SignatureScan(
+				"client.dll", "48 89 5C 24 10 48 89 74 24 18 48 89 7C 24 20 55 41 56 41 57 48 8D AC 24 A0 F0 FF FF B8 60 10 00 00" ) );
+			MESSAGE_INFO( "[f_indicators] chat find hud %p print %p", reinterpret_cast< void* >( find ), reinterpret_cast< void* >( print ) );
+		}
+
+		std::uint8_t* const element = find ? find( "CCSGO_HudVoiceStatus" ) : nullptr;
+		if ( !element || !print ) {
+			MESSAGE_INFO( "[f_indicators] chat %s", plain.c_str( ) );
+			return;
+		}
+
+		/* flags[ 0 ] = text already formatted ( copied verbatim ), flags[ 1 ] = 0 also echoes to console */
+		std::uint8_t flags[ 8 ] = { 1, 0 };
+		print( element - 0x20, html.c_str( ), -1, flags );
+	}
+
+	std::string to_hex( const c_color& color )
+	{
+		return std::format( "#{:02x}{:02x}{:02x}", static_cast< unsigned >( color[ 0 ] ), static_cast< unsigned >( color[ 1 ] ),
+		                    static_cast< unsigned >( color[ 2 ] ) );
+	}
+
+	std::string escape( const std::string& in )
+	{
+		std::string out;
+		for ( const char c : in ) {
+			switch ( c ) {
+			case '<': out += "&lt;"; break;
+			case '>': out += "&gt;"; break;
+			case '&': out += "&amp;"; break;
+			default: out += c;
+			}
+		}
+		return out;
+	}
+
+	std::string detection_label( )
+	{
+		const std::string label = GET_VARIABLE( g_variables.m_detection_label, std::string );
+		return label.empty( ) ? std::string( "botox" ) : label;
+	}
+
+	std::string detection_separator( )
+	{
+		const std::string separator = GET_VARIABLE( g_variables.m_detection_separator, std::string );
+		return separator.empty( ) ? std::string( " | " ) : separator;
+	}
+
+	/* static text, or random list: new pick per trick, never same twice in a row */
+	std::string pick_prefix( )
+	{
+		static std::string last;
+		const int mode = GET_VARIABLE( g_variables.m_detection_prefix_mode, int );
+		if ( mode == 1 )
+			return GET_VARIABLE( g_variables.m_detection_prefix, std::string );
+		if ( mode != 2 )
+			return { };
+
+		const auto& rows = GET_VARIABLE( g_variables.m_detection_prefixes, std::vector< std::string > );
+		const int count  = std::clamp( GET_VARIABLE( g_variables.m_detection_prefixes_count, int ), 0, static_cast< int >( rows.size( ) ) );
+		std::vector< const std::string* > pool;
+		bool any = false;
+		for ( int i = 0; i < count; ++i ) {
+			any |= !rows[ i ].empty( );
+			if ( !rows[ i ].empty( ) && rows[ i ] != last )
+				pool.push_back( &rows[ i ] );
+		}
+		static std::minstd_rand rng( static_cast< unsigned >( GetTickCount64( ) ) );
+		if ( !pool.empty( ) )
+			last = *pool[ rng( ) % pool.size( ) ];
+		else if ( !any )
+			last.clear( );
+		return last;
+	}
+
+	/* own slot: a pixelsurf mid chain must not swap the eb line's prefix on x2+ */
+	std::string eb_prefix( const bool chained )
+	{
+		static std::string eb_last;
+		if ( !chained || GET_VARIABLE( g_variables.m_detection_prefix_mode, int ) != 2 )
+			eb_last = pick_prefix( );
+		return eb_last;
+	}
+
+	bool mvfx_due( const int slot )
+	{
+		static ULONGLONG last[ 8 ]{ };
+		const ULONGLONG now = GetTickCount64( );
+		if ( now - last[ slot ] < 100 )
+			return false;
+		last[ slot ] = now;
+		return true;
+	}
+
+	bool detection_on( const e_detection_types type )
+	{
+		if ( !GET_VARIABLE( g_variables.m_detections, bool ) )
+			return false;
+		const auto& types = GET_VARIABLE( g_variables.m_detection_types, std::vector< bool > );
+		return types.size( ) > static_cast< std::size_t >( type ) && types[ type ];
+	}
+
+	std::string detection_html( const std::string& event, const std::string& prefix )
+	{
+		const std::string pre = prefix.empty( ) ? std::string( )
+		                                        : std::format( "<font color='{}'>{} </font>", to_hex( GET_VARIABLE( g_variables.m_detection_prefix_color, c_color ) ),
+		                                                       escape( prefix ) );
+		return std::format( "<font color='{}'>{}</font><font color='{}'>{}</font>{}<font color='{}'>{}</font>",
+		                    to_hex( GET_VARIABLE( g_variables.m_accent, c_color ) ), escape( detection_label( ) ),
+		                    to_hex( GET_VARIABLE( g_variables.m_detection_separator_color, c_color ) ), escape( detection_separator( ) ), pre,
+		                    to_hex( GET_VARIABLE( g_variables.m_detection_label_color, c_color ) ), event );
+	}
+
+	std::string detection_plain( const std::string& event, const std::string& prefix )
+	{
+		return detection_label( ) + detection_separator( ) + ( prefix.empty( ) ? std::string( ) : prefix + " " ) + event;
+	}
+
+	void print_detection( const e_detection_types type, const std::string& event, const std::string& prefix )
+	{
+		if ( detection_on( type ) )
+			chat_print( detection_html( event, prefix ), detection_plain( event, prefix ) );
+	}
+
+	/* csgo push_notice k_tag_eb / k_restack_eb on cs2 HudChat. target = newest eb line not seen before ( its label may appear a frame
+	   late ), else the tagged one, else the newest eb line; h null = tag only, else rewrite the target in place. no target on a
+	   rewrite: a new label next to the newest chat label ( or in HudChat ) carries the line. label matched raw or html-escaped */
+	constexpr const char* k_eb_js =
+		"(function(h,lbl,lble){try{var chat=$.GetContextPanel().FindChildTraverse('HudChat');if(!chat){$.Msg('[mvfx] eb: no HudChat');return;}"
+		"var all=[],unseen=[],tagged=null,any=null;var walk=function(p){var k=p.GetChildCount();for(var i=0;i<k;++i){var c=p.GetChild(i);"
+		"if(c.paneltype==='Label'&&c.text){any=c;if(c.text.indexOf('edgebugged')!==-1&&(c.text.indexOf(lbl)!==-1||c.text.indexOf(lble)!==-1)){all.push(c);"
+		"if(!c.BHasClass('BotoxEbSeen'))unseen.push(c);if(c.BHasClass('BotoxEbLine'))tagged=c;}}walk(c);}};walk(chat);"
+		"var t=unseen.length?unseen[unseen.length-1]:(h!==null?(tagged||(all.length?all[all.length-1]:null)):null);"
+		"for(var i=0;i<unseen.length;++i)unseen[i].AddClass('BotoxEbSeen');"
+		"var made=false;if(!t&&h!==null){t=$.CreatePanel('Label',any?any.GetParent():chat,'');t.AddClass('BotoxEbSeen');made=true;}"
+		"if(t&&t!==tagged){if(tagged)tagged.RemoveClass('BotoxEbLine');t.AddClass('BotoxEbLine');}"
+		"if(t&&h!==null){t.html=true;t.text=h;}"
+		"$.Msg('[mvfx] eb '+(h===null?'tag':'restack')+': eb lines '+all.length+' new '+unseen.length+' target '+(t?1:0)+(made?' ( fallback new label )':''));"
+		"}catch(e){$.Msg('[mvfx] eb: '+e);}})";
+
+	std::string js_quoted( const std::string& in )
+	{
+		std::string out = "'";
+		for ( const char c : in ) {
+			if ( c == '\'' || c == '\\' )
+				out.push_back( '\\' );
+			if ( c != '\n' && c != '\r' )
+				out.push_back( c );
+		}
+		return out + "'";
+	}
+
+	void print_eb( const int chain )
+	{
+		static float line_time = -1.f;
+		if ( !detection_on( detect_eb ) )
+			return;
+
+		const bool chained       = chain > 1;
+		const std::string event  = chained ? std::format( "edgebugged x{}", chain ) : std::string( "edgebugged" );
+		const std::string prefix = eb_prefix( chained );
+		const std::string html   = detection_html( event, prefix );
+		if ( !GET_VARIABLE( g_variables.m_detection_stack_eb, bool ) ) {
+			chat_print( html, detection_plain( event, prefix ) );
+			return;
+		}
+
+		const float now  = n_indicators::real_now( );
+		const bool alive = line_time >= 0.f && now >= line_time && now - line_time < 13.5f;
+		if ( chained && alive && n_view::hud_script_ready( ) ) {
+			const std::string js = std::string( k_eb_js ) + "(" + js_quoted( html ) + "," + js_quoted( detection_label( ) ) + "," + js_quoted( escape( detection_label( ) ) ) + ");";
+			n_view::run_hud_script( js.c_str( ) );
+			if ( mvfx_due( 5 ) )
+				MESSAGE_INFO( "[mvfx] eb restack x%d ( line %.1f s old )", chain, now - line_time );
+			return;
+		}
+
+		chat_print( html, detection_plain( event, prefix ) );
+		line_time = now;
+		n_view::run_hud_script( ( std::string( k_eb_js ) + "(null," + js_quoted( detection_label( ) ) + "," + js_quoted( escape( detection_label( ) ) ) + ");" ).c_str( ) );
+	}
+
+	/* csgo surf_sound: a new surf, then every 10u slid, 120 ms apart at least */
+	struct surf_sound_t {
+		bool m_was_surfing = false;
+		Vector3D m_last_pos{ };
+		float m_accum       = 0.f;
+		int m_off_ticks     = INT_MAX;
+		ULONGLONG m_next_ms = 0;
+	};
+
+	void surf_sound( surf_sound_t& s, const bool surfing, const Vector3D& pos, const int trick )
+	{
+		if ( surfing ) {
+			constexpr ULONGLONG min_gap = 120;
+			const ULONGLONG now         = GetTickCount64( );
+			const bool new_surf         = !s.m_was_surfing && s.m_off_ticks >= 8;
+			s.m_off_ticks               = 0;
+			if ( new_surf ) {
+				if ( now >= s.m_next_ms ) {
+					Movement::PlayTrickSound( trick );
+					s.m_next_ms = now + min_gap;
+				}
+				s.m_accum = 0.f;
+			} else {
+				const float dx = pos.x - s.m_last_pos.x, dy = pos.y - s.m_last_pos.y;
+				const float travelled = std::sqrt( dx * dx + dy * dy );
+				if ( travelled >= 0.05f )
+					s.m_accum += travelled;
+				while ( s.m_accum >= 10.f ) {
+					s.m_accum -= 10.f;
+					if ( now >= s.m_next_ms ) {
+						Movement::PlayTrickSound( trick );
+						s.m_next_ms = now + min_gap;
+					}
+				}
+			}
+			s.m_last_pos = pos;
+		} else {
+			if ( s.m_off_ticks < INT_MAX )
+				++s.m_off_ticks;
+			if ( s.m_off_ticks >= 8 )
+				s.m_accum = 0.f;
+		}
+		s.m_was_surfing = surfing;
+	}
+
+	/* ---- per cmd START state ( on_create_move runs before Prediction::Run: pawn = what the last cmd left ) ---- */
+	struct det_t {
+		bool m_have          = false;
+		std::uint32_t m_prev_cmd = 0;
+		bool m_prev_air = false, m_prev_ground = false, m_prev_jump = false, m_prev_pinned = false;
+		float m_prev_vz = 0.f, m_prev_speed = 0.f;
+		Vector3D m_prev_origin{ };
+
+		int m_cand_tick = 0;
+		float m_cand_vz = 0.f;
+		int m_last_bug_tick = 0, m_chain = 0, m_ground_ticks = 0;
+		int m_tb_off = INT_MAX, m_as_off = INT_MAX, m_ps_off = INT_MAX;
+
+		bool m_ps_now = false, m_tb_now = false, m_as_now = false, m_ladder_now = false;
+		float m_eb_at = -1.f, m_wc_at = -1.f;
+		int m_fired_eb = 0, m_fired_ps = 0, m_fired_jb = 0, m_fired_tb = 0, m_fired_as = 0, m_fired_wc = 0, m_fired_fr = 0;
+		bool m_eb_plan = false, m_ps_plan = false, m_jb_plan = false;
+		surf_sound_t m_ps_sound{ }, m_tb_sound{ };
+
+		int m_units_trick_tick = INT_MIN;
+		bool m_units_active = false, m_units_pending = false;
+		Vector3D m_units_start{ };
+		int m_units_air_tick = 0, m_units_land_tick = 0;
+		float m_units_res = 0.f, m_units_res_vert = 0.f;
+		float m_units = 0.f, m_units_vert = 0.f, m_units_time = -1.f;
+
+		std::uint64_t m_buttons = 0;
+		int m_mouse_dx          = 0;
+		float m_cmd_time        = -1.f;
+	};
+	det_t s_det{ };
+
+	bool trace( const Vector3D& from, const Vector3D& to, C_CSPlayerPawn* skip, CGameTrace& out )
+	{
+		CRay ray{ };
+		CTraceFilter filter{ skip, MASK_PLAYERSOLID, 3, 15 };
+		out = { };
+		__try {
+			return TraceManager::TraceShape( from, to, &ray, &filter, &out ) && out.DidHit( ) && !out.AllSolid;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+
+	constexpr float k_hull = 16.f;
+
+	/* csgo pin face dz > 1 ( prediction touch list ) re-derived: a flat floor face more than 1u above the feet under the hull */
+	bool face_above_feet( const Vector3D& origin, C_CSPlayerPawn* pawn )
+	{
+		constexpr float k_in = k_hull - 0.1f;
+		const float corners[ 5 ][ 2 ] = { { 0.f, 0.f }, { k_in, k_in }, { -k_in, k_in }, { k_in, -k_in }, { -k_in, -k_in } };
+		for ( const auto& c : corners ) {
+			CGameTrace tr{ };
+			if ( trace( Vector3D( origin.x + c[ 0 ], origin.y + c[ 1 ], origin.z + 20.f ), Vector3D( origin.x + c[ 0 ], origin.y + c[ 1 ], origin.z ), pawn,
+			            tr ) &&
+			     tr.Normal.z > 0.999f && tr.Position.z - origin.z > 1.f )
+				return true;
+		}
+		return false;
+	}
+
+	/* csgo hull probes ( 0.05 sideways, 2 down ) as line traces: a wall at the hull side, no floor 1u away from it */
+	bool wall_held_landing( const Vector3D& origin, C_CSPlayerPawn* pawn )
+	{
+		constexpr float k_in = k_hull - 0.1f;
+		for ( int k = 0; k < 4; k++ ) {
+			const float a  = static_cast< float >( k ) * 1.5707963f;
+			const float dx = std::cos( a ), dy = std::sin( a );
+			CGameTrace wall{ };
+			bool hit = false;
+			for ( const float side : { -k_in, 0.f, k_in } ) {
+				const Vector3D from( origin.x - dy * side, origin.y + dx * side, origin.z + 2.f );
+				if ( trace( from, Vector3D( from.x + dx * ( k_hull + 0.05f ), from.y + dy * ( k_hull + 0.05f ), from.z ), pawn, wall ) &&
+				     std::fabs( wall.Normal.z ) < 0.7f ) {
+					hit = true;
+					break;
+				}
+			}
+			if ( !hit )
+				continue;
+
+			const Vector3D off( origin.x + wall.Normal.x, origin.y + wall.Normal.y, origin.z );
+			const float corners[ 5 ][ 2 ] = { { 0.f, 0.f }, { k_in, k_in }, { -k_in, k_in }, { k_in, -k_in }, { -k_in, -k_in } };
+			bool floor = false;
+			for ( const auto& c : corners ) {
+				CGameTrace tr{ };
+				if ( trace( Vector3D( off.x + c[ 0 ], off.y + c[ 1 ], off.z + 1.f ), Vector3D( off.x + c[ 0 ], off.y + c[ 1 ], off.z - 2.f ), pawn, tr ) &&
+				     tr.Normal.z >= 0.7f ) {
+					floor = true;
+					break;
+				}
+			}
+			if ( !floor )
+				return true;
+		}
+		return false;
+	}
+
+	void units_track( det_t& d, const int tick, const bool ground, const bool was_ground, const std::uint8_t move_type, const Vector3D& origin )
+	{
+		constexpr int k_confirm = 2;
+		if ( d.m_units_trick_tick > tick || d.m_units_land_tick > tick ) {
+			d.m_units_trick_tick = INT_MIN;
+			d.m_units_land_tick  = 0;
+			d.m_units_active = d.m_units_pending = false;
+		}
+
+		if ( !GET_VARIABLE( g_variables.m_units_indicator, bool ) || move_type != MOVETYPE_WALK ) {
+			d.m_units_active = d.m_units_pending = false;
+			return;
+		}
+
+		if ( d.m_units_pending ) {
+			if ( d.m_units_trick_tick >= d.m_units_air_tick )
+				d.m_units_pending = false;
+			else if ( tick - d.m_units_land_tick >= k_confirm ) {
+				d.m_units_pending = false;
+				d.m_units         = d.m_units_res;
+				d.m_units_vert    = d.m_units_res_vert;
+				d.m_units_time    = n_indicators::real_now( );
+			}
+		}
+
+		if ( !ground ) {
+			if ( was_ground || !d.m_units_active ) {
+				d.m_units_start    = was_ground ? d.m_prev_origin : origin;
+				d.m_units_air_tick = d.m_units_land_tick ? std::max( tick, d.m_units_land_tick + k_confirm + 1 ) : tick;
+			}
+			d.m_units_active = true;
+			return;
+		}
+		if ( !d.m_units_active )
+			return;
+
+		d.m_units_active   = false;
+		const float dx     = origin.x - d.m_units_start.x, dy = origin.y - d.m_units_start.y;
+		d.m_units_res      = std::sqrt( dx * dx + dy * dy ) + 32.f;
+		d.m_units_res_vert = origin.z - d.m_units_start.z;
+		d.m_units_land_tick = tick;
+		d.m_units_pending   = d.m_units_trick_tick < d.m_units_air_tick;
+	}
+
+	/* detections fire when a trick was PERFORMED: off cmd STARTs, never a plan */
+	void run_detections( CUserCmd* cmd, C_CSPlayerPawn* pawn )
+	{
+		det_t& d = s_det;
+
+		const int tick            = static_cast< int >( cmd->CommandNumber );
+		/* later CreateMove pass of same cmd = mid-tick pawn: would wipe the eb candidate + poison prev state */
+		if ( d.m_have && d.m_prev_cmd == static_cast< std::uint32_t >( tick ) )
+			return;
+		const int flags           = pawn->GetFlags( );
+		const std::uint8_t move   = pawn->GetMoveType( );
+		const Vector3D vel        = pawn->GetAbsVelocity( );
+		CGameSceneNode* const node = pawn->GetSceneNode( );
+		if ( !node )
+			return;
+		const Vector3D origin = node->GetAbsOrigin( );
+
+		const bool ground = ( flags & FL_ONGROUND ) != 0;
+		const float g     = half_gravity( );
+		const bool air    = !ground && move == MOVETYPE_WALK;
+		const float vz    = vel.z;
+		const float speed = std::sqrt( vel.x * vel.x + vel.y * vel.y );
+		const bool prev_ok = d.m_have && d.m_prev_air && d.m_prev_cmd + 1 == static_cast< std::uint32_t >( tick );
+		const bool dbg_on  = GET_VARIABLE( g_variables.m_debug_log, bool );
+		const float now    = n_indicators::real_now( );
+
+		if ( d.m_have && d.m_prev_cmd + 1 != static_cast< std::uint32_t >( tick ) && dbg_on )
+			n_indicators::dbg( "cmd gap prev=%u now=%d", d.m_prev_cmd, tick );
+
+		const bool jumped = d.m_have && d.m_prev_ground && !ground && d.m_prev_jump;
+		d.m_ground_ticks  = ground ? d.m_ground_ticks + 1 : 0;
+		if ( d.m_chain && ( d.m_ground_ticks >= 2 || jumped ) ) {
+			n_indicators::dbg( "EBC: reset chain=%d ground_ticks=%d jumped=%d", d.m_chain, d.m_ground_ticks, jumped ? 1 : 0 );
+			d.m_chain = 0;
+		}
+
+		const auto pinned_vz = [ & ]( const float z, const float tolerance ) { return std::fabs( z - -g ) < tolerance; };
+		const bool pinned      = air && pinned_vz( vz, 0.01f );
+		const bool prev_pinned = prev_ok && d.m_prev_pinned;
+		const bool tb_face     = pinned && face_above_feet( origin, pawn );
+
+		if ( dbg_on && air && std::fabs( vz ) < 20.f && prev_ok && std::fabs( d.m_prev_vz ) < 20.f )
+			n_indicators::dbg( "pin? vz=%.4f prev=%.4f -g=%.4f xy=%.1f face=%d tick=%d", vz, d.m_prev_vz, -g, speed, tb_face ? 1 : 0, tick );
+
+		/* physical bug: lip reflect zeroes vz, gravity leaves -g, xy kept. confirmed next start if airborne + falling again or landed */
+		int phys_bug_tick = 0;
+		{
+			const bool landed_walk = ground && move == MOVETYPE_WALK;
+			if ( d.m_cand_tick && tick == d.m_cand_tick + 1 ) {
+				const bool dirty = GET_VARIABLE( g_variables.m_mv_edge_bug_dirty_detections, bool ) && air;
+				const bool hopped = air && BotoxEb::confirmed_landing_hop(
+				    MovementInternal::BhopPressCommand == d.m_prev_cmd, vz, d.m_cand_vz, g );
+				if ( !tb_face && ( landed_walk || hopped || ( air && vz < d.m_cand_vz - g * 1.5f ) || dirty ) )
+					phys_bug_tick = d.m_cand_tick - 1;
+				else
+					n_indicators::dbg( "EBC: cand lost air=%d gnd=%d tb=%d vz=%.2f cand_vz=%.2f tick=%d", air ? 1 : 0, landed_walk ? 1 : 0, tb_face ? 1 : 0, vz,
+					                   d.m_cand_vz, tick );
+			}
+			d.m_cand_tick = 0;
+
+			if ( air && prev_ok && d.m_prev_vz < -15.f && vz < 1.f - g && vz > -g - std::max( 1.f, d.m_prev_vz * -0.25f ) && speed > 1.f &&
+			     speed >= d.m_prev_speed * 0.5f ) {
+				if ( tb_face )
+					n_indicators::dbg( "EBC: tb veto tick=%d", tick );
+				else {
+					d.m_cand_tick = tick;
+					d.m_cand_vz   = vz;
+				}
+			}
+		}
+
+		if ( phys_bug_tick ) {
+			const int gap = phys_bug_tick - d.m_last_bug_tick;
+			if ( d.m_last_bug_tick && std::abs( gap ) <= 2 )
+				n_indicators::dbg( "EBC: dup dropped gap=%d tick=%d", gap, tick );
+			else {
+				d.m_units_trick_tick = tick;
+				d.m_chain++;
+				d.m_fired_eb++;
+				d.m_eb_at = now;
+				if ( mvfx_due( 0 ) )
+					MESSAGE_INFO( "[mvfx] eb chain=%d vz_prev=%.2f sound=%d stack=%d tick=%d", d.m_chain, d.m_prev_vz,
+					              GET_VARIABLE( g_variables.m_mv_edge_bug_sound, int ), GET_VARIABLE( g_variables.m_detection_stack_eb, bool ) ? 1 : 0, tick );
+				n_view::healthshot( 1 );
+				print_eb( d.m_chain );
+				Movement::PlayTrickSound( Movement::trick_sound_eb );
+				d.m_last_bug_tick = phys_bug_tick;
+			}
+		}
+
+		const auto fresh = [ ]( const bool on, int& off ) {
+			const bool f = on && off >= 8;
+			off          = on ? 0 : off < INT_MAX ? off + 1 : off;
+			return f;
+		};
+
+		const bool tb_phys = tb_face && prev_ok && d.m_prev_vz < 0.f;
+		if ( fresh( tb_phys, d.m_tb_off ) ) {
+			d.m_fired_tb++;
+			print_detection( detect_tb, "texturebugged", pick_prefix( ) );
+			if ( mvfx_due( 1 ) )
+				MESSAGE_INFO( "[mvfx] tb prev_vz=%.2f xy=%.1f sound=%d tick=%d", d.m_prev_vz, speed, GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ), tick );
+		}
+
+		const bool as_phys = pinned && vel.x == 0.f && vel.y == 0.f;
+		if ( fresh( as_phys, d.m_as_off ) ) {
+			d.m_fired_as++;
+			print_detection( detect_as, "airstucked", pick_prefix( ) );
+			if ( mvfx_due( 2 ) )
+				MESSAGE_INFO( "[mvfx] as vz=%.3f tick=%d", vz, tick );
+		}
+
+		const bool ps_phys = pinned && prev_pinned && speed > 0.f && !as_phys && !tb_face;
+		if ( ps_phys )
+			d.m_units_trick_tick = tick;
+		if ( fresh( ps_phys, d.m_ps_off ) ) {
+			d.m_fired_ps++;
+			print_detection( detect_ps, "pixelsurfed", pick_prefix( ) );
+			n_view::healthshot( 2 );
+			if ( mvfx_due( 3 ) )
+				MESSAGE_INFO( "[mvfx] ps xy=%.1f vz=%.4f sound=%d tick=%d", speed, vz, GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ), tick );
+		}
+
+		const bool landed = prev_ok && ground && move == MOVETYPE_WALK;
+		if ( landed && wall_held_landing( origin, pawn ) ) {
+			d.m_fired_wc++;
+			d.m_wc_at = now;
+			print_detection( detect_wc, "wallclimbed", pick_prefix( ) );
+			if ( mvfx_due( 4 ) )
+				MESSAGE_INFO( "[mvfx] wc prev_vz=%.2f z=%.3f tick=%d", d.m_prev_vz, origin.z, tick );
+		}
+
+		if ( prev_ok && d.m_prev_vz < 0.f && air && vz > 250.f )
+			d.m_fired_jb++;
+		if ( prev_ok && d.m_prev_vz < -15.f && move == MOVETYPE_LADDER )
+			d.m_fired_fr++;
+
+		d.m_ps_now     = ps_phys;
+		d.m_tb_now     = tb_face;
+		d.m_as_now     = as_phys;
+		d.m_ladder_now = move == MOVETYPE_LADDER;
+
+		surf_sound( d.m_ps_sound, ps_phys, origin, Movement::trick_sound_ps );
+		surf_sound( d.m_tb_sound, tb_phys, origin, Movement::trick_sound_tb );
+
+		units_track( d, tick, ground, d.m_have && d.m_prev_ground, move, origin );
+
+		d.m_have        = true;
+		d.m_prev_cmd    = static_cast< std::uint32_t >( tick );
+		d.m_prev_air    = air;
+		d.m_prev_ground = ground;
+		d.m_prev_jump   = cmd->IsHeld( IN_JUMP );
+		d.m_prev_pinned = pinned;
+		d.m_prev_vz     = vz;
+		d.m_prev_speed  = speed;
+		d.m_prev_origin = origin;
+	}
+
+	/* paint: csgo per frame state ( velocity() / stamina() ) */
+	struct speed_track_t {
+		bool m_last_on_ground = false;
+		int m_last_velocity   = 0;
+		int m_tick_prev       = 0;
+		int m_take_off_velocity  = 0;
+		float m_take_off_stamina = 0.f;
+		float m_take_off_until   = 0.f;
+		unsigned m_seq           = 0;
+	};
+	speed_track_t s_speed{ };
+}
+
+float n_indicators::real_now( )
+{
+	static const auto start = std::chrono::steady_clock::now( );
+	return std::chrono::duration< float >( std::chrono::steady_clock::now( ) - start ).count( );
+}
+
+void n_indicators::publish( snapshot_t&& snap )
+{
+	std::lock_guard lock( s_snap_mutex );
+	s_snap = std::move( snap );
+}
+
+n_indicators::snapshot_t n_indicators::snapshot( )
+{
+	std::lock_guard lock( s_snap_mutex );
+	return s_snap;
+}
+
+void n_indicators::dbg( const char* fmt, ... )
+{
+	if ( !GET_VARIABLE( g_variables.m_debug_log, bool ) )
+		return;
+	char buffer[ 512 ];
+	va_list args;
+	va_start( args, fmt );
+	std::vsnprintf( buffer, sizeof( buffer ), fmt, args );
+	va_end( args );
+	MESSAGE_INFO( "[f_indicators] %s", buffer );
+}
+
+void f_indicators::setup( ) { }
+
+void f_indicators::shutdown( )
+{
+	/* textures go on the render thread: it may be mid draw with them */
+	s_release_requested = true;
+	for ( int i = 0; i < 50 && !s_released; ++i )
+		std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+	if ( !s_released )
+		n_indicators::release_textures( );
+}
+
+void f_indicators::on_frame_stage( int ) { }
+
+void f_indicators::on_override_view( CViewSetup* ) { }
+
+void f_indicators::on_paint( )
+{
+	n_indicators::snapshot_t snap{ };
+
+	C_CSPlayerPawn* const pawn = Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( ) && EntitySystem::pEntitySystem
+	                                 ? C_CSPlayerPawn::GetLocalPlayer( )
+	                                 : nullptr;
+	if ( !pawn ) {
+		s_det              = { };
+		snap.m_takeoff_seq = s_speed.m_seq;
+		n_indicators::publish( std::move( snap ) );
+		return;
+	}
+
+	const float now = n_indicators::real_now( );
+	const CGlobalVars* const globals = Interfaces::GlobalVars( );
+
+	snap.m_local     = true;
+	snap.m_alive     = pawn->GetHealth( ) > 0;
+	snap.m_on_ground = ( pawn->GetFlags( ) & FL_ONGROUND ) != 0;
+	snap.m_tick      = globals ? globals->TickCount : 0;
+
+	const Vector3D velocity = pawn->GetAbsVelocity( );
+	snap.m_speed            = std::sqrt( velocity.x * velocity.x + velocity.y * velocity.y );
+	snap.m_velocity         = static_cast< int >( std::round( snap.m_speed ) );
+	snap.m_stamina          = stamina_of( pawn );
+	snap.m_velocity_modifier = velocity_modifier_of( pawn );
+
+	speed_track_t& s = s_speed;
+	if ( s.m_last_on_ground && !snap.m_on_ground ) {
+		s.m_take_off_velocity = snap.m_velocity;
+		s.m_take_off_stamina  = snap.m_stamina;
+		s.m_take_off_until    = now + 2.f;
+		++s.m_seq;
+		n_indicators::dbg( "[spd] take off v=%d st=%.1f", snap.m_velocity, snap.m_stamina );
+	}
+	snap.m_last_velocity     = s.m_last_velocity;
+	snap.m_take_off_velocity = s.m_take_off_velocity;
+	snap.m_take_off_stamina  = s.m_take_off_stamina;
+	snap.m_pre_window        = s.m_take_off_until > now;
+	snap.m_takeoff_seq       = s.m_seq;
+	if ( s.m_tick_prev + 5 < snap.m_tick || snap.m_tick < s.m_tick_prev ) {
+		s.m_last_velocity = snap.m_velocity;
+		s.m_tick_prev     = snap.m_tick;
+	}
+	s.m_last_on_ground = snap.m_on_ground;
+
+	const det_t& d  = s_det;
+	snap.m_has_cmd  = snap.m_alive && d.m_cmd_time >= 0.f && now - d.m_cmd_time < 0.5f;
+	snap.m_buttons  = d.m_buttons;
+	snap.m_mouse_dx = d.m_mouse_dx;
+
+	constexpr float k_pulse = 0.2f;
+	const auto pulse        = [ & ]( const float at ) { return at >= 0.f && now - at < k_pulse; };
+	/* csgo: lit only while an eb is queued; EdgeBugActive = the lock holds for a due cmd still ahead, so predicted while lit */
+	snap.m_success[ label_eb ]    = d.m_eb_plan;
+	snap.m_predicted[ label_eb ]  = d.m_eb_plan && !pulse( d.m_eb_at );
+	snap.m_success[ label_ps ]    = d.m_ps_plan || d.m_ps_now;
+	snap.m_predicted[ label_ps ]  = !d.m_ps_now;
+	snap.m_success[ label_tung ]  = d.m_ps_now;
+	snap.m_success[ label_jb ]    = d.m_jb_plan;
+	snap.m_eb_at                  = d.m_eb_at;
+	snap.m_success[ label_tb ]    = d.m_tb_now;
+	snap.m_success[ label_esurf ] = d.m_tb_now;
+	snap.m_success[ label_air ]   = d.m_as_now;
+	snap.m_success[ label_wc ]    = pulse( d.m_wc_at );
+	snap.m_success[ label_fr ]    = d.m_ladder_now;
+
+	std::fill( std::begin( snap.m_fired ), std::end( snap.m_fired ), -1 );
+	snap.m_fired[ label_eb ]   = d.m_fired_eb;
+	snap.m_fired[ label_ps ]   = d.m_fired_ps;
+	snap.m_fired[ label_ast ]  = d.m_fired_ps;
+	snap.m_fired[ label_tung ] = d.m_fired_ps;
+	snap.m_fired[ label_jb ]   = d.m_fired_jb;
+	snap.m_fired[ label_tb ]   = d.m_fired_tb;
+	snap.m_fired[ label_air ]  = d.m_fired_as;
+	snap.m_fired[ label_wc ]   = d.m_fired_wc;
+	snap.m_fired[ label_fr ]   = d.m_fired_fr;
+
+	snap.m_units      = d.m_units;
+	snap.m_units_vert = d.m_units_vert;
+	snap.m_units_time = d.m_units_time;
+
+	n_indicators::publish( std::move( snap ) );
+}
+
+void f_indicators::on_render( ImDrawList* list )
+{
+	if ( s_release_requested ) {
+		if ( !s_released )
+			n_indicators::release_textures( );
+		s_released = true;
+		return;
+	}
+
+	if ( !list )
+		return;
+
+	const n_indicators::snapshot_t snap = n_indicators::snapshot( );
+
+	if ( snap.m_eb_at >= 0.f && GET_VARIABLE( g_variables.m_mv_edge_bug, bool ) && GET_VARIABLE( g_variables.m_mv_edge_bug_flash, bool ) ) {
+		const float duration = static_cast< float >( std::clamp( GET_VARIABLE( g_variables.m_mv_edge_bug_flash_duration, int ), 50, 1500 ) ) / 1000.f;
+		const float t        = ( n_indicators::real_now( ) - snap.m_eb_at ) / duration;
+		if ( t >= 0.f && t < 1.f ) {
+			const c_color& color = GET_VARIABLE( g_variables.m_mv_edge_bug_flash_color, c_color );
+			const float remain   = 1.f - t;
+			const int alpha      = static_cast< int >( static_cast< float >( color[ 3 ] ) * remain * remain );
+			if ( alpha > 0 )
+				list->AddRectFilled( ImVec2( 0.f, 0.f ), ImGui::GetIO( ).DisplaySize, IM_COL32( color[ 0 ], color[ 1 ], color[ 2 ], alpha ) );
+		}
+	}
+
+	n_indicators::draw( list, snap );
+}
+
+void f_indicators::on_create_move( CUserCmd* cmd )
+{
+	if ( g_ctx.m_unloading || !cmd )
+		return;
+
+	C_CSPlayerPawn* const pawn = C_CSPlayerPawn::GetLocalPlayer( );
+	if ( !pawn || pawn->GetHealth( ) <= 0 ) {
+		s_det = { };
+		return;
+	}
+
+	s_det.m_buttons  = cmd->ButtonState.Value;
+	s_det.m_mouse_dx = cmd->Base( ) ? cmd->Base( )->MouseDX : 0;
+	s_det.m_cmd_time = n_indicators::real_now( );
+	s_det.m_eb_plan  = MovementInternal::EdgeBugActive;
+	s_det.m_ps_plan  = MovementInternal::PixelSurfActive;
+	s_det.m_jb_plan  = MovementInternal::JumpBugActive;
+
+	run_detections( cmd, pawn );
+}
+
+void f_indicators::on_event( void*, const char* ) { }
+
+void f_indicators::on_level_init( const char* )
+{
+	s_det   = { };
+	s_speed = { .m_seq = s_speed.m_seq };
+}
+
+void f_indicators::on_level_shutdown( )
+{
+	s_det   = { };
+	s_speed = { .m_seq = s_speed.m_seq };
+}
+
+void n_indicators::chat_print( const std::string& html, const std::string& plain ) { ::chat_print( html, plain ); }
+void n_indicators::print_detection( const int type, const std::string& event )
+{
+	if ( type >= 0 && type < detect_max && detection_on( static_cast< e_detection_types >( type ) ) )
+		::print_detection( static_cast< e_detection_types >( type ), event, pick_prefix( ) );
+}

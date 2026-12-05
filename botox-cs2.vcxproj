@@ -1,0 +1,730 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="admin|x64">
+      <Configuration>admin</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="live|x64">
+      <Configuration>live</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{77bffd37-2344-48cc-9c8a-fd6a73e59e82}</ProjectGuid>
+    <RootNamespace>botoxcs2</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='admin|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='live|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='admin|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='live|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='admin|x64'">
+    <TargetName>botox-cs2_dbg</TargetName>
+    <OutDir>$(ProjectDir)build\admin\</OutDir>
+    <IntDir>$(ProjectDir)build\admin\obj\</IntDir>
+    <IncludePath>$(ProjectDir)ext\freetype\include;$(IncludePath)</IncludePath>
+    <LibraryPath>$(ProjectDir)ext\freetype;$(ProjectDir)ext\webview2\lib\x64;$(LibraryPath)</LibraryPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='live|x64'">
+    <TargetName>botox-cs2</TargetName>
+    <OutDir>$(ProjectDir)build\live\</OutDir>
+    <IntDir>$(ProjectDir)build\live\obj\</IntDir>
+    <IncludePath>$(ProjectDir)ext\freetype\include;$(IncludePath)</IncludePath>
+    <LibraryPath>$(ProjectDir)ext\freetype;$(ProjectDir)ext\webview2\lib\x64;$(LibraryPath)</LibraryPath>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='admin|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalOptions>/utf-8 /bigobj /FS %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>freetype.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='live|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalOptions>/utf-8 /bigobj /FS %(AdditionalOptions)</AdditionalOptions>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <AdditionalDependencies>freetype.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="core\cache\cache.cpp" />
+    <ClCompile Include="core\config\c_color.cpp" />
+    <ClCompile Include="core\config\config.cpp" />
+    <ClCompile Include="core\features\chud\chud.cpp" />
+    <ClCompile Include="core\features\chud\chud_hud.cpp" />
+    <ClCompile Include="core\features\chud\hud_font.cpp" />
+    <ClCompile Include="core\features\chud\mc_hud.cpp" />
+    <ClCompile Include="core\features\extras\chat.cpp" />
+    <ClCompile Include="core\features\extras\clantag.cpp" />
+    <ClCompile Include="core\features\extras\extras.cpp" />
+    <ClCompile Include="core\features\extras\media.cpp" />
+    <ClCompile Include="core\features\extras\net.cpp" />
+    <ClCompile Include="core\features\extras\system.cpp" />
+    <ClCompile Include="core\features\extras\typing_bubbles.cpp" />
+    <ClCompile Include="core\features\extras\web\web.cpp" />
+    <ClCompile Include="core\features\extras\web\webview2host.cpp" />
+    <ClCompile Include="core\features\features.cpp" />
+    <ClCompile Include="core\features\hud\boot_screen.cpp" />
+    <ClCompile Include="core\features\hud\crosshair.cpp" />
+    <ClCompile Include="core\features\hud\hitmarker.cpp" />
+    <ClCompile Include="core\features\hud\hud.cpp" />
+    <ClCompile Include="core\features\hud\kill_effects.cpp" />
+    <ClCompile Include="core\features\hud\spectator_list.cpp" />
+    <ClCompile Include="core\features\hud\watermark.cpp" />
+    <ClCompile Include="core\features\indicators\indicators.cpp" />
+    <ClCompile Include="core\features\indicators\indicators_draw.cpp" />
+    <ClCompile Include="core\features\materials\materials.cpp" />
+    <ClCompile Include="core\features\materials\sheen.cpp" />
+    <ClCompile Include="core\features\materials\textures.cpp" />
+    <ClCompile Include="core\features\misc\discord_rpc.cpp" />
+    <ClCompile Include="core\features\misc\misc.cpp" />
+    <ClCompile Include="core\features\misc\names.cpp" />
+    <ClCompile Include="core\features\misc\server_browser.cpp" />
+    <ClCompile Include="core\features\movement\air_model.cpp" />
+    <ClCompile Include="core\features\movement\air_sim.cpp" />
+    <ClCompile Include="core\features\movement\edge_policy.cpp" />
+    <ClCompile Include="core\features\movement\edge_route.cpp" />
+    <ClCompile Include="core\features\movement\edgebug\edgebug.cpp" />
+    <ClCompile Include="core\features\movement\edgebug_sound.cpp" />
+    <ClCompile Include="core\features\movement\f_move.cpp" />
+    <ClCompile Include="core\features\movement\head_lips.cpp" />
+    <ClCompile Include="core\features\movement\head_surf.cpp" />
+    <ClCompile Include="core\features\movement\mori_fr\geometry.cpp" />
+    <ClCompile Include="core\features\movement\mori_fr\native.cpp" />
+    <ClCompile Include="core\features\movement\mori_ps\ps_native.cpp" />
+    <ClCompile Include="core\features\movement\mori_ps\recovered\command_capture.cpp" />
+    <ClCompile Include="core\features\movement\mori_ps\recovered\pixel_control.cpp" />
+    <ClCompile Include="core\features\movement\mori_ps\recovered\pixel_search.cpp" />
+    <ClCompile Include="core\features\movement\mori_shared\physics.cpp" />
+    <ClCompile Include="core\features\movement\mori_shared\shared_command.cpp" />
+    <ClCompile Include="core\features\movement\mori_shared\shared_native.cpp" />
+    <ClCompile Include="core\features\movement\mori_strafe\strafe_entry.cpp" />
+    <ClCompile Include="core\features\movement\mori_tb\air_stuck.cpp" />
+    <ClCompile Include="core\features\movement\mori_tb\CTextureBug.cpp" />
+    <ClCompile Include="core\features\movement\mori_tb\LumiaTextureBug.cpp" />
+    <ClCompile Include="core\features\movement\mori_tb\tb_entry.cpp" />
+    <ClCompile Include="core\features\movement\mori_tb\tb_host.cpp" />
+    <ClCompile Include="core\features\movement\move_hold.cpp" />
+    <ClCompile Include="core\features\movement\movement.cpp" />
+    <ClCompile Include="core\features\movement\movement_common.cpp" />
+    <ClCompile Include="core\features\movement\physics_mesh.cpp" />
+    <ClCompile Include="core\features\movement\pixelsurf_recode.cpp" />
+    <ClCompile Include="core\features\movement\risebug.cpp" />
+    <ClCompile Include="core\features\movement\solace_common.cpp" />
+    <ClCompile Include="core\features\movement\solace_plan.cpp" />
+    <ClCompile Include="core\features\movement\solace_vars.cpp" />
+    <ClCompile Include="core\features\movement\subtick_steps.cpp" />
+    <ClCompile Include="core\features\movement\velocity_common.cpp" />
+    <ClCompile Include="core\features\movement\velocity_ground.cpp" />
+    <ClCompile Include="core\features\movement\velocity_jump.cpp" />
+    <ClCompile Include="core\features\movement\velocity_keys.cpp" />
+    <ClCompile Include="core\features\movement\velocity_ladder.cpp" />
+    <ClCompile Include="core\features\movement\velocity_strafe.cpp" />
+    <ClCompile Include="core\features\movement\velocity_trial.cpp" />
+    <ClCompile Include="core\features\movement\wall_edges.cpp" />
+    <ClCompile Include="core\features\movement\wall_rows.cpp" />
+    <ClCompile Include="core\features\oldhuds\cod4.cpp" />
+    <ClCompile Include="core\features\oldhuds\gta.cpp" />
+    <ClCompile Include="core\features\oldhuds\oldhuds.cpp" />
+    <ClCompile Include="core\features\oldhuds\urt.cpp" />
+    <ClCompile Include="core\features\practice\dist_calc.cpp" />
+    <ClCompile Include="core\features\practice\points_hud.cpp" />
+    <ClCompile Include="core\features\practice\practice.cpp" />
+    <ClCompile Include="core\features\practice\recorder.cpp" />
+    <ClCompile Include="core\features\prediction\air_probe.cpp" />
+    <ClCompile Include="core\features\prediction\prediction.cpp" />
+    <ClCompile Include="core\features\prediction\run_command_trial.cpp" />
+    <ClCompile Include="core\features\screen\bloom.cpp" />
+    <ClCompile Include="core\features\screen\color_correction.cpp" />
+    <ClCompile Include="core\features\screen\fx.cpp" />
+    <ClCompile Include="core\features\screen\hud_point.cpp" />
+    <ClCompile Include="core\features\screen\screen.cpp" />
+    <ClCompile Include="core\features\screen\screen_blur.cpp" />
+    <ClCompile Include="core\features\skins\skins.cpp" />
+    <ClCompile Include="core\features\skins\skins_lists.cpp" />
+    <ClCompile Include="core\features\skins\skins_paint.cpp" />
+    <ClCompile Include="core\features\view\overlays.cpp" />
+    <ClCompile Include="core\features\view\panorama.cpp" />
+    <ClCompile Include="core\features\view\screen_pass.cpp" />
+    <ClCompile Include="core\features\view\view.cpp" />
+    <ClCompile Include="core\features\world\bullets.cpp" />
+    <ClCompile Include="core\features\world\camera.cpp" />
+    <ClCompile Include="core\features\world\dof.cpp" />
+    <ClCompile Include="core\features\world\precip.cpp" />
+    <ClCompile Include="core\features\world\scene.cpp" />
+    <ClCompile Include="core\features\world\sun.cpp" />
+    <ClCompile Include="core\features\world\world.cpp" />
+    <ClCompile Include="core\hooks\client\add_entity.cpp" />
+    <ClCompile Include="core\hooks\client\check_falling.cpp" />
+    <ClCompile Include="core\hooks\client\client_hooks.cpp" />
+    <ClCompile Include="core\hooks\client\create_move.cpp" />
+    <ClCompile Include="core\hooks\client\mouse_input.cpp" />
+    <ClCompile Include="core\hooks\client\remove_entity.cpp" />
+    <ClCompile Include="core\hooks\client\validate_user_command.cpp" />
+    <ClCompile Include="core\hooks\directx11\directx11.cpp" />
+    <ClCompile Include="core\hooks\engine2\engine2.cpp" />
+    <ClCompile Include="core\hooks\hooks.cpp" />
+    <ClCompile Include="core\hooks\input_system\input_system.cpp" />
+    <ClCompile Include="core\lua\lua.cpp" />
+    <ClCompile Include="core\lua\lua_api.cpp" />
+    <ClCompile Include="core\menu\menu.cpp" />
+    <ClCompile Include="core\menu\menu_deps.cpp" />
+    <ClCompile Include="core\menu\menu_misc_pure.cpp" />
+    <ClCompile Include="core\menu\menu_tab_lua.cpp" />
+    <ClCompile Include="core\menu\menu_tab_movement.cpp" />
+    <ClCompile Include="core\menu\menu_tab_settings.cpp" />
+    <ClCompile Include="core\menu\menu_tab_visuals.cpp" />
+    <ClCompile Include="core\menu\menu_esp.cpp" />
+    <ClCompile Include="core\menu\minesweeper.cpp" />
+    <ClCompile Include="core\renderer\drawing.cpp" />
+    <ClCompile Include="core\renderer\render.cpp" />
+    <ClCompile Include="core\renderer\renderer.cpp" />
+    <ClCompile Include="core\schema\schema.cpp" />
+    <ClCompile Include="core\ui\ui.cpp" />
+    <ClCompile Include="core\utils\utils.cpp" />
+    <ClCompile Include="entry_point.cpp" />
+    <ClCompile Include="ext\imgui\imgui.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_draw.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_freetype.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_impl_dx11.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_impl_win32.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_tables.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_widgets.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\lua\lua_unity.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\minhook\buffer.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\minhook\hde\hde32.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\minhook\hde\hde64.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\minhook\hook.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="ext\minhook\trampoline.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="tools\eb_check.cpp" />
+    <ClCompile Include="tools\rec_approach_check.cpp" />
+    <ClCompile Include="valve\classes\entities.cpp" />
+    <ClCompile Include="valve\classes\players.cpp" />
+    <ClCompile Include="valve\convars\convars.cpp" />
+    <ClCompile Include="valve\functions\bone_system.cpp" />
+    <ClCompile Include="valve\functions\entity_system.cpp" />
+    <ClCompile Include="valve\functions\functions.cpp" />
+    <ClCompile Include="valve\functions\hitbox_system.cpp" />
+    <ClCompile Include="valve\functions\trace_manager.cpp" />
+    <ClCompile Include="valve\interfaces\interfaces.cpp" />
+    <ClCompile Include="valve\math\math.cpp" />
+    <ClCompile Include="valve\structs\c_user_cmd.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="core\cache\cache.h" />
+    <ClInclude Include="core\config\c_color.h" />
+    <ClInclude Include="core\config\config.h" />
+    <ClInclude Include="core\config\console.h" />
+    <ClInclude Include="core\config\fnv1a.h" />
+    <ClInclude Include="core\config\font_setting_t.h" />
+    <ClInclude Include="core\config\variables.h" />
+    <ClInclude Include="core\config\visual_variables.inc" />
+    <ClInclude Include="core\features\chud\chud.h" />
+    <ClInclude Include="core\features\chud\chud_gun_svg.h" />
+    <ClInclude Include="core\features\chud\chud_hud_js.h" />
+    <ClInclude Include="core\features\chud\mc_assets.h" />
+    <ClInclude Include="core\features\chud\mc_logic.h" />
+    <ClInclude Include="core\features\cmd_buttons.h" />
+    <ClInclude Include="core\features\extras\extras.h" />
+    <ClInclude Include="core\features\extras\media.h" />
+    <ClInclude Include="core\features\extras\media_audio_bands.h" />
+    <ClInclude Include="core\features\extras\media_file.h" />
+    <ClInclude Include="core\features\extras\media_kopuz.h" />
+    <ClInclude Include="core\features\extras\net.h" />
+    <ClInclude Include="core\features\extras\web\include\WebView2.h" />
+    <ClInclude Include="core\features\extras\web\include\WebView2EnvironmentOptions.h" />
+    <ClInclude Include="core\features\extras\web\web.h" />
+    <ClInclude Include="core\features\extras\web\websurf_js.h" />
+    <ClInclude Include="core\features\extras\web\webview2host.h" />
+    <ClInclude Include="core\features\features.h" />
+    <ClInclude Include="core\features\hud\airflow_data.h" />
+    <ClInclude Include="core\features\hud\hud.h" />
+    <ClInclude Include="core\features\hud\kamibebra_gif_data.h" />
+    <ClInclude Include="core\features\hud\mc_xp_orb.h" />
+    <ClInclude Include="core\features\hud\spectator_shim.h" />
+    <ClInclude Include="core\features\hud\vgui_font.h" />
+    <ClInclude Include="core\features\indicators\indicators.h" />
+    <ClInclude Include="core\features\indicators\migoo.h" />
+    <ClInclude Include="core\features\indicators\miwarp.h" />
+    <ClInclude Include="core\features\indicators\shot_stamina_core.h" />
+    <ClInclude Include="core\features\materials\materials.h" />
+    <ClInclude Include="core\features\misc\misc.h" />
+    <ClInclude Include="core\features\movement\air_model.h" />
+    <ClInclude Include="core\features\movement\edge_policy.h" />
+    <ClInclude Include="core\features\movement\edge_route.h" />
+    <ClInclude Include="core\features\movement\edgebug\eb_logic.h" />
+    <ClInclude Include="core\features\movement\f_move_compat.h" />
+    <ClInclude Include="core\features\movement\head_audit.h" />
+    <ClInclude Include="core\features\movement\head_continuation.h" />
+    <ClInclude Include="core\features\movement\head_lifecycle.h" />
+    <ClInclude Include="core\features\movement\head_lips.h" />
+    <ClInclude Include="core\features\movement\head_policy.h" />
+    <ClInclude Include="core\features\movement\mori_fr\command.h" />
+    <ClInclude Include="core\features\movement\mori_fr\control.h" />
+    <ClInclude Include="core\features\movement\mori_fr\diagnostics.h" />
+    <ClInclude Include="core\features\movement\mori_fr\geometry.h" />
+    <ClInclude Include="core\features\movement\mori_fr\host.h" />
+    <ClInclude Include="core\features\movement\mori_fr\ladder_trace.h" />
+    <ClInclude Include="core\features\movement\mori_fr\native.h" />
+    <ClInclude Include="core\features\movement\mori_fr\options.h" />
+    <ClInclude Include="core\features\movement\mori_fr\planner.h" />
+    <ClInclude Include="core\features\movement\mori_fr\search.h" />
+    <ClInclude Include="core\features\movement\mori_fr\trial.h" />
+    <ClInclude Include="core\features\movement\mori_ps\marker_geometry.h" />
+    <ClInclude Include="core\features\movement\mori_ps\native.h" />
+    <ClInclude Include="core\features\movement\mori_ps\options.h" />
+    <ClInclude Include="core\features\movement\mori_ps\ps_vars.h" />
+    <ClInclude Include="core\features\movement\mori_ps\recovered\always_strafe.h" />
+    <ClInclude Include="core\features\movement\mori_ps\recovered\command_capture.h" />
+    <ClInclude Include="core\features\movement\mori_ps\recovered\generated\pixel_bytes.inc" />
+    <ClInclude Include="core\features\movement\mori_ps\recovered\generated\pixel_metadata.inc" />
+    <ClInclude Include="core\features\movement\mori_ps\recovered\pixel_control.h" />
+    <ClInclude Include="core\features\movement\mori_ps\recovered\pixel_search.h" />
+    <ClInclude Include="core\features\movement\mori_ps\recovered\private_model.h" />
+    <ClInclude Include="core\features\movement\mori_ps\recovered\profiling.h" />
+    <ClInclude Include="core\features\movement\mori_ps\recovered\replay.h" />
+    <ClInclude Include="core\features\movement\mori_ps\recovered\selected_edge.h" />
+    <ClInclude Include="core\features\movement\mori_ps\recovered\values.h" />
+    <ClInclude Include="core\features\movement\mori_ps\trace_cache.h" />
+    <ClInclude Include="core\features\movement\mori_ps\transport.h" />
+    <ClInclude Include="core\features\movement\mori_shared\command.h" />
+    <ClInclude Include="core\features\movement\mori_shared\native.h" />
+    <ClInclude Include="core\features\movement\mori_shared\physics.h" />
+    <ClInclude Include="core\features\movement\mori_strafe\host.h" />
+    <ClInclude Include="core\features\movement\mori_strafe\mori_strafe.h" />
+    <ClInclude Include="core\features\movement\mori_strafe\reverie_autostrafe.h" />
+    <ClInclude Include="core\features\movement\mori_tb\adapter.h" />
+    <ClInclude Include="core\features\movement\mori_tb\air_stuck.h" />
+    <ClInclude Include="core\features\movement\mori_tb\command.h" />
+    <ClInclude Include="core\features\movement\mori_tb\CTextureBug.hpp" />
+    <ClInclude Include="core\features\movement\mori_tb\head_wallbug.h" />
+    <ClInclude Include="core\features\movement\mori_tb\hit_input.h" />
+    <ClInclude Include="core\features\movement\mori_tb\knobs.h" />
+    <ClInclude Include="core\features\movement\mori_tb\options.h" />
+    <ClInclude Include="core\features\movement\mori_tb\ranking.h" />
+    <ClInclude Include="core\features\movement\mori_tb\replay.h" />
+    <ClInclude Include="core\features\movement\mori_tb\rise_acquisition.h" />
+    <ClInclude Include="core\features\movement\mori_tb\subtick.h" />
+    <ClInclude Include="core\features\movement\mori_tb\tb_host.h" />
+    <ClInclude Include="core\features\movement\mori_tb\yaw_diagnostics.h" />
+    <ClInclude Include="core\features\movement\movement.h" />
+    <ClInclude Include="core\features\movement\movement_internal.h" />
+    <ClInclude Include="core\features\movement\physics_mesh.h" />
+    <ClInclude Include="core\features\movement\solace_common.h" />
+    <ClInclude Include="core\features\movement\solace_plan.h" />
+    <ClInclude Include="core\features\movement\solace_vars.h" />
+    <ClInclude Include="core\features\movement\velocity_movement.h" />
+    <ClInclude Include="core\features\movement\wall_edges.h" />
+    <ClInclude Include="core\features\movement\wall_rows.h" />
+    <ClInclude Include="core\features\oldhuds\air_wings_mesh.h" />
+    <ClInclude Include="core\features\oldhuds\cod4_data.h" />
+    <ClInclude Include="core\features\oldhuds\cod4_expr.h" />
+    <ClInclude Include="core\features\oldhuds\cod4_iwd.h" />
+    <ClInclude Include="core\features\oldhuds\cod4_logic.h" />
+    <ClInclude Include="core\features\oldhuds\cod4_types.h" />
+    <ClInclude Include="core\features\oldhuds\gta_data.h" />
+    <ClInclude Include="core\features\oldhuds\gta_font.h" />
+    <ClInclude Include="core\features\oldhuds\gta_logic.h" />
+    <ClInclude Include="core\features\oldhuds\gta_radar.h" />
+    <ClInclude Include="core\features\oldhuds\oldhuds.h" />
+    <ClInclude Include="core\features\oldhuds\urt_core.h" />
+    <ClInclude Include="core\features\oldhuds\urt_data.h" />
+    <ClInclude Include="core\features\oldhuds\urt_logic.h" />
+    <ClInclude Include="core\features\practice\approach_plan.h" />
+    <ClInclude Include="core\features\practice\practice.h" />
+    <ClInclude Include="core\features\prediction\air_probe.h" />
+    <ClInclude Include="core\features\prediction\prediction.h" />
+    <ClInclude Include="core\features\prediction\run_command_trial.h" />
+    <ClInclude Include="core\features\screen\fx.h" />
+    <ClInclude Include="core\features\skins\agent_models.inc" />
+    <ClInclude Include="core\features\skins\kit_colors.inc" />
+    <ClInclude Include="core\features\skins\kit_owners.inc" />
+    <ClInclude Include="core\features\skins\skins_econ.h" />
+    <ClInclude Include="core\features\view\view.h" />
+    <ClInclude Include="core\features\world\world_internal.h" />
+    <ClInclude Include="core\hooks\client\add_entity.h" />
+    <ClInclude Include="core\hooks\client\check_falling.h" />
+    <ClInclude Include="core\hooks\client\client_hooks.h" />
+    <ClInclude Include="core\hooks\client\create_move.h" />
+    <ClInclude Include="core\hooks\client\mouse_input.h" />
+    <ClInclude Include="core\hooks\client\remove_entity.h" />
+    <ClInclude Include="core\hooks\client\validate_user_command.h" />
+    <ClInclude Include="core\hooks\directx11\directx11.h" />
+    <ClInclude Include="core\hooks\engine2\engine2.h" />
+    <ClInclude Include="core\hooks\hooks.h" />
+    <ClInclude Include="core\hooks\input_system\input_system.h" />
+    <ClInclude Include="core\input\key_bind_t.h" />
+    <ClInclude Include="core\lua\lua.h" />
+    <ClInclude Include="core\lua\lua_api.h" />
+    <ClInclude Include="core\lua\lua_image.h" />
+    <ClInclude Include="core\menu\agent_names.inc" />
+    <ClInclude Include="core\menu\color_curve.h" />
+    <ClInclude Include="core\menu\menu.h" />
+    <ClInclude Include="core\menu\menu_deps.h" />
+    <ClInclude Include="core\menu\menu_internal.h" />
+    <ClInclude Include="core\menu\menu_esp_state.h" />
+    <ClInclude Include="core\menu\menu_esp_materials.h" />
+    <ClInclude Include="core\menu\menu_esp_preview.h" />
+    <ClInclude Include="core\menu\minesweeper.h" />
+    <ClInclude Include="core\menu\names_pure.h" />
+    <ClInclude Include="core\menu\particle_shapes.h" />
+    <ClInclude Include="core\menu\screen_image_pure.h" />
+    <ClInclude Include="core\menu\websurf_math.h" />
+    <ClInclude Include="core\renderer\drawing.h" />
+    <ClInclude Include="core\renderer\render.h" />
+    <ClInclude Include="core\renderer\renderer.h" />
+    <ClInclude Include="core\schema\schema.h" />
+    <ClInclude Include="core\ui\ui.h" />
+    <ClInclude Include="core\utils\utils.h" />
+    <ClInclude Include="ext\fnv1a.h" />
+    <ClInclude Include="ext\fonts\clarity_icon_font.h" />
+    <ClInclude Include="ext\fonts\dna_clarity_icon.h" />
+    <ClInclude Include="ext\fonts\dna_montserrat_medium.h" />
+    <ClInclude Include="ext\fonts\droid_sans_bold.h" />
+    <ClInclude Include="ext\fonts\inter_bold.h" />
+    <ClInclude Include="ext\fonts\inter_medium.h" />
+    <ClInclude Include="ext\fonts\inter_semibold.h" />
+    <ClInclude Include="ext\fonts\mc_font_ttf.h" />
+    <ClInclude Include="ext\fonts\montserrat_medium_italic.h" />
+    <ClInclude Include="ext\fonts\montserrat_regular.h" />
+    <ClInclude Include="ext\fonts\nunito_medium.h" />
+    <ClInclude Include="ext\fonts\primordial_roboto.h" />
+    <ClInclude Include="ext\fonts\pt_root_ui_bold.h" />
+    <ClInclude Include="ext\fonts\rubik_medium.h" />
+    <ClInclude Include="ext\fonts\rubik_regular.h" />
+    <ClInclude Include="ext\fonts\sf_pro_display_bold.h" />
+    <ClInclude Include="ext\fonts\sf_pro_display_semibold.h" />
+    <ClInclude Include="ext\fonts\sf_ui_display_semibold.h" />
+    <ClInclude Include="ext\fonts\spectator_fonts.h" />
+    <ClInclude Include="ext\fonts\sunflower_medium.h" />
+    <ClInclude Include="ext\freetype\include\dlg\dlg.h" />
+    <ClInclude Include="ext\freetype\include\dlg\output.h" />
+    <ClInclude Include="ext\freetype\include\freetype\config\ftconfig.h" />
+    <ClInclude Include="ext\freetype\include\freetype\config\ftheader.h" />
+    <ClInclude Include="ext\freetype\include\freetype\config\ftmodule.h" />
+    <ClInclude Include="ext\freetype\include\freetype\config\ftoption.h" />
+    <ClInclude Include="ext\freetype\include\freetype\config\ftstdlib.h" />
+    <ClInclude Include="ext\freetype\include\freetype\config\integer-types.h" />
+    <ClInclude Include="ext\freetype\include\freetype\config\mac-support.h" />
+    <ClInclude Include="ext\freetype\include\freetype\config\public-macros.h" />
+    <ClInclude Include="ext\freetype\include\freetype\freetype.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftadvanc.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftbbox.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftbdf.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftbitmap.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftbzip2.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftcache.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftchapters.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftcid.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftcolor.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftdriver.h" />
+    <ClInclude Include="ext\freetype\include\freetype\fterrdef.h" />
+    <ClInclude Include="ext\freetype\include\freetype\fterrors.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftfntfmt.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftgasp.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftglyph.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftgxval.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftgzip.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftimage.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftincrem.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftlcdfil.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftlist.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftlogging.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftlzw.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftmac.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftmm.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftmodapi.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftmoderr.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftotval.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftoutln.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftparams.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftpfr.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftrender.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftsizes.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftsnames.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftstroke.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftsynth.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftsystem.h" />
+    <ClInclude Include="ext\freetype\include\freetype\fttrigon.h" />
+    <ClInclude Include="ext\freetype\include\freetype\fttypes.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ftwinfnt.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\autohint.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\cffotypes.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\cfftypes.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\compiler-macros.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftcalc.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftdebug.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftdrv.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftgloadr.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\fthash.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftmemory.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftmmtypes.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftobjs.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftpsprop.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftrfork.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftserv.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftstream.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\fttrace.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftvalid.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\psaux.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\pshints.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svbdf.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svcfftl.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svcid.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svfntfmt.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svgldict.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svgxval.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svkern.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svmetric.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svmm.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svotval.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svpfr.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svpostnm.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svprop.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svpscmap.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svpsinfo.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svsfnt.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svttcmap.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svtteng.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svttglyf.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svwinfnt.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\sfnt.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\svginterface.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\t1types.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\tttypes.h" />
+    <ClInclude Include="ext\freetype\include\freetype\internal\wofftypes.h" />
+    <ClInclude Include="ext\freetype\include\freetype\otsvg.h" />
+    <ClInclude Include="ext\freetype\include\freetype\t1tables.h" />
+    <ClInclude Include="ext\freetype\include\freetype\ttnameid.h" />
+    <ClInclude Include="ext\freetype\include\freetype\tttables.h" />
+    <ClInclude Include="ext\freetype\include\freetype\tttags.h" />
+    <ClInclude Include="ext\freetype\include\ft2build.h" />
+    <ClInclude Include="ext\imgui\helpers\easing.h" />
+    <ClInclude Include="ext\imgui\helpers\fonts.h" />
+    <ClInclude Include="ext\imgui\imconfig.h" />
+    <ClInclude Include="ext\imgui\imgui.h" />
+    <ClInclude Include="ext\imgui\imgui_freetype.h" />
+    <ClInclude Include="ext\imgui\imgui_impl_dx11.h" />
+    <ClInclude Include="ext\imgui\imgui_impl_win32.h" />
+    <ClInclude Include="ext\imgui\imgui_internal.h" />
+    <ClInclude Include="ext\imgui\imgui_px_slot.h" />
+    <ClInclude Include="ext\imgui\imstb_rectpack.h" />
+    <ClInclude Include="ext\imgui\imstb_textedit.h" />
+    <ClInclude Include="ext\imgui\imstb_truetype.h" />
+    <ClInclude Include="ext\json\adl_serializer.hpp" />
+    <ClInclude Include="ext\json\detail\conversions\from_json.hpp" />
+    <ClInclude Include="ext\json\detail\conversions\to_chars.hpp" />
+    <ClInclude Include="ext\json\detail\conversions\to_json.hpp" />
+    <ClInclude Include="ext\json\detail\exceptions.hpp" />
+    <ClInclude Include="ext\json\detail\input\binary_reader.hpp" />
+    <ClInclude Include="ext\json\detail\input\input_adapters.hpp" />
+    <ClInclude Include="ext\json\detail\input\json_sax.hpp" />
+    <ClInclude Include="ext\json\detail\input\lexer.hpp" />
+    <ClInclude Include="ext\json\detail\input\parser.hpp" />
+    <ClInclude Include="ext\json\detail\input\position_t.hpp" />
+    <ClInclude Include="ext\json\detail\iterators\internal_iterator.hpp" />
+    <ClInclude Include="ext\json\detail\iterators\iter_impl.hpp" />
+    <ClInclude Include="ext\json\detail\iterators\iteration_proxy.hpp" />
+    <ClInclude Include="ext\json\detail\iterators\iterator_traits.hpp" />
+    <ClInclude Include="ext\json\detail\iterators\json_reverse_iterator.hpp" />
+    <ClInclude Include="ext\json\detail\iterators\primitive_iterator.hpp" />
+    <ClInclude Include="ext\json\detail\json_pointer.hpp" />
+    <ClInclude Include="ext\json\detail\json_ref.hpp" />
+    <ClInclude Include="ext\json\detail\macro_scope.hpp" />
+    <ClInclude Include="ext\json\detail\macro_unscope.hpp" />
+    <ClInclude Include="ext\json\detail\meta\cpp_future.hpp" />
+    <ClInclude Include="ext\json\detail\meta\detected.hpp" />
+    <ClInclude Include="ext\json\detail\meta\is_sax.hpp" />
+    <ClInclude Include="ext\json\detail\meta\type_traits.hpp" />
+    <ClInclude Include="ext\json\detail\meta\void_t.hpp" />
+    <ClInclude Include="ext\json\detail\value_t.hpp" />
+    <ClInclude Include="ext\json\json.hpp" />
+    <ClInclude Include="ext\json\json_fwd.hpp" />
+    <ClInclude Include="ext\json\thirdparty\hedley\hedley.hpp" />
+    <ClInclude Include="ext\json\thirdparty\hedley\hedley_undef.hpp" />
+    <ClInclude Include="ext\lua\json\adl_serializer.hpp" />
+    <ClInclude Include="ext\lua\json\detail\conversions\from_json.hpp" />
+    <ClInclude Include="ext\lua\json\detail\conversions\to_chars.hpp" />
+    <ClInclude Include="ext\lua\json\detail\conversions\to_json.hpp" />
+    <ClInclude Include="ext\lua\json\detail\exceptions.hpp" />
+    <ClInclude Include="ext\lua\json\detail\input\binary_reader.hpp" />
+    <ClInclude Include="ext\lua\json\detail\input\input_adapters.hpp" />
+    <ClInclude Include="ext\lua\json\detail\input\json_sax.hpp" />
+    <ClInclude Include="ext\lua\json\detail\input\lexer.hpp" />
+    <ClInclude Include="ext\lua\json\detail\input\parser.hpp" />
+    <ClInclude Include="ext\lua\json\detail\input\position_t.hpp" />
+    <ClInclude Include="ext\lua\json\detail\iterators\internal_iterator.hpp" />
+    <ClInclude Include="ext\lua\json\detail\iterators\iter_impl.hpp" />
+    <ClInclude Include="ext\lua\json\detail\iterators\iteration_proxy.hpp" />
+    <ClInclude Include="ext\lua\json\detail\iterators\iterator_traits.hpp" />
+    <ClInclude Include="ext\lua\json\detail\iterators\json_reverse_iterator.hpp" />
+    <ClInclude Include="ext\lua\json\detail\iterators\primitive_iterator.hpp" />
+    <ClInclude Include="ext\lua\json\detail\json_pointer.hpp" />
+    <ClInclude Include="ext\lua\json\detail\json_ref.hpp" />
+    <ClInclude Include="ext\lua\json\detail\macro_scope.hpp" />
+    <ClInclude Include="ext\lua\json\detail\macro_unscope.hpp" />
+    <ClInclude Include="ext\lua\json\detail\meta\cpp_future.hpp" />
+    <ClInclude Include="ext\lua\json\detail\meta\detected.hpp" />
+    <ClInclude Include="ext\lua\json\detail\meta\is_sax.hpp" />
+    <ClInclude Include="ext\lua\json\detail\meta\type_traits.hpp" />
+    <ClInclude Include="ext\lua\json\detail\meta\void_t.hpp" />
+    <ClInclude Include="ext\lua\json\detail\value_t.hpp" />
+    <ClInclude Include="ext\lua\json\json.hpp" />
+    <ClInclude Include="ext\lua\json\json_fwd.hpp" />
+    <ClInclude Include="ext\lua\json\thirdparty\hedley\hedley.hpp" />
+    <ClInclude Include="ext\lua\json\thirdparty\hedley\hedley_undef.hpp" />
+    <ClInclude Include="ext\lua\lapi.h" />
+    <ClInclude Include="ext\lua\lauxlib.h" />
+    <ClInclude Include="ext\lua\lcode.h" />
+    <ClInclude Include="ext\lua\lctype.h" />
+    <ClInclude Include="ext\lua\ldebug.h" />
+    <ClInclude Include="ext\lua\ldo.h" />
+    <ClInclude Include="ext\lua\lfunc.h" />
+    <ClInclude Include="ext\lua\lgc.h" />
+    <ClInclude Include="ext\lua\ljumptab.h" />
+    <ClInclude Include="ext\lua\llex.h" />
+    <ClInclude Include="ext\lua\llimits.h" />
+    <ClInclude Include="ext\lua\lmem.h" />
+    <ClInclude Include="ext\lua\lobject.h" />
+    <ClInclude Include="ext\lua\lopcodes.h" />
+    <ClInclude Include="ext\lua\lopnames.h" />
+    <ClInclude Include="ext\lua\lparser.h" />
+    <ClInclude Include="ext\lua\lprefix.h" />
+    <ClInclude Include="ext\lua\lstate.h" />
+    <ClInclude Include="ext\lua\lstring.h" />
+    <ClInclude Include="ext\lua\ltable.h" />
+    <ClInclude Include="ext\lua\ltm.h" />
+    <ClInclude Include="ext\lua\lua.h" />
+    <ClInclude Include="ext\lua\lua.hpp" />
+    <ClInclude Include="ext\lua\luaconf.h" />
+    <ClInclude Include="ext\lua\lualib.h" />
+    <ClInclude Include="ext\lua\lundump.h" />
+    <ClInclude Include="ext\lua\lvm.h" />
+    <ClInclude Include="ext\lua\lzio.h" />
+    <ClInclude Include="ext\minhook\buffer.h" />
+    <ClInclude Include="ext\minhook\hde\hde32.h" />
+    <ClInclude Include="ext\minhook\hde\hde64.h" />
+    <ClInclude Include="ext\minhook\hde\pstdint.h" />
+    <ClInclude Include="ext\minhook\hde\table32.h" />
+    <ClInclude Include="ext\minhook\hde\table64.h" />
+    <ClInclude Include="ext\minhook\minhook.h" />
+    <ClInclude Include="ext\minhook\trampoline.h" />
+    <ClInclude Include="valve\classes\classes.h" />
+    <ClInclude Include="valve\classes\entities.h" />
+    <ClInclude Include="valve\classes\players.h" />
+    <ClInclude Include="valve\convars\convars.h" />
+    <ClInclude Include="valve\functions\bone_system.h" />
+    <ClInclude Include="valve\functions\entity_system.h" />
+    <ClInclude Include="valve\functions\functions.h" />
+    <ClInclude Include="valve\functions\hitbox_system.h" />
+    <ClInclude Include="valve\functions\trace_manager.h" />
+    <ClInclude Include="valve\globals.h" />
+    <ClInclude Include="valve\interfaces\engine_client.h" />
+    <ClInclude Include="valve\interfaces\global_vars.h" />
+    <ClInclude Include="valve\interfaces\input_system.h" />
+    <ClInclude Include="valve\interfaces\interfaces.h" />
+    <ClInclude Include="valve\interfaces\schema_system.h" />
+    <ClInclude Include="valve\math\math.h" />
+    <ClInclude Include="valve\structs\c_csgo_input.h" />
+    <ClInclude Include="valve\structs\c_user_cmd.h" />
+    <ClInclude Include="valve\structs\c_view_setup.h" />
+    <ClInclude Include="valve\structs\colors.h" />
+    <ClInclude Include="valve\structs\structs.h" />
+    <ClInclude Include="valve\vectors\vectors.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

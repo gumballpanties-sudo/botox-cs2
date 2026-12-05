@@ -1,0 +1,1990 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="core">
+      <UniqueIdentifier>{e8f6f389-673d-56e4-b3ce-7a3e60455462}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\cache">
+      <UniqueIdentifier>{a690ca20-8e64-5dde-8fcb-b043e15b7ec7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\config">
+      <UniqueIdentifier>{a3a26e3c-f822-5213-a86c-7d9538504cac}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features">
+      <UniqueIdentifier>{064adf77-a6df-5c15-bd5d-894420c8677d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\chud">
+      <UniqueIdentifier>{c41c1b70-7275-56aa-b9e8-6e2e86fbfb5a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\extras">
+      <UniqueIdentifier>{27ba6b78-bdcb-5fab-ab9b-f632dfa60b25}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\extras\web">
+      <UniqueIdentifier>{6bb04ec1-b09a-5cba-8f9b-124e3dbb28c9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\extras\web\include">
+      <UniqueIdentifier>{a09d5105-0325-5ad6-8bdf-a3d016eba723}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\hud">
+      <UniqueIdentifier>{5790e8fa-ff14-5b08-bce3-81c1e31f98ab}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\indicators">
+      <UniqueIdentifier>{f2d41f07-cd6f-5f03-832b-55f57f119f8b}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\materials">
+      <UniqueIdentifier>{00edd625-99c3-5064-a6a5-599051f5c9e4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\misc">
+      <UniqueIdentifier>{dd335d26-fe8c-5034-9b5d-29099597856c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement">
+      <UniqueIdentifier>{348ab17c-041c-59fd-92e7-c79b3fddc25a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\edgebug">
+      <UniqueIdentifier>{37a62f76-be92-5590-871f-c3776c3f01af}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\mori_fr">
+      <UniqueIdentifier>{a6f28b89-4aaa-53e0-9597-8f3a5561e6c4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\mori_ps">
+      <UniqueIdentifier>{3a5d714b-5cd4-5fa3-ab25-8cb3e15fedd1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\mori_ps\recovered">
+      <UniqueIdentifier>{f1ab433b-6545-5d1e-a81d-868feac3b331}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\mori_ps\recovered\generated">
+      <UniqueIdentifier>{fc9335b9-0a26-5f35-8fb1-d0229a135bab}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\mori_shared">
+      <UniqueIdentifier>{3b99fc72-0dc3-59f7-b2ac-50357c6bce88}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\mori_strafe">
+      <UniqueIdentifier>{eb4c710a-32c4-5c2f-b59f-bda899e5cbe3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\mori_tb">
+      <UniqueIdentifier>{c2220f87-2688-5909-9291-43c5ea770f5a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\oldhuds">
+      <UniqueIdentifier>{cb4eaaed-c9f6-5013-8b7e-0c5bfcd7a25c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\practice">
+      <UniqueIdentifier>{18d3bbea-16b0-5204-b914-920e5cfd2550}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\prediction">
+      <UniqueIdentifier>{b7cc5c85-68fb-511b-9c58-c80a9c12bcbe}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\screen">
+      <UniqueIdentifier>{937c5240-73ef-5321-aff8-e561a828cb37}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\skins">
+      <UniqueIdentifier>{4d577c20-4d2d-549b-a6cf-4fce260a6f1a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\view">
+      <UniqueIdentifier>{c7622a54-54e3-5526-a28f-b4f536dbc54e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\world">
+      <UniqueIdentifier>{cfb835fa-8fe7-5278-a915-e96659a74936}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\hooks">
+      <UniqueIdentifier>{0a285b24-e6a2-5359-b54d-74ee3786f068}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\hooks\client">
+      <UniqueIdentifier>{2d51a9f6-4b9d-5606-ad31-92e252388572}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\hooks\directx11">
+      <UniqueIdentifier>{87f64f7c-aa98-5822-b975-9d2e41c29406}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\hooks\engine2">
+      <UniqueIdentifier>{602b0416-d62a-5f34-9cda-bf4ea828823e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\hooks\input_system">
+      <UniqueIdentifier>{c1b9da34-5a9e-5b61-86ba-958dcd0d8a2c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\input">
+      <UniqueIdentifier>{bbbf4abc-5915-5e41-a2a4-431254f92cff}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\lua">
+      <UniqueIdentifier>{207ff1b9-4a91-5d5f-896d-9acb333fe056}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\menu">
+      <UniqueIdentifier>{fcc50e92-d4a7-527e-a8cb-11fc86995e14}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\renderer">
+      <UniqueIdentifier>{86b78fb0-8062-5f54-aff8-cebe03abd0b1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\schema">
+      <UniqueIdentifier>{3aec2d2b-f166-5d00-b5f9-a88a54cfada9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\ui">
+      <UniqueIdentifier>{2806160a-53d1-50d9-809d-03ccaf28403b}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\utils">
+      <UniqueIdentifier>{c923ea54-ebf1-5c16-bbe3-26b6fc85fc47}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext">
+      <UniqueIdentifier>{8dfec561-99a3-5984-8da0-6834c6c8c842}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\fonts">
+      <UniqueIdentifier>{f2613956-e89b-55a7-b2bd-7fcbf164d646}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\freetype">
+      <UniqueIdentifier>{e1ec023a-24a5-56cc-8b57-9eed4689c623}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\freetype\include">
+      <UniqueIdentifier>{bee5e72f-cbaf-521a-9282-c0c75a555bb9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\freetype\include\dlg">
+      <UniqueIdentifier>{02c88b99-7cc2-5ed8-808e-eca585f5e445}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\freetype\include\freetype">
+      <UniqueIdentifier>{79b0bbc4-1651-5eab-8121-39be210e86fc}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\freetype\include\freetype\config">
+      <UniqueIdentifier>{90c40e1b-5966-5d72-9ddc-dd4feb996eee}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\freetype\include\freetype\internal">
+      <UniqueIdentifier>{66949394-ddf4-5a59-92c3-97f424fa30f5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\freetype\include\freetype\internal\services">
+      <UniqueIdentifier>{06e0ce36-8c1e-5784-b6ce-47f4995cdfc0}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\imgui">
+      <UniqueIdentifier>{c4207551-aa25-5466-a9e1-560b533e8c28}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\imgui\helpers">
+      <UniqueIdentifier>{0c5b179a-25e8-510a-b632-4cc6b6926d12}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\json">
+      <UniqueIdentifier>{0a226352-1885-50aa-b782-31d3ebb0b4d0}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\json\detail">
+      <UniqueIdentifier>{a7852a12-7483-5481-821f-b0576092ef99}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\json\detail\conversions">
+      <UniqueIdentifier>{830c9bae-931e-5b23-a89c-d579f691c678}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\json\detail\input">
+      <UniqueIdentifier>{233e7bce-ec10-5519-8337-d480bc9263d7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\json\detail\iterators">
+      <UniqueIdentifier>{e0b9fad4-abcd-509d-aee8-c8be8b0f47cb}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\json\detail\meta">
+      <UniqueIdentifier>{cf8cd167-6882-5bcd-b3fb-61fb2cd176a1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\json\thirdparty">
+      <UniqueIdentifier>{0ac2f706-e5f8-545e-af02-1df1e9cdd41b}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\json\thirdparty\hedley">
+      <UniqueIdentifier>{c6e7d8d4-0500-59c0-a087-19affc449265}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\lua">
+      <UniqueIdentifier>{b1fc362e-996c-5e9e-a2b2-187a9a5e1547}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\lua\json">
+      <UniqueIdentifier>{26a0a5ed-41f7-56b0-9097-7b04d5c5c6c1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\lua\json\detail">
+      <UniqueIdentifier>{3cbf1e69-b72c-5ad9-baba-51ce798c803e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\lua\json\detail\conversions">
+      <UniqueIdentifier>{8c5e0de9-33d0-5c42-adbe-deae9bce2034}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\lua\json\detail\input">
+      <UniqueIdentifier>{8ab4ae36-0ce6-52a6-b2aa-cf916103e68d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\lua\json\detail\iterators">
+      <UniqueIdentifier>{cba3906f-027c-5644-99f4-9e6c7232281b}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\lua\json\detail\meta">
+      <UniqueIdentifier>{a9a461d6-9aaf-5d68-9598-0e36ceda0262}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\lua\json\thirdparty">
+      <UniqueIdentifier>{0f9cbfac-7084-5b5a-b0ee-165c6845f3bf}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\lua\json\thirdparty\hedley">
+      <UniqueIdentifier>{30ffd28b-4887-5db2-8687-00ec503f8481}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\minhook">
+      <UniqueIdentifier>{85c1e486-dc8d-5f38-b156-28fa3fa0cd66}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ext\minhook\hde">
+      <UniqueIdentifier>{40fc2eff-a8ff-5b89-9d3d-d5a0394d12ed}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="tools">
+      <UniqueIdentifier>{725deafa-2304-5540-8f19-481a6fce1caa}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="valve">
+      <UniqueIdentifier>{799ebbcf-ce36-5b66-aa22-fe082eb63855}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="valve\classes">
+      <UniqueIdentifier>{72994e2b-b2f6-5375-baab-fa7f8e311192}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="valve\convars">
+      <UniqueIdentifier>{c3639996-d58e-5ee2-aaf1-3477108052ab}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="valve\functions">
+      <UniqueIdentifier>{c80e959f-f911-51db-80e3-552d0f81eacb}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="valve\interfaces">
+      <UniqueIdentifier>{267204e4-60af-5a8f-8de1-e4d6f3b81476}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="valve\math">
+      <UniqueIdentifier>{45ac4917-a667-5bce-b1d1-b6a301a28aa7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="valve\structs">
+      <UniqueIdentifier>{40be0da6-e6ba-5bcc-bb36-f06023cf3322}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="valve\vectors">
+      <UniqueIdentifier>{3506eb93-f640-58e6-b8e8-39cc4028b45e}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="core\cache\cache.cpp">
+      <Filter>core\cache</Filter>
+    </ClCompile>
+    <ClCompile Include="core\config\c_color.cpp">
+      <Filter>core\config</Filter>
+    </ClCompile>
+    <ClCompile Include="core\config\config.cpp">
+      <Filter>core\config</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\chud\chud.cpp">
+      <Filter>core\features\chud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\chud\chud_hud.cpp">
+      <Filter>core\features\chud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\chud\hud_font.cpp">
+      <Filter>core\features\chud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\chud\mc_hud.cpp">
+      <Filter>core\features\chud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\extras\chat.cpp">
+      <Filter>core\features\extras</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\extras\clantag.cpp">
+      <Filter>core\features\extras</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\extras\extras.cpp">
+      <Filter>core\features\extras</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\extras\media.cpp">
+      <Filter>core\features\extras</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\extras\net.cpp">
+      <Filter>core\features\extras</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\extras\system.cpp">
+      <Filter>core\features\extras</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\extras\typing_bubbles.cpp">
+      <Filter>core\features\extras</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\extras\web\web.cpp">
+      <Filter>core\features\extras\web</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\extras\web\webview2host.cpp">
+      <Filter>core\features\extras\web</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\features.cpp">
+      <Filter>core\features</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\hud\boot_screen.cpp">
+      <Filter>core\features\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\hud\crosshair.cpp">
+      <Filter>core\features\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\hud\hitmarker.cpp">
+      <Filter>core\features\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\hud\hud.cpp">
+      <Filter>core\features\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\hud\kill_effects.cpp">
+      <Filter>core\features\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\hud\spectator_list.cpp">
+      <Filter>core\features\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\hud\watermark.cpp">
+      <Filter>core\features\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\indicators\indicators.cpp">
+      <Filter>core\features\indicators</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\indicators\indicators_draw.cpp">
+      <Filter>core\features\indicators</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\materials\materials.cpp">
+      <Filter>core\features\materials</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\materials\sheen.cpp">
+      <Filter>core\features\materials</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\materials\textures.cpp">
+      <Filter>core\features\materials</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\misc\discord_rpc.cpp">
+      <Filter>core\features\misc</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\misc\misc.cpp">
+      <Filter>core\features\misc</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\misc\names.cpp">
+      <Filter>core\features\misc</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\misc\server_browser.cpp">
+      <Filter>core\features\misc</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\air_model.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\air_sim.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\edge_policy.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\edge_route.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\edgebug\edgebug.cpp">
+      <Filter>core\features\movement\edgebug</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\edgebug_sound.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\f_move.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\head_lips.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\head_surf.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_fr\geometry.cpp">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_fr\native.cpp">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_ps\ps_native.cpp">
+      <Filter>core\features\movement\mori_ps</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_ps\recovered\command_capture.cpp">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_ps\recovered\pixel_control.cpp">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_ps\recovered\pixel_search.cpp">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_shared\physics.cpp">
+      <Filter>core\features\movement\mori_shared</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_shared\shared_command.cpp">
+      <Filter>core\features\movement\mori_shared</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_shared\shared_native.cpp">
+      <Filter>core\features\movement\mori_shared</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_strafe\strafe_entry.cpp">
+      <Filter>core\features\movement\mori_strafe</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_tb\air_stuck.cpp">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_tb\CTextureBug.cpp">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_tb\LumiaTextureBug.cpp">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_tb\tb_entry.cpp">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\mori_tb\tb_host.cpp">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\move_hold.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\movement.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\movement_common.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\physics_mesh.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\pixelsurf_recode.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\risebug.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\solace_common.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\solace_plan.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\solace_vars.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\subtick_steps.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\velocity_common.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\velocity_ground.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\velocity_jump.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\velocity_keys.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\velocity_ladder.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\velocity_strafe.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\velocity_trial.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\wall_edges.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\wall_rows.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\oldhuds\cod4.cpp">
+      <Filter>core\features\oldhuds</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\oldhuds\gta.cpp">
+      <Filter>core\features\oldhuds</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\oldhuds\oldhuds.cpp">
+      <Filter>core\features\oldhuds</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\oldhuds\urt.cpp">
+      <Filter>core\features\oldhuds</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\practice\dist_calc.cpp">
+      <Filter>core\features\practice</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\practice\points_hud.cpp">
+      <Filter>core\features\practice</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\practice\practice.cpp">
+      <Filter>core\features\practice</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\practice\recorder.cpp">
+      <Filter>core\features\practice</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\prediction\air_probe.cpp">
+      <Filter>core\features\prediction</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\prediction\prediction.cpp">
+      <Filter>core\features\prediction</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\prediction\run_command_trial.cpp">
+      <Filter>core\features\prediction</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\screen\bloom.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\screen\color_correction.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\screen\fx.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\screen\hud_point.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\screen\screen.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\screen\screen_blur.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\skins\skins.cpp">
+      <Filter>core\features\skins</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\skins\skins_lists.cpp">
+      <Filter>core\features\skins</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\skins\skins_paint.cpp">
+      <Filter>core\features\skins</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\view\overlays.cpp">
+      <Filter>core\features\view</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\view\panorama.cpp">
+      <Filter>core\features\view</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\view\screen_pass.cpp">
+      <Filter>core\features\view</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\view\view.cpp">
+      <Filter>core\features\view</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\bullets.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\camera.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\dof.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\precip.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\scene.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\sun.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\world.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\hooks\client\add_entity.cpp">
+      <Filter>core\hooks\client</Filter>
+    </ClCompile>
+    <ClCompile Include="core\hooks\client\check_falling.cpp">
+      <Filter>core\hooks\client</Filter>
+    </ClCompile>
+    <ClCompile Include="core\hooks\client\client_hooks.cpp">
+      <Filter>core\hooks\client</Filter>
+    </ClCompile>
+    <ClCompile Include="core\hooks\client\create_move.cpp">
+      <Filter>core\hooks\client</Filter>
+    </ClCompile>
+    <ClCompile Include="core\hooks\client\mouse_input.cpp">
+      <Filter>core\hooks\client</Filter>
+    </ClCompile>
+    <ClCompile Include="core\hooks\client\remove_entity.cpp">
+      <Filter>core\hooks\client</Filter>
+    </ClCompile>
+    <ClCompile Include="core\hooks\client\validate_user_command.cpp">
+      <Filter>core\hooks\client</Filter>
+    </ClCompile>
+    <ClCompile Include="core\hooks\directx11\directx11.cpp">
+      <Filter>core\hooks\directx11</Filter>
+    </ClCompile>
+    <ClCompile Include="core\hooks\engine2\engine2.cpp">
+      <Filter>core\hooks\engine2</Filter>
+    </ClCompile>
+    <ClCompile Include="core\hooks\hooks.cpp">
+      <Filter>core\hooks</Filter>
+    </ClCompile>
+    <ClCompile Include="core\hooks\input_system\input_system.cpp">
+      <Filter>core\hooks\input_system</Filter>
+    </ClCompile>
+    <ClCompile Include="core\lua\lua.cpp">
+      <Filter>core\lua</Filter>
+    </ClCompile>
+    <ClCompile Include="core\lua\lua_api.cpp">
+      <Filter>core\lua</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_deps.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_misc_pure.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_tab_lua.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_tab_movement.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_tab_settings.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_tab_visuals.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_esp.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\minesweeper.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\renderer\drawing.cpp">
+      <Filter>core\renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="core\renderer\render.cpp">
+      <Filter>core\renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="core\renderer\renderer.cpp">
+      <Filter>core\renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="core\schema\schema.cpp">
+      <Filter>core\schema</Filter>
+    </ClCompile>
+    <ClCompile Include="core\ui\ui.cpp">
+      <Filter>core\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="core\utils\utils.cpp">
+      <Filter>core\utils</Filter>
+    </ClCompile>
+    <ClCompile Include="entry_point.cpp" />
+    <ClCompile Include="ext\imgui\imgui.cpp">
+      <Filter>ext\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_draw.cpp">
+      <Filter>ext\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_freetype.cpp">
+      <Filter>ext\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_impl_dx11.cpp">
+      <Filter>ext\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_impl_win32.cpp">
+      <Filter>ext\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_tables.cpp">
+      <Filter>ext\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\imgui\imgui_widgets.cpp">
+      <Filter>ext\imgui</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\lua\lua_unity.cpp">
+      <Filter>ext\lua</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\minhook\buffer.cpp">
+      <Filter>ext\minhook</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\minhook\hde\hde32.cpp">
+      <Filter>ext\minhook\hde</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\minhook\hde\hde64.cpp">
+      <Filter>ext\minhook\hde</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\minhook\hook.cpp">
+      <Filter>ext\minhook</Filter>
+    </ClCompile>
+    <ClCompile Include="ext\minhook\trampoline.cpp">
+      <Filter>ext\minhook</Filter>
+    </ClCompile>
+    <ClCompile Include="tools\eb_check.cpp">
+      <Filter>tools</Filter>
+    </ClCompile>
+    <ClCompile Include="tools\rec_approach_check.cpp">
+      <Filter>tools</Filter>
+    </ClCompile>
+    <ClCompile Include="valve\classes\entities.cpp">
+      <Filter>valve\classes</Filter>
+    </ClCompile>
+    <ClCompile Include="valve\classes\players.cpp">
+      <Filter>valve\classes</Filter>
+    </ClCompile>
+    <ClCompile Include="valve\convars\convars.cpp">
+      <Filter>valve\convars</Filter>
+    </ClCompile>
+    <ClCompile Include="valve\functions\bone_system.cpp">
+      <Filter>valve\functions</Filter>
+    </ClCompile>
+    <ClCompile Include="valve\functions\entity_system.cpp">
+      <Filter>valve\functions</Filter>
+    </ClCompile>
+    <ClCompile Include="valve\functions\functions.cpp">
+      <Filter>valve\functions</Filter>
+    </ClCompile>
+    <ClCompile Include="valve\functions\hitbox_system.cpp">
+      <Filter>valve\functions</Filter>
+    </ClCompile>
+    <ClCompile Include="valve\functions\trace_manager.cpp">
+      <Filter>valve\functions</Filter>
+    </ClCompile>
+    <ClCompile Include="valve\interfaces\interfaces.cpp">
+      <Filter>valve\interfaces</Filter>
+    </ClCompile>
+    <ClCompile Include="valve\math\math.cpp">
+      <Filter>valve\math</Filter>
+    </ClCompile>
+    <ClCompile Include="valve\structs\c_user_cmd.cpp">
+      <Filter>valve\structs</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="core\cache\cache.h">
+      <Filter>core\cache</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\c_color.h">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\config.h">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\console.h">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\fnv1a.h">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\font_setting_t.h">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\variables.h">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\visual_variables.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\chud\chud.h">
+      <Filter>core\features\chud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\chud\chud_gun_svg.h">
+      <Filter>core\features\chud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\chud\chud_hud_js.h">
+      <Filter>core\features\chud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\chud\mc_assets.h">
+      <Filter>core\features\chud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\chud\mc_logic.h">
+      <Filter>core\features\chud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\cmd_buttons.h">
+      <Filter>core\features</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\extras.h">
+      <Filter>core\features\extras</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\media.h">
+      <Filter>core\features\extras</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\media_audio_bands.h">
+      <Filter>core\features\extras</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\media_file.h">
+      <Filter>core\features\extras</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\media_kopuz.h">
+      <Filter>core\features\extras</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\net.h">
+      <Filter>core\features\extras</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\web\include\WebView2.h">
+      <Filter>core\features\extras\web\include</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\web\include\WebView2EnvironmentOptions.h">
+      <Filter>core\features\extras\web\include</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\web\web.h">
+      <Filter>core\features\extras\web</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\web\websurf_js.h">
+      <Filter>core\features\extras\web</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\web\webview2host.h">
+      <Filter>core\features\extras\web</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\features.h">
+      <Filter>core\features</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\hud\airflow_data.h">
+      <Filter>core\features\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\hud\hud.h">
+      <Filter>core\features\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\hud\kamibebra_gif_data.h">
+      <Filter>core\features\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\hud\mc_xp_orb.h">
+      <Filter>core\features\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\hud\spectator_shim.h">
+      <Filter>core\features\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\hud\vgui_font.h">
+      <Filter>core\features\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\indicators\indicators.h">
+      <Filter>core\features\indicators</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\indicators\migoo.h">
+      <Filter>core\features\indicators</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\indicators\miwarp.h">
+      <Filter>core\features\indicators</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\indicators\shot_stamina_core.h">
+      <Filter>core\features\indicators</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\materials\materials.h">
+      <Filter>core\features\materials</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\misc\misc.h">
+      <Filter>core\features\misc</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\air_model.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\edge_policy.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\edge_route.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\edgebug\eb_logic.h">
+      <Filter>core\features\movement\edgebug</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\f_move_compat.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\head_audit.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\head_continuation.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\head_lifecycle.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\head_lips.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\head_policy.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_fr\command.h">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_fr\control.h">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_fr\diagnostics.h">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_fr\geometry.h">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_fr\host.h">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_fr\ladder_trace.h">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_fr\native.h">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_fr\options.h">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_fr\planner.h">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_fr\search.h">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_fr\trial.h">
+      <Filter>core\features\movement\mori_fr</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\marker_geometry.h">
+      <Filter>core\features\movement\mori_ps</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\native.h">
+      <Filter>core\features\movement\mori_ps</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\options.h">
+      <Filter>core\features\movement\mori_ps</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\ps_vars.h">
+      <Filter>core\features\movement\mori_ps</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\recovered\always_strafe.h">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\recovered\command_capture.h">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\recovered\generated\pixel_bytes.inc">
+      <Filter>core\features\movement\mori_ps\recovered\generated</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\recovered\generated\pixel_metadata.inc">
+      <Filter>core\features\movement\mori_ps\recovered\generated</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\recovered\pixel_control.h">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\recovered\pixel_search.h">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\recovered\private_model.h">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\recovered\profiling.h">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\recovered\replay.h">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\recovered\selected_edge.h">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\recovered\values.h">
+      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\trace_cache.h">
+      <Filter>core\features\movement\mori_ps</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_ps\transport.h">
+      <Filter>core\features\movement\mori_ps</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_shared\command.h">
+      <Filter>core\features\movement\mori_shared</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_shared\native.h">
+      <Filter>core\features\movement\mori_shared</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_shared\physics.h">
+      <Filter>core\features\movement\mori_shared</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_strafe\host.h">
+      <Filter>core\features\movement\mori_strafe</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_strafe\mori_strafe.h">
+      <Filter>core\features\movement\mori_strafe</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_strafe\reverie_autostrafe.h">
+      <Filter>core\features\movement\mori_strafe</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\adapter.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\air_stuck.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\command.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\CTextureBug.hpp">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\head_wallbug.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\hit_input.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\knobs.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\options.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\ranking.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\replay.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\rise_acquisition.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\subtick.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\tb_host.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\mori_tb\yaw_diagnostics.h">
+      <Filter>core\features\movement\mori_tb</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\movement.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\movement_internal.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\physics_mesh.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\solace_common.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\solace_plan.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\solace_vars.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\velocity_movement.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\wall_edges.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\wall_rows.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\air_wings_mesh.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\cod4_data.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\cod4_expr.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\cod4_iwd.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\cod4_logic.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\cod4_types.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\gta_data.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\gta_font.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\gta_logic.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\gta_radar.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\oldhuds.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\urt_core.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\urt_data.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\oldhuds\urt_logic.h">
+      <Filter>core\features\oldhuds</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\practice\approach_plan.h">
+      <Filter>core\features\practice</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\practice\practice.h">
+      <Filter>core\features\practice</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\prediction\air_probe.h">
+      <Filter>core\features\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\prediction\prediction.h">
+      <Filter>core\features\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\prediction\run_command_trial.h">
+      <Filter>core\features\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\screen\fx.h">
+      <Filter>core\features\screen</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\skins\agent_models.inc">
+      <Filter>core\features\skins</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\skins\kit_colors.inc">
+      <Filter>core\features\skins</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\skins\kit_owners.inc">
+      <Filter>core\features\skins</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\skins\skins_econ.h">
+      <Filter>core\features\skins</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\view\view.h">
+      <Filter>core\features\view</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\world_internal.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\hooks\client\add_entity.h">
+      <Filter>core\hooks\client</Filter>
+    </ClInclude>
+    <ClInclude Include="core\hooks\client\check_falling.h">
+      <Filter>core\hooks\client</Filter>
+    </ClInclude>
+    <ClInclude Include="core\hooks\client\client_hooks.h">
+      <Filter>core\hooks\client</Filter>
+    </ClInclude>
+    <ClInclude Include="core\hooks\client\create_move.h">
+      <Filter>core\hooks\client</Filter>
+    </ClInclude>
+    <ClInclude Include="core\hooks\client\mouse_input.h">
+      <Filter>core\hooks\client</Filter>
+    </ClInclude>
+    <ClInclude Include="core\hooks\client\remove_entity.h">
+      <Filter>core\hooks\client</Filter>
+    </ClInclude>
+    <ClInclude Include="core\hooks\client\validate_user_command.h">
+      <Filter>core\hooks\client</Filter>
+    </ClInclude>
+    <ClInclude Include="core\hooks\directx11\directx11.h">
+      <Filter>core\hooks\directx11</Filter>
+    </ClInclude>
+    <ClInclude Include="core\hooks\engine2\engine2.h">
+      <Filter>core\hooks\engine2</Filter>
+    </ClInclude>
+    <ClInclude Include="core\hooks\hooks.h">
+      <Filter>core\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="core\hooks\input_system\input_system.h">
+      <Filter>core\hooks\input_system</Filter>
+    </ClInclude>
+    <ClInclude Include="core\input\key_bind_t.h">
+      <Filter>core\input</Filter>
+    </ClInclude>
+    <ClInclude Include="core\lua\lua.h">
+      <Filter>core\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="core\lua\lua_api.h">
+      <Filter>core\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="core\lua\lua_image.h">
+      <Filter>core\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\agent_names.inc">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\color_curve.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\menu.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\menu_deps.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\menu_internal.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\menu_esp_state.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\menu_esp_materials.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\menu_esp_preview.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\minesweeper.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\names_pure.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\particle_shapes.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\screen_image_pure.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\websurf_math.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\renderer\drawing.h">
+      <Filter>core\renderer</Filter>
+    </ClInclude>
+    <ClInclude Include="core\renderer\render.h">
+      <Filter>core\renderer</Filter>
+    </ClInclude>
+    <ClInclude Include="core\renderer\renderer.h">
+      <Filter>core\renderer</Filter>
+    </ClInclude>
+    <ClInclude Include="core\schema\schema.h">
+      <Filter>core\schema</Filter>
+    </ClInclude>
+    <ClInclude Include="core\ui\ui.h">
+      <Filter>core\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="core\utils\utils.h">
+      <Filter>core\utils</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fnv1a.h">
+      <Filter>ext</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\clarity_icon_font.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\dna_clarity_icon.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\dna_montserrat_medium.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\droid_sans_bold.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\inter_bold.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\inter_medium.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\inter_semibold.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\mc_font_ttf.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\montserrat_medium_italic.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\montserrat_regular.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\nunito_medium.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\primordial_roboto.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\pt_root_ui_bold.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\rubik_medium.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\rubik_regular.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\sf_pro_display_bold.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\sf_pro_display_semibold.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\sf_ui_display_semibold.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\spectator_fonts.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\fonts\sunflower_medium.h">
+      <Filter>ext\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\dlg\dlg.h">
+      <Filter>ext\freetype\include\dlg</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\dlg\output.h">
+      <Filter>ext\freetype\include\dlg</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\config\ftconfig.h">
+      <Filter>ext\freetype\include\freetype\config</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\config\ftheader.h">
+      <Filter>ext\freetype\include\freetype\config</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\config\ftmodule.h">
+      <Filter>ext\freetype\include\freetype\config</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\config\ftoption.h">
+      <Filter>ext\freetype\include\freetype\config</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\config\ftstdlib.h">
+      <Filter>ext\freetype\include\freetype\config</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\config\integer-types.h">
+      <Filter>ext\freetype\include\freetype\config</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\config\mac-support.h">
+      <Filter>ext\freetype\include\freetype\config</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\config\public-macros.h">
+      <Filter>ext\freetype\include\freetype\config</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\freetype.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftadvanc.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftbbox.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftbdf.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftbitmap.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftbzip2.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftcache.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftchapters.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftcid.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftcolor.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftdriver.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\fterrdef.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\fterrors.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftfntfmt.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftgasp.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftglyph.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftgxval.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftgzip.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftimage.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftincrem.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftlcdfil.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftlist.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftlogging.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftlzw.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftmac.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftmm.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftmodapi.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftmoderr.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftotval.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftoutln.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftparams.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftpfr.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftrender.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftsizes.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftsnames.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftstroke.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftsynth.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftsystem.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\fttrigon.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\fttypes.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ftwinfnt.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\autohint.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\cffotypes.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\cfftypes.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\compiler-macros.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftcalc.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftdebug.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftdrv.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftgloadr.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\fthash.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftmemory.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftmmtypes.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftobjs.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftpsprop.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftrfork.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftserv.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftstream.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\fttrace.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\ftvalid.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\psaux.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\pshints.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svbdf.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svcfftl.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svcid.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svfntfmt.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svgldict.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svgxval.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svkern.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svmetric.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svmm.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svotval.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svpfr.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svpostnm.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svprop.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svpscmap.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svpsinfo.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svsfnt.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svttcmap.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svtteng.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svttglyf.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\services\svwinfnt.h">
+      <Filter>ext\freetype\include\freetype\internal\services</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\sfnt.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\svginterface.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\t1types.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\tttypes.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\internal\wofftypes.h">
+      <Filter>ext\freetype\include\freetype\internal</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\otsvg.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\t1tables.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\ttnameid.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\tttables.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\freetype\tttags.h">
+      <Filter>ext\freetype\include\freetype</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\freetype\include\ft2build.h">
+      <Filter>ext\freetype\include</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\helpers\easing.h">
+      <Filter>ext\imgui\helpers</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\helpers\fonts.h">
+      <Filter>ext\imgui\helpers</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\imconfig.h">
+      <Filter>ext\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\imgui.h">
+      <Filter>ext\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\imgui_freetype.h">
+      <Filter>ext\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\imgui_impl_dx11.h">
+      <Filter>ext\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\imgui_impl_win32.h">
+      <Filter>ext\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\imgui_internal.h">
+      <Filter>ext\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\imgui_px_slot.h">
+      <Filter>ext\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\imstb_rectpack.h">
+      <Filter>ext\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\imstb_textedit.h">
+      <Filter>ext\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\imgui\imstb_truetype.h">
+      <Filter>ext\imgui</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\adl_serializer.hpp">
+      <Filter>ext\json</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\conversions\from_json.hpp">
+      <Filter>ext\json\detail\conversions</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\conversions\to_chars.hpp">
+      <Filter>ext\json\detail\conversions</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\conversions\to_json.hpp">
+      <Filter>ext\json\detail\conversions</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\exceptions.hpp">
+      <Filter>ext\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\input\binary_reader.hpp">
+      <Filter>ext\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\input\input_adapters.hpp">
+      <Filter>ext\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\input\json_sax.hpp">
+      <Filter>ext\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\input\lexer.hpp">
+      <Filter>ext\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\input\parser.hpp">
+      <Filter>ext\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\input\position_t.hpp">
+      <Filter>ext\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\iterators\internal_iterator.hpp">
+      <Filter>ext\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\iterators\iter_impl.hpp">
+      <Filter>ext\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\iterators\iteration_proxy.hpp">
+      <Filter>ext\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\iterators\iterator_traits.hpp">
+      <Filter>ext\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\iterators\json_reverse_iterator.hpp">
+      <Filter>ext\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\iterators\primitive_iterator.hpp">
+      <Filter>ext\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\json_pointer.hpp">
+      <Filter>ext\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\json_ref.hpp">
+      <Filter>ext\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\macro_scope.hpp">
+      <Filter>ext\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\macro_unscope.hpp">
+      <Filter>ext\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\meta\cpp_future.hpp">
+      <Filter>ext\json\detail\meta</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\meta\detected.hpp">
+      <Filter>ext\json\detail\meta</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\meta\is_sax.hpp">
+      <Filter>ext\json\detail\meta</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\meta\type_traits.hpp">
+      <Filter>ext\json\detail\meta</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\meta\void_t.hpp">
+      <Filter>ext\json\detail\meta</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\detail\value_t.hpp">
+      <Filter>ext\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\json.hpp">
+      <Filter>ext\json</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\json_fwd.hpp">
+      <Filter>ext\json</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\thirdparty\hedley\hedley.hpp">
+      <Filter>ext\json\thirdparty\hedley</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\json\thirdparty\hedley\hedley_undef.hpp">
+      <Filter>ext\json\thirdparty\hedley</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\adl_serializer.hpp">
+      <Filter>ext\lua\json</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\conversions\from_json.hpp">
+      <Filter>ext\lua\json\detail\conversions</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\conversions\to_chars.hpp">
+      <Filter>ext\lua\json\detail\conversions</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\conversions\to_json.hpp">
+      <Filter>ext\lua\json\detail\conversions</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\exceptions.hpp">
+      <Filter>ext\lua\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\input\binary_reader.hpp">
+      <Filter>ext\lua\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\input\input_adapters.hpp">
+      <Filter>ext\lua\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\input\json_sax.hpp">
+      <Filter>ext\lua\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\input\lexer.hpp">
+      <Filter>ext\lua\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\input\parser.hpp">
+      <Filter>ext\lua\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\input\position_t.hpp">
+      <Filter>ext\lua\json\detail\input</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\iterators\internal_iterator.hpp">
+      <Filter>ext\lua\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\iterators\iter_impl.hpp">
+      <Filter>ext\lua\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\iterators\iteration_proxy.hpp">
+      <Filter>ext\lua\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\iterators\iterator_traits.hpp">
+      <Filter>ext\lua\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\iterators\json_reverse_iterator.hpp">
+      <Filter>ext\lua\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\iterators\primitive_iterator.hpp">
+      <Filter>ext\lua\json\detail\iterators</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\json_pointer.hpp">
+      <Filter>ext\lua\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\json_ref.hpp">
+      <Filter>ext\lua\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\macro_scope.hpp">
+      <Filter>ext\lua\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\macro_unscope.hpp">
+      <Filter>ext\lua\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\meta\cpp_future.hpp">
+      <Filter>ext\lua\json\detail\meta</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\meta\detected.hpp">
+      <Filter>ext\lua\json\detail\meta</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\meta\is_sax.hpp">
+      <Filter>ext\lua\json\detail\meta</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\meta\type_traits.hpp">
+      <Filter>ext\lua\json\detail\meta</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\meta\void_t.hpp">
+      <Filter>ext\lua\json\detail\meta</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\detail\value_t.hpp">
+      <Filter>ext\lua\json\detail</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\json.hpp">
+      <Filter>ext\lua\json</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\json_fwd.hpp">
+      <Filter>ext\lua\json</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\thirdparty\hedley\hedley.hpp">
+      <Filter>ext\lua\json\thirdparty\hedley</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\json\thirdparty\hedley\hedley_undef.hpp">
+      <Filter>ext\lua\json\thirdparty\hedley</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lapi.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lauxlib.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lcode.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lctype.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\ldebug.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\ldo.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lfunc.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lgc.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\ljumptab.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\llex.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\llimits.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lmem.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lobject.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lopcodes.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lopnames.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lparser.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lprefix.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lstate.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lstring.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\ltable.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\ltm.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lua.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lua.hpp">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\luaconf.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lualib.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lundump.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lvm.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\lua\lzio.h">
+      <Filter>ext\lua</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\minhook\buffer.h">
+      <Filter>ext\minhook</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\minhook\hde\hde32.h">
+      <Filter>ext\minhook\hde</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\minhook\hde\hde64.h">
+      <Filter>ext\minhook\hde</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\minhook\hde\pstdint.h">
+      <Filter>ext\minhook\hde</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\minhook\hde\table32.h">
+      <Filter>ext\minhook\hde</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\minhook\hde\table64.h">
+      <Filter>ext\minhook\hde</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\minhook\minhook.h">
+      <Filter>ext\minhook</Filter>
+    </ClInclude>
+    <ClInclude Include="ext\minhook\trampoline.h">
+      <Filter>ext\minhook</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\classes\classes.h">
+      <Filter>valve\classes</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\classes\entities.h">
+      <Filter>valve\classes</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\classes\players.h">
+      <Filter>valve\classes</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\convars\convars.h">
+      <Filter>valve\convars</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\functions\bone_system.h">
+      <Filter>valve\functions</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\functions\entity_system.h">
+      <Filter>valve\functions</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\functions\functions.h">
+      <Filter>valve\functions</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\functions\hitbox_system.h">
+      <Filter>valve\functions</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\functions\trace_manager.h">
+      <Filter>valve\functions</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\globals.h">
+      <Filter>valve</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\interfaces\engine_client.h">
+      <Filter>valve\interfaces</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\interfaces\global_vars.h">
+      <Filter>valve\interfaces</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\interfaces\input_system.h">
+      <Filter>valve\interfaces</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\interfaces\interfaces.h">
+      <Filter>valve\interfaces</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\interfaces\schema_system.h">
+      <Filter>valve\interfaces</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\math\math.h">
+      <Filter>valve\math</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\structs\c_csgo_input.h">
+      <Filter>valve\structs</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\structs\c_user_cmd.h">
+      <Filter>valve\structs</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\structs\c_view_setup.h">
+      <Filter>valve\structs</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\structs\colors.h">
+      <Filter>valve\structs</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\structs\structs.h">
+      <Filter>valve\structs</Filter>
+    </ClInclude>
+    <ClInclude Include="valve\vectors\vectors.h">
+      <Filter>valve\vectors</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>

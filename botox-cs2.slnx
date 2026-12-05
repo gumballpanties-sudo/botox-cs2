@@ -1,0 +1,8 @@
+<Solution>
+  <Configurations>
+    <BuildType Name="admin" />
+    <BuildType Name="live" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="botox-cs2.vcxproj" Id="77bffd37-2344-48cc-9c8a-fd6a73e59e82" />
+</Solution>

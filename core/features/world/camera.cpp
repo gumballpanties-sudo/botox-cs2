@@ -1,0 +1,218 @@
+#include "world_internal.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+	struct camera_cfg_t {
+		std::atomic< bool > m_fov_on{ false }, m_offset_on{ false };
+		std::atomic< float > m_fov{ 68.f }, m_x{ 0.f }, m_y{ 0.f }, m_z{ 0.f }, m_roll{ 0.f };
+		std::atomic< bool > m_bob_on{ false }, m_sway_on{ false };
+		std::atomic< float > m_bob_rate{ 1.f }, m_bob_vertical{ 1.f }, m_bob_lateral{ 1.f }, m_bob_lower{ 1.f }, m_sway{ 1.f };
+	};
+	camera_cfg_t g_cfg{ };
+
+	using fn_arms_motion_t = void( __fastcall* )( void*, float*, float* );
+	fn_arms_motion_t o_arms_motion = nullptr;
+
+	/* the turn lag ( csgo CalcViewModelLag shape ) the game adds at 0x1810ca3a3..0x1810ca470: smoothed lag angles at arms
+	   +0x1388 / +0x138c / +0x1390 ( stored before use in the same call ), position += fwd( angles - lag * 0.075 ) - fwd( angles ).
+	   ponytail: angles here = input angles, the game's are mid-function ( input + bob tilt, a few degrees ): near-identical offset */
+	Vector3D game_sway( void* arms, const Vector3D& angles )
+	{
+		constexpr float k_lag = 0.075f;
+		const auto* lag       = reinterpret_cast< const float* >( static_cast< std::uint8_t* >( arms ) + 0x1388 );
+		if ( !std::isfinite( lag[ 0 ] ) || !std::isfinite( lag[ 1 ] ) || !std::isfinite( lag[ 2 ] ) )
+			return { };
+		Vector3D lagged{ }, current{ };
+		n_world::angle_vectors( Vector3D( angles.x - lag[ 0 ] * k_lag, angles.y - lag[ 1 ] * k_lag, angles.z - lag[ 2 ] * k_lag ), &lagged, nullptr, nullptr );
+		n_world::angle_vectors( angles, &current, nullptr, nullptr );
+		return lagged - current;
+	}
+
+	/* C_CS2HudModelArms viewmodel motion ( client 0x1810c9ac0, only caller C_CS2HudModelArms::UpdateAndSetupView 0x1810d544b ):
+	   ( arms, in/out position, in/out angles ). all of cs2's procedural bob, landing dip and turn lag is added here from state
+	   kept on the arms ( +0x1350..+0x13a0 ). the game's own result is rescaled: position change per camera axis minus the
+	   turn lag = bob, turn lag = sway; the defaults of botox's convars give 1 = stock */
+	void __fastcall hk_arms_motion( void* arms, float* position, float* angles )
+	{
+		if ( g_ctx.m_unloading || !position || !angles ) {
+			o_arms_motion( arms, position, angles );
+			return;
+		}
+
+		const Vector3D pos_in( position[ 0 ], position[ 1 ], position[ 2 ] ), ang_in( angles[ 0 ], angles[ 1 ], angles[ 2 ] );
+
+		/* arms +0x1350 = bob phase: += smoothed speed ( +0x1360 ) * k each call, then fed to sin / cos ( 0x1810c9fc4..0x1810ca010 ) */
+		auto* phase       = reinterpret_cast< float* >( static_cast< std::uint8_t* >( arms ) + 0x1350 );
+		const float phase_in = *phase;
+
+		o_arms_motion( arms, position, angles );
+
+		if ( g_cfg.m_bob_on && std::isfinite( phase_in ) && std::isfinite( *phase ) )
+			*phase = phase_in + ( *phase - phase_in ) * g_cfg.m_bob_rate;
+
+		const Vector3D sway = g_cfg.m_sway_on || g_cfg.m_bob_on ? game_sway( arms, ang_in ) : Vector3D{ };
+
+		if ( g_cfg.m_bob_on ) {
+			Vector3D forward{ }, right{ }, up{ };
+			n_world::angle_vectors( ang_in, &forward, &right, &up );
+			const Vector3D d( position[ 0 ] - pos_in.x - sway.x, position[ 1 ] - pos_in.y - sway.y, position[ 2 ] - pos_in.z - sway.z );
+			const auto along = [ & ]( const Vector3D& axis ) { return d.x * axis.x + d.y * axis.y + d.z * axis.z; };
+			const Vector3D out = pos_in + sway + forward * ( along( forward ) * g_cfg.m_bob_lower ) + right * ( along( right ) * g_cfg.m_bob_lateral ) +
+			                     up * ( along( up ) * g_cfg.m_bob_vertical );
+			position[ 0 ] = out.x;
+			position[ 1 ] = out.y;
+			position[ 2 ] = out.z;
+		}
+
+		if ( g_cfg.m_sway_on ) {
+			const float extra = g_cfg.m_sway - 1.f;
+			position[ 0 ] += sway.x * extra;
+			position[ 1 ] += sway.y * extra;
+			position[ 2 ] += sway.z * extra;
+		}
+
+		const float roll = g_cfg.m_roll;
+		if ( roll != 0.f && g_cfg.m_offset_on ) {
+			C_CSPlayerPawn* pawn = n_world::local_pawn( );
+			if ( pawn && pawn->IsEntityAlive( ) && !n_world::scoped( pawn ) )
+				angles[ 2 ] += roll;
+		}
+	}
+
+	bool g_third_person_on = false;
+
+	using fn_viewmodel_offsets_t = void( __fastcall* )( void*, float*, float* );
+	fn_viewmodel_offsets_t o_viewmodel_offsets = nullptr;
+
+	/* GetViewModelOffsets ( client 0x1808ceff0 ): ( pawn, out xyz, out fov ), clamped by 0x1808c6620 before it returns.
+	   fov feeds ClientModeCSNormal vtable[28] GetViewModelFOV, offsets feed the viewmodel placement */
+	void __fastcall hk_viewmodel_offsets( void* pawn, float* offsets, float* fov )
+	{
+		o_viewmodel_offsets( pawn, offsets, fov );
+		if ( g_ctx.m_unloading )
+			return;
+
+		if ( fov && g_cfg.m_fov_on )
+			*fov = std::clamp( g_cfg.m_fov.load( ), 1.f, 179.f );
+
+		if ( !offsets || !pawn || !g_cfg.m_offset_on )
+			return;
+
+		const float x = g_cfg.m_x, y = g_cfg.m_y, z = g_cfg.m_z;
+		if ( x == 0.f && y == 0.f && z == 0.f )
+			return;
+
+		auto* player = static_cast< C_CSPlayerPawn* >( pawn );
+		if ( player->GetHealth( ) <= 0 || n_world::scoped( player ) )
+			return;
+
+		offsets[ 0 ] = x;
+		offsets[ 1 ] = y;
+		offsets[ 2 ] = z;
+	}
+
+	/* botox c_trace hull 9: line trace here ( CRay hull layout unverified ), pulled back by the hull size instead */
+	float collide( const Vector3D& from, const Vector3D& to, C_CSPlayerPawn* pawn )
+	{
+		constexpr float k_hull = 9.f;
+		CGameTrace trace{ };
+		if ( !n_world::trace_line( from, to, pawn, trace ) || trace.Fraction >= 1.f )
+			return 1.f;
+		const float length = ( to - from ).Length( );
+		if ( length <= 0.f )
+			return 0.f;
+		return ( std::max )( 0.f, trace.Fraction - k_hull / length );
+	}
+}
+
+void n_world::camera_setup( )
+{
+	HooksManager::CreateHook( "GetViewModelOffsets", "client.dll",
+	                          "48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 48 83 EC 20 49 8B E8 48 8B F2 48 8B F9 E8", false,
+	                          &o_viewmodel_offsets, reinterpret_cast< void* >( hk_viewmodel_offsets ) );
+	HooksManager::CreateHook( "HudModelArmsMotion", "client.dll", "48 8B C4 55 56 57 41 57 48 8D A8 ? ? ? ? 48 81 EC ? ? ? ? 48 8B F9 49 8B F0 8B 89",
+	                          false, &o_arms_motion, reinterpret_cast< void* >( hk_arms_motion ) );
+}
+
+void n_world::camera_snapshot( )
+{
+	g_cfg.m_fov_on    = GET_VARIABLE( g_variables.m_viewmodel_fov_enable, bool );
+	g_cfg.m_fov       = GET_VARIABLE( g_variables.m_viewmodel_fov, float );
+	g_cfg.m_offset_on = GET_VARIABLE( g_variables.m_viewmodel_offset_enable, bool );
+	g_cfg.m_x         = GET_VARIABLE( g_variables.m_viewmodel_x, float );
+	g_cfg.m_y         = GET_VARIABLE( g_variables.m_viewmodel_y, float );
+	g_cfg.m_z         = GET_VARIABLE( g_variables.m_viewmodel_z, float );
+	g_cfg.m_roll      = GET_VARIABLE( g_variables.m_viewmodel_roll, float );
+
+	/* botox cl_bobamt_vert 0.25, cl_bobamt_lat 0.4, cl_bob_lower_amt 21, cl_wpn_sway_scale 1.6 = stock */
+	g_cfg.m_bob_on       = GET_VARIABLE( g_variables.m_viewmodel_bob, bool );
+	g_cfg.m_bob_rate     = 0.98f / ( std::max )( GET_VARIABLE( g_variables.m_viewmodel_bob_cycle, float ), 0.01f );
+	g_cfg.m_bob_vertical = GET_VARIABLE( g_variables.m_viewmodel_bob_vertical, float ) / 0.25f;
+	g_cfg.m_bob_lateral  = GET_VARIABLE( g_variables.m_viewmodel_bob_lateral, float ) / 0.4f;
+	g_cfg.m_bob_lower    = GET_VARIABLE( g_variables.m_viewmodel_bob_lower, float ) / 21.f;
+	g_cfg.m_sway_on      = GET_VARIABLE( g_variables.m_weapon_sway, bool );
+	g_cfg.m_sway         = GET_VARIABLE( g_variables.m_weapon_sway_scale, float ) / 1.6f;
+}
+
+void n_world::camera_restore( )
+{
+	if ( !g_third_person_on || !Interfaces::pCSGOInput )
+		return;
+	Interfaces::pCSGOInput->SetThirdPerson( false );
+	g_third_person_on = false;
+}
+
+void n_world::camera_override_view( CViewSetup* setup )
+{
+	C_CSPlayerPawn* pawn = local_pawn( );
+	const bool alive     = pawn && pawn->IsEntityAlive( );
+
+	if ( GET_VARIABLE( g_variables.m_world_fov_enable, bool ) && alive && !scoped( pawn ) )
+		setup->Fov += GET_VARIABLE( g_variables.m_world_fov, float );
+
+	CCSGOInput* input = Interfaces::pCSGOInput;
+	if ( !input )
+		return;
+
+	const bool wanted = GET_VARIABLE( g_variables.m_third_person, bool ) && bind_active( GET_VARIABLE( g_variables.m_third_person_key, key_bind_t ) ) &&
+	                    alive;
+	if ( !wanted ) {
+		camera_restore( );
+		return;
+	}
+
+	const Vector3D* view = input->GetViewAngles( );
+	if ( !view )
+		return;
+
+	const bool collision = GET_VARIABLE( g_variables.m_third_person_collision, bool );
+	const Vector3D eye   = pawn->GetEyePosition( );
+
+	Vector3D forward{ };
+	angle_vectors( Vector3D( view->x, view->y, 0.f ), &forward, nullptr, nullptr );
+
+	float distance = GET_VARIABLE( g_variables.m_third_person_distance, float );
+	if ( collision )
+		distance *= collide( eye, eye - forward * distance, pawn );
+
+	input->SetThirdPerson( true );
+	g_third_person_on = true;
+
+	const Vector3D from = eye - forward * distance;
+	setup->Origin       = from;
+
+	/* c_thirdpersonshoulder: shift in camera right / up */
+	const float side = GET_VARIABLE( g_variables.m_third_person_offset_side, float );
+	const float up   = GET_VARIABLE( g_variables.m_third_person_offset_up, float );
+	if ( side == 0.f && up == 0.f )
+		return;
+
+	Vector3D right{ }, up_dir{ };
+	angle_vectors( Vector3D( setup->Angles.x, setup->Angles.y, 0.f ), nullptr, &right, &up_dir );
+
+	const Vector3D to = from + right * side + up_dir * up;
+	setup->Origin     = collision ? from + ( to - from ) * collide( from, to, pawn ) : to;
+}

@@ -1,0 +1,240 @@
+#include "skins_econ.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <filesystem>
+#include <iterator>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace
+{
+	using n_skins_econ::valid_ptr;
+	using n_skins_paint::rule_t;
+
+	struct kit_colors_t {
+		int m_id;
+		std::uint8_t m_rgb[ 12 ];
+	};
+
+	constexpr kit_colors_t k_kit_colors[] = {
+#include "kit_colors.inc"
+	};
+
+	// CUtlVector< CompositeMaterialInputLooseVariable_t >::AddToTail element size ( imul 0x288, schema class size 0x288 )
+	constexpr std::size_t k_loose_var_size = 0x288;
+	// CompositeMaterialInputLooseVariableType_t LOOSE_VARIABLE_TYPE_COLOR4 ( schema enum )
+	constexpr int k_loose_color4 = 9;
+	constexpr std::size_t k_attr_size = 0x48;
+
+	std::uint32_t o_var_type = 0, o_var_color = 0, o_def = 0, o_attr_list = 0, o_attr_vector = 0, o_attr_def = 0, o_attr_value = 0;
+
+	using alloc_fn = void* ( * )( std::size_t );
+	alloc_fn s_alloc = nullptr;
+
+	std::mutex g_rules_mutex{ };
+	std::vector< rule_t > g_rules{ };
+
+	// owner thread of the build in progress; AddToTail runs inside that build on the same thread
+	std::atomic< unsigned long > g_build_thread{ 0 };
+	std::uint32_t g_build_colors[ 4 ]{ };
+	int g_build_appended = 0;
+	std::atomic< int > g_log_left{ 64 };
+
+	bool item_def_kit( void* item, std::uint16_t& def, int& kit )
+	{
+		__try {
+			auto* base = static_cast< std::uint8_t* >( item );
+			def        = *reinterpret_cast< std::uint16_t* >( base + o_def );
+
+			auto* vec       = base + o_attr_list + o_attr_vector;
+			const int size  = *reinterpret_cast< int* >( vec );
+			auto* const mem = *reinterpret_cast< std::uint8_t** >( vec + 8 );
+			if ( size <= 0 || size > 64 || !valid_ptr( mem ) )
+				return false;
+
+			for ( int i = 0; i < size; i++ ) {
+				auto* entry = mem + i * k_attr_size;
+				if ( *reinterpret_cast< std::uint16_t* >( entry + o_attr_def ) == 6 ) {
+					kit = static_cast< int >( *reinterpret_cast< float* >( entry + o_attr_value ) );
+					return true;
+				}
+			}
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+		}
+		return false;
+	}
+
+	bool match_rule( void* item, rule_t& out, std::uint16_t& def, int& kit )
+	{
+		if ( !valid_ptr( item ) || !item_def_kit( item, def, kit ) || kit <= 0 )
+			return false;
+
+		const std::lock_guard lock( g_rules_mutex );
+		for ( const auto& rule : g_rules ) {
+			if ( rule.m_kit == kit && ( rule.m_def == def || ( rule.m_def == n_skins_paint::k_any_knife && n_skins_econ::is_knife_def( def ) ) ) ) {
+				out = rule;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool is_seed_var( const void* var )
+	{
+		__try {
+			const char* name = *static_cast< const char* const* >( var );
+			return valid_ptr( name ) && std::strcmp( name, "g_nRandomSeed" ) == 0;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+
+	using add_fn = void( __fastcall* )( void*, void* );
+	add_fn o_add = nullptr;
+
+	// AddToTail moves the element ( name CUtlString ownership goes to the vector, tier0 heap ), source is never destructed
+	void append_color( void* vector, int index, std::uint32_t color )
+	{
+		char* name = static_cast< char* >( s_alloc( 16 ) );
+		if ( !name )
+			return;
+		std::memcpy( name, "g_vColor0", 10 );
+		name[ 8 ] = static_cast< char >( '0' + index );
+
+		alignas( 16 ) std::uint8_t entry[ k_loose_var_size ]{ };
+		*reinterpret_cast< char** >( entry )                       = name;
+		*reinterpret_cast< int* >( entry + o_var_type )             = k_loose_color4;
+		*reinterpret_cast< std::uint32_t* >( entry + o_var_color ) = color;
+		o_add( vector, entry );
+	}
+
+	void __fastcall hk_add( void* vector, void* var )
+	{
+		const bool ours = !g_ctx.m_unloading && g_build_thread.load( ) == GetCurrentThreadId( ) && is_seed_var( var );
+		o_add( vector, var );
+		if ( !ours )
+			return;
+
+		for ( int i = 0; i < 4; i++ )
+			append_color( vector, i, g_build_colors[ i ] );
+		g_build_appended++;
+	}
+
+	// C_EconItemView* item, owner entity, ... ( 8 args: callers write [rsp+0x20..0x38], callee reads [rbp+0x590..0x5a8] )
+	using build_fn = void( __fastcall* )( void*, void*, void*, int, bool, bool, void*, bool );
+	build_fn o_build = nullptr;
+
+	void __fastcall hk_build( void* item, void* owner, void* a3, int a4, bool a5, bool a6, void* a7, bool a8 )
+	{
+		rule_t rule{ };
+		std::uint16_t def = 0;
+		int kit           = 0;
+		if ( g_ctx.m_unloading || !match_rule( item, rule, def, kit ) ) {
+			o_build( item, owner, a3, a4, a5, a6, a7, a8 );
+			return;
+		}
+
+		unsigned long expected = 0;
+		if ( !g_build_thread.compare_exchange_strong( expected, GetCurrentThreadId( ) ) ) {
+			if ( g_log_left-- > 0 )
+				MESSAGE_INFO( "[f_skins] paint build def %u kit %d skipped: other build in progress", def, kit );
+			o_build( item, owner, a3, a4, a5, a6, a7, a8 );
+			return;
+		}
+
+		std::memcpy( g_build_colors, rule.m_colors, sizeof( g_build_colors ) );
+		g_build_appended = 0;
+		o_build( item, owner, a3, a4, a5, a6, a7, a8 );
+		const int appended = g_build_appended;
+		g_build_thread     = 0;
+
+		if ( g_log_left-- > 0 )
+			MESSAGE_INFO( "[f_skins] paint build item %p def %u kit %d: g_vColor0-3 appended %d time(s) ( 0 = seed var not seen, colours not applied )",
+			              item, def, kit, appended );
+	}
+}
+
+bool n_skins_paint::setup( )
+{
+	const auto get = []( const char* cls, const char* name, std::uint32_t& out ) {
+		out = SchemaManager::GetOffset( cls, name );
+		if ( !out )
+			MESSAGE_ERROR( "[f_skins] schema %s::%s missing", cls, name );
+		return out != 0;
+	};
+
+	bool ok = get( "CompositeMaterialInputLooseVariable_t", "m_nVariableType", o_var_type );
+	ok &= get( "CompositeMaterialInputLooseVariable_t", "m_cValueColor4", o_var_color );
+	ok &= get( "C_EconItemView", "m_iItemDefinitionIndex", o_def );
+	ok &= get( "C_EconItemView", "m_AttributeList", o_attr_list );
+	ok &= get( "CAttributeList", "m_Attributes", o_attr_vector );
+	ok &= get( "CEconItemAttribute", "m_iAttributeDefinitionIndex", o_attr_def );
+	ok &= get( "CEconItemAttribute", "m_flValue", o_attr_value );
+
+	if ( const HMODULE tier0 = GetModuleHandleA( "tier0.dll" ) )
+		s_alloc = reinterpret_cast< alloc_fn >( GetProcAddress( tier0, "MemAlloc_AllocFunc" ) );
+
+	// layout the hooks rely on ( client 1.42 static schema: type +0x40, color4 +0x8c )
+	if ( !ok || !s_alloc || o_var_type != 0x40 || o_var_color != 0x8C ) {
+		MESSAGE_ERROR( "[f_skins] custom paint colours off: loose variable layout changed ( type +0x%x color4 +0x%x )", o_var_type, o_var_color );
+		return false;
+	}
+
+	ok = HooksManager::CreateHook( "CompositeMaterialInput_AddToTail", "client.dll",
+	                               "48 89 6C 24 18 48 89 7C 24 20 41 56 48 83 EC 20 48 63 29 4C 8B F2 48 8B F9 3B 69 10 0F 85 ? ? ? ? F7 41 14 00 00 00 40 0F "
+	                               "85 ? ? ? ? 8B 49 10 48 89 5C 24 30 48 89 74 24 38 81 F9 FE FF FF 7F 7E 0B BA 01 00 00 00 FF 15 ? ? ? ? 8B 4F 10 41 B9 88 "
+	                               "02 00 00",
+	                               false, &o_add, reinterpret_cast< void* >( hk_add ) );
+	ok = ok && HooksManager::CreateHook( "BuildModernWeaponSkinMaterial", "client.dll", "48 85 C9 0F 84 ? ? ? ? 48 8B C4 48 89 50 10", false, &o_build,
+	                                     reinterpret_cast< void* >( hk_build ) );
+	return ok;
+}
+
+void n_skins_paint::publish( const std::vector< rule_t >& rules )
+{
+	const std::lock_guard lock( g_rules_mutex );
+	if ( rules == g_rules )
+		return;
+
+	g_rules = rules;
+	g_log_left = 64;
+
+	// colour picker drags change the rules every frame
+	static unsigned long long next_log = 0;
+	if ( GetTickCount64( ) < next_log )
+		return;
+	next_log = GetTickCount64( ) + 1000;
+	for ( const auto& rule : g_rules )
+		MESSAGE_INFO( "[f_skins] paint rule def %u kit %d colours %08x %08x %08x %08x", rule.m_def, rule.m_kit, rule.m_colors[ 0 ], rule.m_colors[ 1 ],
+		              rule.m_colors[ 2 ], rule.m_colors[ 3 ] );
+}
+
+// colours of the kit's paint vmat ( gen_kit_colors.py ); weapon kits only, glove palettes are not in the table
+bool n_skins::get_actual_colors( int paint_kit, paint_colors_t& out )
+{
+	const auto it = std::lower_bound( std::begin( k_kit_colors ), std::end( k_kit_colors ), paint_kit,
+	                                  []( const kit_colors_t& row, int key ) { return row.m_id < key; } );
+	if ( it == std::end( k_kit_colors ) || it->m_id != paint_kit )
+		return false;
+
+	out = { };
+	for ( int i = 0; i < 4; i++ )
+		for ( int c = 0; c < 3; c++ )
+			out.m_rgb[ i ][ c ] = static_cast< float >( it->m_rgb[ i * 3 + c ] );
+	return true;
+}
+
+// cs2 stickers are compiled resources ( "stickers/%s.vmat" ): no runtime image -> sticker path, the picked sticker stays on
+std::string n_sticker_import::status( const std::string& path )
+{
+	if ( path.empty( ) )
+		return { };
+
+	std::error_code ec{ };
+	if ( !std::filesystem::exists( std::filesystem::path( path ), ec ) )
+		return "file not found";
+	return "not supported on cs2, picked sticker used";
+}
