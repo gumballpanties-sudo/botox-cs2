@@ -5,6 +5,7 @@
 #include "../../../valve/interfaces/global_vars.h"
 #include "../../../valve/functions/entity_system.h"
 
+#include "start_cache.h"
 #include <cmath>
 #include <cstring>
 
@@ -215,42 +216,16 @@ namespace
 			std::memcpy(block.Data.data(), block.At, block.Data.size() * 8);
 		}
 
-		// FUN_18078a560
 		static bool IsPointer(uint64_t value)
 		{
-			const uint64_t high = value >> 32;
-			return high >= 0x10 && high <= 0x7fff;
+			return start_cache::IsPointer(value);
 		}
 
-		// FUN_180789da0: 8 bytes at a time, never a pointer and never the 3 values after one. The services own vectors (the
-		// geometry query at +0x288): a trial can grow them, and the pointer from before it is freed memory then (2026-11-24
-		// 15:58: the whole block written back, the game's heap was broken two trials later).
+		// The services own vectors (the geometry query at +0x288): a trial can grow them, and the pointer from before it is
+		// freed memory then (2026-11-24 15:58: the whole block written back, the game's heap was broken two trials later).
 		static void RestoreBlock(const Block& block)
 		{
-			int skip = 0;
-			const size_t count = block.Data.size();
-			for (size_t i = 0; i < count; ++i)
-			{
-				const uint64_t saved = block.Data[i];
-				const uint64_t current = block.At[i];
-				if (IsPointer(saved) || IsPointer(current))
-				{
-					skip = block.PointersOnly ? 0 : 3;
-					continue;
-				}
-
-				if (skip)
-				{
-					--skip;
-					continue;
-				}
-
-				if (i * 8 < block.SkipTo && i * 8 + 8 > block.SkipFrom)
-					continue;
-
-				if (saved != current)
-					block.At[i] = saved;
-			}
+			start_cache::Write(block.At, block.Data.data(), block.Data.size(), block.SkipFrom, block.SkipTo, block.PointersOnly);
 		}
 
 		// FUN_180787a90: the blocks first, then the fields, each the newest first
@@ -267,6 +242,107 @@ namespace
 			}
 		}
 	};
+
+	// Online 1 cmd in 10 starts 9-11 unpredicted cmds back (19:05 log, ping 70) and every trial re-ran them first: 12x the cost,
+	// eb took 32 ms on one. The first trial's state after them is kept; a later trial of the same cmd whose saved bytes are the
+	// same writes it back instead. The tested command's own entries (the caller's input) are never written.
+	struct StartCache
+	{
+		struct Shape
+		{
+			uint64_t* At;
+			size_t Size, SkipFrom, SkipTo;
+			bool PointersOnly;
+		};
+
+		bool Valid = false;
+		uint32_t Command = 0, First = 0, Count = 0;
+		size_t CmdFrom = 0, CmdTo = 0;
+		std::vector<Saved> Entries;
+		std::vector<uint8_t> Live, Start;
+		std::vector<Shape> Shapes;
+		std::vector<std::vector<uint64_t>> LiveBlocks, StartBlocks;
+		uint32_t Hits = 0, Misses = 0;
+
+		bool Matches(const Snapshot& s, uint32_t command, uint32_t first, uint32_t count, size_t cmdFrom, size_t cmdTo) const
+		{
+			if (!Valid || command != Command || first != First || count != Count || cmdFrom != CmdFrom || cmdTo != CmdTo ||
+				s.Entries.size() != Entries.size() || s.Data.size() != Live.size() || s.BlockCount != Shapes.size())
+				return false;
+			for (size_t i = 0; i < Entries.size(); ++i)
+			{
+				const Saved& now = s.Entries[i];
+				const Saved& was = Entries[i];
+				if (now.At != was.At || now.Size != was.Size || now.Data != was.Data)
+					return false;
+				if ((i < cmdFrom || i >= cmdTo) && std::memcmp(s.Data.data() + now.Data, Live.data() + was.Data, now.Size))
+					return false;
+			}
+			for (size_t i = 0; i < Shapes.size(); ++i)
+			{
+				const Block& block = s.Blocks[i];
+				const Shape& shape = Shapes[i];
+				if (block.At != shape.At || block.Data.size() != shape.Size || block.SkipFrom != shape.SkipFrom || block.SkipTo != shape.SkipTo ||
+					block.PointersOnly != shape.PointersOnly ||
+					!start_cache::Same(block.Data.data(), LiveBlocks[i].data(), shape.Size, shape.SkipFrom, shape.SkipTo, shape.PointersOnly))
+					return false;
+			}
+			return true;
+		}
+
+		// after the replayed commands, before the tested one's first tick
+		void Capture(const Snapshot& s, uint32_t command, uint32_t first, uint32_t count, size_t cmdFrom, size_t cmdTo)
+		{
+			Valid = true;
+			Command = command;
+			First = first;
+			Count = count;
+			CmdFrom = cmdFrom;
+			CmdTo = cmdTo;
+			Entries = s.Entries;
+			Live = s.Data;
+			Start.resize(Live.size());
+			for (const Saved& e : Entries)
+				std::memcpy(Start.data() + e.Data, e.At, e.Size);
+			Shapes.clear();
+			LiveBlocks.resize(s.BlockCount);
+			StartBlocks.resize(s.BlockCount);
+			for (size_t i = 0; i < s.BlockCount; ++i)
+			{
+				const Block& block = s.Blocks[i];
+				Shapes.push_back({ block.At, block.Data.size(), block.SkipFrom, block.SkipTo, block.PointersOnly });
+				LiveBlocks[i] = block.Data;
+				StartBlocks[i].assign(block.At, block.At + block.Data.size());
+			}
+		}
+
+		// the restore's order (blocks, then fields); a pointer the replay changed in a field stays as it is now
+		void Apply() const
+		{
+			for (size_t i = 0; i < Shapes.size(); ++i)
+				start_cache::Write(Shapes[i].At, StartBlocks[i].data(), Shapes[i].Size, Shapes[i].SkipFrom, Shapes[i].SkipTo, Shapes[i].PointersOnly);
+			for (size_t i = 0; i < Entries.size(); ++i)
+			{
+				if (i >= CmdFrom && i < CmdTo)
+					continue;
+				const Saved& e = Entries[i];
+				for (uint32_t k = 0; k < e.Size; k += 8)
+				{
+					const uint32_t n = (std::min)(8u, e.Size - k);
+					const uint8_t* from = Start.data() + e.Data + k;
+					if (n == 8)
+					{
+						uint64_t want = 0, now = 0;
+						std::memcpy(&want, from, 8);
+						std::memcpy(&now, e.At + k, 8);
+						if (want != now && (start_cache::IsPointer(want) || start_cache::IsPointer(now)))
+							continue;
+					}
+					std::memcpy(e.At + k, from, n);
+				}
+			}
+		}
+	} TrialStart[2]; // [0] trials, [1] the command start's replay
 
 	// fields saved with a plain size, by the object they are in
 	enum class Base { Pawn, Services, WeaponServices, Weapon, AimPunch, Camera, SceneNode };
@@ -931,7 +1007,9 @@ namespace
 		snapshot.Save(objects.Services + 0x198, 8);
 
 		// the command, and those before it
+		const size_t cmdFrom = snapshot.Entries.size();
 		SaveCommand(snapshot, pCommand);
+		const size_t cmdTo = snapshot.Entries.size();
 		for (const CUserCmd* pBefore : before)
 		{
 			if (pBefore && pBefore != pCommand)
@@ -1015,6 +1093,15 @@ namespace
 			}
 		}
 
+		// no shots from trials: replay goes through the game's PlayerRunCommand (weapon fire, sound, tracers) with first time
+		// predicted still set, so every ps / hs / rb / eb search in air re-fired a held attack. Timers are in the snapshot.
+		if (const uint32_t next = TRIAL_OFFSET("CCSPlayer_WeaponServices", "m_flNextAttack"))
+			At<float>(objects.WeaponServices, next) = 1e9f;
+		if (const uint32_t primary = TRIAL_OFFSET("C_BasePlayerWeapon", "m_nNextPrimaryAttackTick"))
+			At<int>(objects.Weapon, primary) = 0x3fffffff;
+		if (const uint32_t secondary = TRIAL_OFFSET("C_BasePlayerWeapon", "m_nNextSecondaryAttackTick"))
+			At<int>(objects.Weapon, secondary) = 0x3fffffff;
+
 		// ---- the ticks ----
 		InTrial = true;
 		++TrialCount;
@@ -1028,7 +1115,31 @@ namespace
 		int ran = 0;
 		CUserCmd* pCurrent = nullptr;
 
-		for (int i = 0; i < total; ++i)
+		// the replay keeps controller +0x780 too: its own cache
+		StartCache& cache = TrialStart[replay ? 1 : 0];
+		const bool cacheable = beforeCount > 0 && before[0];
+		const uint32_t first = cacheable ? before[0]->CommandNumber : 0;
+		int from = 0;
+		if (cacheable && cache.Matches(snapshot, pCommand->CommandNumber, first, beforeCount, cmdFrom, cmdTo))
+		{
+			cache.Apply();
+			from = ran = beforeCount;
+			++cache.Hits;
+			CurrentIndex = 0;
+			if (onTick && onTick(0))
+				from = total;
+		}
+		// after the last replayed command, before the callback sees it
+		const auto capture = [&](int i)
+			{
+				if (cacheable && from == 0 && i == beforeCount - 1 && ran == beforeCount)
+				{
+					cache.Capture(snapshot, pCommand->CommandNumber, first, beforeCount, cmdFrom, cmdTo);
+					++cache.Misses;
+				}
+			};
+
+		for (int i = from; i < total; ++i)
 		{
 			pCurrent = i < beforeCount ? before[i] : pCommand;
 			if (!pCurrent)
@@ -1060,6 +1171,7 @@ namespace
 				}
 
 				++ran;
+				capture(i);
 				if (onTick && onTick(i - beforeCount + 1))
 					break;
 				continue;
@@ -1088,6 +1200,7 @@ namespace
 				break;
 			}
 			++ran;
+			capture(i);
 
 			if (onTick && onTick(i - beforeCount + 1))
 				break;
@@ -1195,6 +1308,21 @@ namespace RunCommandTrial
 		return true;
 	}
 
+	bool NodeOrigin(C_CSPlayerPawn* pPawn, float out[3])
+	{
+		const Offsets& o = GetOffsets();
+		const uintptr_t node = pPawn && o.SceneNode ? At<uintptr_t>(reinterpret_cast<uintptr_t>(pPawn), o.SceneNode) : 0;
+		if (!node || !o.Origin)
+			return false;
+		const Vector3D origin = At<Vector3D>(node, o.Origin);
+		if (!Finite(origin))
+			return false;
+		out[0] = origin.x;
+		out[1] = origin.y;
+		out[2] = origin.z;
+		return true;
+	}
+
 	int Run(CCSPlayerController* pController, C_CSPlayerPawn* pPawn, CUserCmd* pCommand, const std::vector<CUserCmd*>& before, int ticks,
 		const std::function<bool(int tick)>& onTick, bool game)
 	{
@@ -1208,7 +1336,7 @@ namespace RunCommandTrial
 	}
 
 	// solace capped at 8 (125 ms): high ping killed every trial feature. 64 = 1 s, ring holds 150.
-	// ponytail: each trial replays the gap, add post-replay start snapshot if [prediction] gap max stays high online
+	// the gap is replayed by the first trial of a cmd only, later ones take TrialStart
 	constexpr int64_t MAX_UNPREDICTED = 64;
 	static int64_t LastGap = 0;
 
@@ -1274,9 +1402,11 @@ namespace RunCommandTrial
 				lastLog = now;
 				const uint32_t last = pPawn && GetOffsets().MovementServices && GetOffsets().LastCommandProcessed
 					? At<uint32_t>(At<uintptr_t>(reinterpret_cast<uintptr_t>(pPawn), GetOffsets().MovementServices), GetOffsets().LastCommandProcessed) : 0;
-				MESSAGE_INFO("[prediction] cmd start: now=%u replay=%u (max %u before) no_start=%u replay_fail=%u gap max %u over cap %u | cmd %u last processed %u | sync ok=%u stale=%u skip=%u fault=%u off=%u",
+				MESSAGE_INFO("[prediction] cmd start: now=%u replay=%u (max %u before) no_start=%u replay_fail=%u gap max %u over cap %u | cmd %u last processed %u | sync ok=%u stale=%u skip=%u fault=%u off=%u | replayed starts reused %u, replayed %u (trials) / %u, %u (command starts)",
 					nNow, nReplay, maxBefore, nMiss, nFail, maxGap, nOverCap, pCommand ? pCommand->CommandNumber : 0u, last,
-					nSync[4], nSync[3], nSync[1], nSync[2], nSync[0]);
+					nSync[4], nSync[3], nSync[1], nSync[2], nSync[0], TrialStart[0].Hits, TrialStart[0].Misses, TrialStart[1].Hits, TrialStart[1].Misses);
+				for (StartCache& cache : TrialStart)
+					cache.Hits = cache.Misses = 0;
 				nNow = nReplay = nMiss = nFail = maxBefore = maxGap = nOverCap = 0;
 				std::memset(nSync, 0, sizeof(nSync));
 			};

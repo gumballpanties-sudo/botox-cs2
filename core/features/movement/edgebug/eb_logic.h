@@ -1,7 +1,7 @@
 #pragma once
 
-// botox csgo edgebug.cpp style 0, the parts with no game in them: detection bands, bend cone, autostrafe, plan heading.
-// cs2 = 64 tick only, so csgo's tick scale s is 1 and eb_ticks( n ) is n. tools\eb_check.cpp runs these offline.
+// edgebug style 0, the parts with no game in them: detection bands, bend cone, autostrafe, plan heading.
+// cs2 = 64 tick only, so the tick scale s is 1 and eb_ticks( n ) is n. tools\eb_check.cpp runs these offline.
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +10,7 @@
 #undef min
 #undef max
 
-namespace BotoxEb
+namespace EdgeBugLogic
 {
 	// A candidate at the end of a trial has no next state to prove the bounce.
 	inline bool candidate_has_followup( int tick, int max_ticks )
@@ -38,10 +38,20 @@ namespace BotoxEb
 	{
 		return vz < 1.f - g && vz > -g - std::max( 1.f, vz0 * -0.25f ) && speed > 1.f && speed >= speed0 * 0.5f;
 	}
+	// a run may rise before it falls ( search while rising ); up again after it fell = bounced, over
+	inline bool run_over( bool grounded, float vz, bool& fell )
+	{
+		fell = fell || vz <= 0.f;
+		return grounded || ( vz > 0.f && fell );
+	}
+	// chat / sound: a catch within 16 ticks of head surf / pixelsurf / texturebug owning the move is theirs; our own plan's bug counts
+	inline bool surf_catch_veto( int tick, int surf_tick, int eb_plan_tick )
+	{
+		return tick - surf_tick <= 16 && tick - eb_plan_tick > 3;
+	}
 	constexpr float k_rad2deg = 57.29577951308232f;
-	constexpr float k_deg2rad = 0.017453292519943295f;
 
-	// ---- detection bands ( csgo edgebug.cpp:31-126, verbatim, s = 1 ) ----
+	// ---- detection bands ( s = 1 ) ----
 
 	struct GravBand { float mul, off, fall, tol; };
 	struct AbsBand { float fall, tol; };
@@ -119,7 +129,7 @@ namespace BotoxEb
 	inline constexpr AbsBand k_enhanced_rise[] = { { 30.f, 18.f }, { 45.f, 28.f } };
 
 	// vz0 = vel.z before the sim tick, vz = after, g = half gravity per tick. near_edge / steep_ring / on_slant = the traces,
-	// only asked when the bands already passed ( csgo order: traces per candidate, never per tick )
+	// only asked when the bands already passed ( traces per candidate, never per tick )
 	struct BugTick
 	{
 		float vz0 = 0.f, vz = 0.f, g = 6.25f;
@@ -164,7 +174,7 @@ namespace BotoxEb
 	}
 
 	// ---- bend cone ( CommitStrafe ): cap how far the PATH bends off course_yaw. cs2 keys sit in the wish frame, so the
-	// cone mirrors the frame yaw. left = +1 key left ( csgo side -450 ), fwd = +1 key forward ----
+	// cone mirrors the frame yaw. left = +1 key left ( side -450 ), fwd = +1 key forward ----
 
 	inline float commit_yaw( float wish_yaw, int fwd, int left, float vel_yaw, float course_yaw, bool course_valid, float cap, float speed2d )
 	{
@@ -178,7 +188,7 @@ namespace BotoxEb
 		return wish_yaw;
 	}
 
-	// ---- ApplyAutoStrafe ( csgo edgebug.cpp:433 ): one tick of the flip strafe. side / last_yaw = per run state ----
+	// ---- ApplyAutoStrafe: one tick of the flip strafe. side / last_yaw = per run state ----
 
 	struct StrafeOut
 	{
@@ -203,7 +213,7 @@ namespace BotoxEb
 			if ( vel_delta <= retrack || speed <= 15.f ) {
 				if ( -retrack <= vel_delta || speed <= 15.f ) {
 					out.wish_yaw = view_yaw + side * ideal;
-					out.left     = side > 0.f ? -1 : 1; // csgo side_move = sidespeed * side ( + = right )
+					out.left     = side > 0.f ? -1 : 1; // side_move = sidespeed * side ( + = right )
 				} else {
 					out.wish_yaw = vel_yaw - retrack;
 					out.left     = -1;
@@ -226,7 +236,7 @@ namespace BotoxEb
 		return std::fabs( std::remainder( std::atan2( dy, dx ) * k_rad2deg - aim_yaw, 360.f ) );
 	}
 
-	// csgo is_large_delta: only a near-180 flip counts
+	// large delta: only a near-180 flip counts
 	inline bool large_delta( float y1, float y2 )
 	{
 		float d = std::fabs( y1 - y2 );
@@ -246,7 +256,56 @@ namespace BotoxEb
 		return cut && count > 0 ? ( rot + consumed ) % count : 0;
 	}
 
-	// ---- search budget ( csgo EdgeBugPostPredict:820-836 at 64 tick ): wall clock share of a tick ----
+	// ---- edge skip ----
+
+	// n_edge_skip::perfect_angle: strafe yaw off the velocity that turns hardest. 0 = keys square to it ( cs2 64 tick: aa x max
+	// speed x dt is past the 30 wish cap, so the push is capped and square turns most )
+	inline float es_perfect_angle( float speed2d, float airaccelerate, float air_wish, float friction, float max_speed, float dt )
+	{
+		const float diff = air_wish - airaccelerate * friction * max_speed * dt;
+		if ( diff <= 0.f || speed2d == 0.f )
+			return 0.f;
+		return std::fabs( 90.f - std::acos( std::clamp( diff / speed2d, -1.f, 1.f ) ) * k_rad2deg );
+	}
+	// walked off: 1..6 cmds after the last walk tick ( 6 ticks, s = 1 )
+	inline bool es_walk_off( bool had_ground, int air )
+	{
+		return had_ground && air >= 1 && air <= 6;
+	}
+	// the path turned past the cone off its starting course
+	inline bool es_bent( float vel_yaw, float course_yaw, float speed2d, float max_bend )
+	{
+		return max_bend < 180.f && speed2d > 1.f && std::fabs( std::remainder( vel_yaw - course_yaw, 360.f ) ) > max_bend;
+	}
+	// a duck lifts the feet 9u: falling with lifted feet under the lip band = can never land on it
+	inline bool es_below_lip( float z, float vz, float ground_z )
+	{
+		return z + 9.f < ground_z - 2.f && vz <= 0.f;
+	}
+	// may_land's first test: lifted feet + this tick's rise still reach the band
+	inline bool es_band_reachable( float z, float vz, float ground_z, float dt )
+	{
+		return z + 9.f + std::max( vz, 0.f ) * dt >= ground_z - 2.f;
+	}
+	inline bool es_on_lip( float z, float ground_z )
+	{
+		return z >= ground_z - 2.f;
+	}
+	// lock amount: full = strength, smooth = ramps over the plan ( type 0 )
+	inline float es_lock_amount( float strength01, int type, int hit, int last )
+	{
+		const float ramp = type == 0 ? std::clamp( static_cast< float >( hit + 1 ) / static_cast< float >( last + 1 ), 0.f, 1.f ) : 1.f;
+		return std::clamp( strength01, 0.f, 1.f ) * ramp;
+	}
+
+	// ---- search budget ( at 64 tick ): wall clock share of a tick ----
+
+	// share of a tick the cmd clock gives the search: 0.3 up to effort 1, effort scales it to 0.9 ( log 12-06: slider at 3x was a
+	// no-op past ~0.7x ). catch_up = cmds back to back ( game behind ): base share, or the search itself keeps it behind
+	inline double cmd_cap_share( float effort, bool catch_up )
+	{
+		return 0.3 * ( catch_up ? 1.0 : std::clamp( static_cast< double >( effort ), 1.0, 3.0 ) );
+	}
 
 	struct BudgetAsk
 	{

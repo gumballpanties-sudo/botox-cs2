@@ -1,9 +1,13 @@
 #include "world_internal.h"
+#include "precip_vpcf.h"
 #include "../../menu/particle_shapes.h"
 #include "../materials/materials.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <random>
 #include <vector>
@@ -15,16 +19,69 @@
    draws the projected snapshot */
 namespace
 {
-	constexpr const char* k_game_effects[ 4 ] = { "particles/rain_fx/rain.vpcf", "particles/rain_fx/ash.vpcf", "particles/rain_fx/rain_storm.vpcf",
-		                                          "particles/rain_fx/snow.vpcf" };
+	enum e_type : int { type_rain = 0, type_ash, type_storm, type_snow, type_clipart, type_embers, type_stars, type_max };
+
+	constexpr const char* k_game_effects[ type_max ] = { "particles/rain_fx/rain.vpcf",
+		                                                 "particles/rain_fx/ash.vpcf",
+		                                                 "particles/rain_fx/rain_storm.vpcf",
+		                                                 "particles/botox/falling_snow1.vpcf",
+		                                                 nullptr,
+		                                                 "particles/botox/falling_ember1.vpcf",
+		                                                 "particles/botox/nomove_stars.vpcf" };
+
+	/* stock rain_fx/snow.vpcf never drew ( 12-06 log: created + cp 2 bound, nothing on screen ): snow = murky falling_snow1 */
+	bool is_murky( const int type ) { return type == type_snow || type == type_embers || type == type_stars; }
 
 	struct game_precip_t {
 		int m_effect = -1, m_type = -1;
 		float m_retry = 0.f;
-		bool m_logged[ 4 ]{ };
+		bool m_logged[ type_max ]{ };
 		C_BaseEntity* m_bound = nullptr;
 		int m_bind_tries = 0;
+		int m_written = 0; // murky vpcf_c on disk: 0 unchecked, 1 ok, -1 failed
 	} g_game{ };
+
+	/* loose files under game\csgo load like the custom skybox vtex_c ( Game csgo search path ) */
+	bool write_murky_vpcf( )
+	{
+		if ( g_game.m_written )
+			return g_game.m_written > 0;
+		char path[ MAX_PATH ]{ };
+		const HMODULE client = GetModuleHandleA( "client.dll" );
+		if ( !client || !GetModuleFileNameA( client, path, MAX_PATH ) ) {
+			g_game.m_written = -1;
+			return false;
+		}
+		/* game\csgo\bin\win64\client.dll -> game\csgo */
+		const std::filesystem::path dir = std::filesystem::path( path ).parent_path( ).parent_path( ).parent_path( );
+		std::error_code error;
+		const struct {
+			const char* m_name;
+			const unsigned char* m_data;
+			std::size_t m_size;
+		} files[] = { { "particles/botox/falling_ember1.vpcf_c", n_precip_vpcf::k_embers, sizeof( n_precip_vpcf::k_embers ) },
+			          { "particles/botox/nomove_stars.vpcf_c", n_precip_vpcf::k_stars, sizeof( n_precip_vpcf::k_stars ) },
+			          { "particles/botox/falling_snow1.vpcf_c", n_precip_vpcf::k_snow, sizeof( n_precip_vpcf::k_snow ) },
+			          { "materials/particles/environment/snow_1.vtex_c", n_precip_vpcf::k_snow_tex, sizeof( n_precip_vpcf::k_snow_tex ) } };
+		bool ok = true;
+		for ( const auto& file : files ) {
+			const std::filesystem::path target = dir / file.m_name;
+			std::filesystem::create_directories( target.parent_path( ), error );
+			if ( std::filesystem::file_size( target, error ) == file.m_size && !error ) {
+				std::ifstream in( target, std::ios::binary );
+				std::vector< char > disk( file.m_size );
+				if ( in.read( disk.data( ), static_cast< std::streamsize >( file.m_size ) ) && !std::memcmp( disk.data( ), file.m_data, file.m_size ) )
+					continue;
+			}
+			std::ofstream out( target, std::ios::binary | std::ios::trunc );
+			out.write( reinterpret_cast< const char* >( file.m_data ), static_cast< std::streamsize >( file.m_size ) );
+			out.close( );
+			ok = ok && out.good( );
+		}
+		g_game.m_written = ok ? 1 : -1;
+		MESSAGE_INFO( "[f_world] precipitation murky vpcf_c -> %s %s", dir.string( ).c_str( ), ok ? "ok" : "WRITE FAILED" );
+		return ok;
+	}
 
 	void game_stop( )
 	{
@@ -45,14 +102,22 @@ namespace
 			g_game.m_type  = type;
 			g_game.m_retry = 0.f;
 		}
-		const float now = n_world::now( );
-		if ( g_game.m_effect == -1 && now >= g_game.m_retry ) {
+		const bool murky = is_murky( type );
+		const float now  = n_world::now( );
+		if ( g_game.m_effect == -1 && now >= g_game.m_retry && ( !murky || write_murky_vpcf( ) ) ) {
 			g_game.m_effect = n_materials::particle_create( k_game_effects[ type ] );
 			g_game.m_retry  = now + 1.f;
 			if ( !g_game.m_logged[ type ] ) {
 				g_game.m_logged[ type ] = true;
 				MESSAGE_INFO( "[f_world] precipitation %s -> effect %d", k_game_effects[ type ], g_game.m_effect );
 			}
+		}
+		/* murky: cp 0 = feet, cp 2 = ( density, 0, 0 ) */
+		if ( murky ) {
+			CGameSceneNode* const node = pawn->GetSceneNode( );
+			n_materials::particle_point( g_game.m_effect, 0, node ? node->GetAbsOrigin( ) : eye );
+			n_materials::particle_point( g_game.m_effect, 2, Vector3D( std::clamp( GET_VARIABLE( g_variables.m_precipitation_density, float ), 0.f, 200.f ), 0.f, 0.f ) );
+			return;
 		}
 		/* which point the sphere emitter reads is inside the compiled vpcf ( ints, not traced ): both early points sit on the eye */
 		n_materials::particle_point( g_game.m_effect, 0, eye );
@@ -75,7 +140,6 @@ namespace
 	constexpr float k_tau     = 6.2831853f;
 	constexpr std::uint64_t k_world_mask = CONTENTS_SOLID | CONTENTS_WINDOW | CONTENTS_WORLD_GEOMETRY;
 
-	enum e_type : int { type_rain = 0, type_ash, type_storm, type_snow, type_clipart };
 	enum e_kind : int { kind_disc = 0, kind_glow, kind_shape, kind_plane };
 
 	struct flake_t {
@@ -92,6 +156,7 @@ namespace
 
 	struct clipart_stats_t {
 		float m_up = 0.f, m_gap = 0.f, m_next_log = 0.f;
+		int m_behind = 0, m_unseen = 0, m_faded = 0, m_offscreen = 0, m_tiny = 0;
 	} g_stats{ };
 
 	constexpr int k_vis_traces = 160;
@@ -210,7 +275,7 @@ void n_world::precip_paint( )
 	const int type       = GET_VARIABLE( g_variables.m_precipitation_type, int );
 	C_CSPlayerPawn* pawn = local_pawn( );
 	if ( !GET_VARIABLE( g_variables.m_precipitation, bool ) || !pawn || !Interfaces::pCSGOInput || !ImGui::GetCurrentContext( ) || type < 0 ||
-	     type > type_clipart ) {
+	     type >= type_max ) {
 		if ( !g_flakes.empty( ) || g_type != -1 )
 			reset( );
 		g_type = -1;
@@ -301,8 +366,10 @@ void n_world::precip_paint( )
 		kept          = f;
 
 		const Vector3D rel = at - eye;
-		if ( dot( rel, fwd ) < -0.5f * rel.Length( ) - s * 2.8f )
+		if ( dot( rel, fwd ) < -0.5f * rel.Length( ) - s * 2.8f ) {
+			g_stats.m_behind++;
 			continue;
+		}
 
 		/* ponytail: fixed trace budget a frame, so huge densities re-check slower ( stale up to density / budget frames ) */
 		if ( kept.m_next_check <= g_frame && traces < k_vis_traces ) {
@@ -318,8 +385,10 @@ void n_world::precip_paint( )
 		float alpha = kept.m_vis * ( std::min )( f.m_shown / k_fade_in, 1.f ) * std::clamp( ( radius - dist ) / ( radius * 0.15f ), 0.f, 1.f );
 		if ( landed )
 			alpha *= f.m_life > f.m_fall ? 1.f - ( f.m_age - f.m_fall ) / ( f.m_life - f.m_fall ) : 0.f;
-		if ( alpha <= 0.01f )
+		if ( alpha <= 0.01f ) {
+			( kept.m_vis <= 0.f ? g_stats.m_unseen : g_stats.m_faded )++;
 			continue;
+		}
 
 		c_color color = picked;
 		if ( color_mode ) {
@@ -329,12 +398,16 @@ void n_world::precip_paint( )
 		}
 
 		Vector2D c{ };
-		if ( !Math::WorldToScreen( at, c ) )
+		if ( !Math::WorldToScreen( at, c ) ) {
+			g_stats.m_offscreen++;
 			continue;
+		}
 
 		const float r = screen_radius( at, c, s );
-		if ( r < 0.2f )
+		if ( r < 0.2f ) {
+			g_stats.m_tiny++;
 			continue;
+		}
 
 		const c_color* glow = glow_mode == 1 ? &color : glow_mode == 2 ? &glow_color : nullptr;
 		if ( glow )
@@ -379,8 +452,10 @@ void n_world::precip_paint( )
 
 	if ( now >= g_stats.m_next_log ) {
 		g_stats.m_next_log = now + 5.f;
-		MESSAGE_INFO( "[f_world] clipart flakes %d / %d, draws %d, fails %d, last up %.0f gap %.0f", static_cast< int >( g_flakes.size( ) ), target,
-		              static_cast< int >( g_build.size( ) ), g_fails, g_stats.m_up, g_stats.m_gap );
+		MESSAGE_INFO( "[f_world] clipart flakes %d / %d, draws %d, fails %d, last up %.0f gap %.0f | 5 s drops: behind %d unseen %d faded %d offscreen %d tiny %d",
+		              static_cast< int >( g_flakes.size( ) ), target, static_cast< int >( g_build.size( ) ), g_fails, g_stats.m_up, g_stats.m_gap, g_stats.m_behind,
+		              g_stats.m_unseen, g_stats.m_faded, g_stats.m_offscreen, g_stats.m_tiny );
+		g_stats.m_behind = g_stats.m_unseen = g_stats.m_faded = g_stats.m_offscreen = g_stats.m_tiny = 0;
 	}
 
 	std::lock_guard lock( g_draw_mutex );
@@ -424,3 +499,6 @@ void n_world::precip_render( ImDrawList* list )
 }
 
 void n_world::precip_reset( ) { reset( ); }
+
+/* the round restart drops client particles: the next paint creates the effect again */
+void n_world::precip_round_start( ) { game_stop( ); }

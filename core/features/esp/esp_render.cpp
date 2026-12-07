@@ -150,6 +150,8 @@ ImFont* n_esp::resolve_font( const int font_slot )
 	case esp_font_icon:
 		return g_render.m_fonts[ e_font_names::font_name_icon_12 ] ? g_render.m_fonts[ e_font_names::font_name_icon_12 ] : ImGui::GetFont( );
 	default:
+		if ( g_render.m_custom_fonts[ e_custom_font_names::custom_font_name_esp ] )
+			return g_render.m_custom_fonts[ e_custom_font_names::custom_font_name_esp ];
 		return g_render.m_fonts[ e_font_names::font_name_verdana_11 ] ? g_render.m_fonts[ e_font_names::font_name_verdana_11 ] : ImGui::GetFont( );
 	}
 }
@@ -751,6 +753,9 @@ void n_esp::render_commands( ImDrawList* list, const std::vector< esp_draw_cmd_t
 			list->AddText( font, size, cmd.p1, cmd.col1, cmd.str.c_str( ) );
 			break;
 		}
+		case e_cmd_type::inner_glow:
+			render_inner_glow( list, cmd );
+			break;
 		}
 	}
 }

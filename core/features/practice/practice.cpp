@@ -1,5 +1,5 @@
 #include "practice.h"
-#include "../movement/f_move_compat.h"
+#include "../movement/shared/f_move_compat.h"
 
 #include <algorithm>
 #include <cfloat>

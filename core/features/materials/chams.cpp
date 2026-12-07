@@ -18,21 +18,45 @@ namespace
 		kind_enemy,
 		kind_arms,
 		kind_weapon,
-		kind_preview_occ, // menu esp preview twin right of the split: an enemy behind a wall
+		kind_preview_occ,    // menu esp preview twin right of the split: an enemy behind a wall
+		kind_preview_hidden, // the twin's weapon: never drawn
 		kind_max
 	};
 
+	/* menu id = 1 + style, 0 = original ( menu_esp_materials.h material_names order ) */
 	enum e_chams_mat_style : int {
-		mat_style_flat = 0,
-		mat_style_shaded,
-		mat_style_wireframe,
-		mat_style_glow,
+		mat_style_wireframe = 0,
+		mat_style_liquid,
 		mat_style_metallic,
-		mat_style_gloss,
+		mat_style_matte,
+		mat_style_flat,
+		mat_style_bloom,
+		mat_style_outlines,
+		mat_style_glow,
+		mat_style_electric,
+		mat_style_distortion,
+		mat_style_hologram,
+		mat_style_pearl,
+		/* botox tf2 fx_cham_ps looks redone as stock cs2 vmats */
+		mat_style_shaded,
+		mat_style_pearlescent,
+		mat_style_ambient,
 		mat_style_gold,
 		mat_style_damascus,
 		mat_style_crystal,
 		mat_style_wet,
+		mat_style_fresnel,
+		mat_style_lava,
+		mat_style_bubble,
+		mat_style_neon,
+		mat_style_network,
+		mat_style_soap,
+		mat_style_aurora,
+		mat_style_aquarium,
+		mat_style_sky,
+		mat_style_grid,
+		mat_style_latex,
+		mat_style_xray,
 		mat_style_max
 	};
 
@@ -45,7 +69,9 @@ namespace
 	};
 
 	/* names never reused: a reinject without game restart gets the old material back from CreateMaterial */
-	constexpr const char* k_style_names[ mat_style_max ]  = { "flat", "shaded", "wire", "glow", "metallic", "gloss", "gold", "damascus", "crystal", "wet" };
+	constexpr const char* k_style_names[ mat_style_max ]  = { "wire2", "liquid", "metallic", "matte", "flat", "bloom", "outlines", "glow", "electric", "distortion", "hologram", "pearl",
+	                                                          "shaded", "pearlescent", "ambient", "gold", "damascus", "crystal", "wet", "fresnel", "lava",
+	                                                          "bubble", "neon", "network", "soap", "aurora", "aquarium", "sky", "grid", "latex", "xray" };
 	constexpr const char* k_variant_names[ variant_max ] = { "op", "tr", "xqz" };
 
 	struct layer_t {
@@ -80,6 +106,7 @@ namespace
 		std::atomic< int > m_weapon_index[ k_max_weapons ]{ };
 		std::atomic< int > m_preview_vis{ 0 };
 		std::atomic< int > m_preview_occ{ 0 };
+		std::atomic< int > m_preview_hidden[ 4 ]{ }; // twin's weapon etc: behind a wall, not chams'd = not seen
 
 		std::atomic< int > m_drawn[ kind_max ]{ };
 	};
@@ -87,91 +114,978 @@ namespace
 	shared_t g_chams{ };
 	bool g_mats_created = false;
 
-	/* textures all checked in pak01 12-05. old primary_white_color_tga_21186c76 / default_normal_tga_7652cb are gone = error checker */
-	constexpr char k_white[]         = "materials/default/default_mask_tga_fde710a5.vtex";                   // sheen g_tColor, loads
-	constexpr char k_normal[]        = "materials/default/default_normal_tga_f93ac262.vtex";                 // most used default normal
-	constexpr char k_chrome_normal[] = "materials/dev/metalness_test_vmat_g_tnormal_a1e47e21.vtex";          // metalness_test.vmat, roughness 0
-	constexpr char k_damascus[]      = "materials/models/weapons/customization/paints/antiqued/damascus_psd_cf544394.vtex";
+	/* textures all checked in pak01 12-06. velocity's primary_white_color_tga_21186c76 / default_normal_tga_7652cb are gone = error checker,
+	   swapped for k_white / k_normal */
+	constexpr char k_white[]  = "materials/default/default_mask_tga_fde710a5.vtex";
+	constexpr char k_normal[] = "materials/default/default_normal_tga_f93ac262.vtex";
+	constexpr char k_mask[]   = "materials/default/default_mask_tga_344101f8.vtex";
+	constexpr char k_waves[]  = "materials/dev/water_waves.vtex";
+	constexpr char k_cracks[] = "materials/particle/electrical/electrical_cracks.vtex";
 
 	constexpr char k_kv3_header[] =
 		"<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->\n{\n";
 
-	/* botox csgo chams.h materials in cs2 shaders. combos / params checked against shaders_pc_dir.vpk features 12-05: csgo_unlitgeneric
-	   has no F_WIREFRAME, csgo_effects no F_TRANSLUCENT, none has F_DISABLE_Z_WRITE; F_PAINT_VERTEX_COLORS = vertex paint stream
-	   ( world meshes only ), on models it blacks csgo_complex out */
+	/* velocity systems/impl/materials.cpp, verbatim but textures */
+	constexpr char k_kv_electric[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+		format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+
+			F_SELF_ILLUM = 1
+			F_RENDER_BACKFACES = 1
+			F_TRANSLUCENT = 1
+
+			g_vColorTint = [0.0, 0.0, 0.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 0.8
+
+			g_flSelfIllumBrightness = 3.0
+			g_flSelfIllumScale = 1.5
+			g_vSelfIllumTint = [0.4, 0.7, 1.0]
+			g_flSelfIllumAlbedoFactor = 0.3
+			g_vSelfIllumScrollSpeed = [0.15, 0.1]
+
+			g_vTexCoordScrollSpeed = [0.03, 0.02]
+			g_vTexCoordScale = [2.0, 2.0]
+
+			g_bFogEnabled = 0
+
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tSelfIllumMask = resource:"materials/particle/electrical/electrical_cracks.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	constexpr char k_kv_liquid[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+			shader = "csgo_complex.vfx"
+
+			F_SELF_ILLUM = 1
+			F_RENDER_BACKFACES = 1
+			F_TRANSLUCENT = 1
+
+			g_vColorTint = [0.0, 0.0, 0.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 0.8
+
+			g_flSelfIllumBrightness = 3.0
+			g_flSelfIllumScale = 1.5
+			g_vSelfIllumTint = [0.4, 0.7, 1.0]
+			g_flSelfIllumAlbedoFactor = 0.3
+			g_vSelfIllumScrollSpeed = [0.05, 0.03]
+
+			g_vTexCoordScrollSpeed = [0.01, 0.005]
+
+			g_bFogEnabled = 0
+
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+            })#";
+
+	constexpr char k_kv_liquid_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+		format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+
+			F_SELF_ILLUM = 1
+			F_RENDER_BACKFACES = 1
+			F_TRANSLUCENT = 1
+			F_DISABLE_Z_BUFFERING = 1
+
+			g_vColorTint = [1.0, 1.0, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 0.8
+
+			g_flSelfIllumBrightness = 3.0
+			g_flSelfIllumScale = 1.5
+			g_vSelfIllumTint = [0.4, 0.7, 1.0]
+			g_flSelfIllumAlbedoFactor = 0.3
+			g_vSelfIllumScrollSpeed = [0.05, 0.03]
+
+			g_vTexCoordScrollSpeed = [0.01, 0.005]
+
+			g_bFogEnabled = 0
+
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	constexpr char k_kv_metallic[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "csgo_character.vfx"
+
+                F_IRIDESCENCE = 1
+                F_CLOTH_SHADING = 1
+                F_RENDER_BACKFACES = 1
+                F_DISABLE_Z_PREPASS = 1
+                F_TRANSLUCENT = 1
+                F_ADDITIVE_BLEND = 1
+
+                g_vColorTint = [1.0, 1.0, 1.0]
+                g_flModelTintAmount = 1.0
+                g_flOpacityScale = 1.0
+
+                g_vTexCoordScrollSpeed = [0.05, 0.02]
+                g_vTexCoordScale = [1.2, 1.2]
+
+                g_flIridescentStrength = 2.0
+                g_flIridescentFresnelStrength = 15.0
+                g_flIridescentHueShift = 0.5
+
+                g_flSheenScale = 10.0
+                g_flSheenTintColor = [1.0, 1.0, 1.0]
+
+                g_fContrast = 0.5
+                g_fBrightness = 1.5
+                g_fSaturation = 1.5
+
+                g_flAmbientOcclusionMasking = 0.0
+                g_bFogEnabled = 0
+
+                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tNormal = resource:"materials/dev/water_waves.vtex"
+                g_tMetalness = resource:"materials/dev/water_waves.vtex"
+                g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tIridescentThickness_Mask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+            })#";
+
+	constexpr char k_kv_matte[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "generic.vfx"
+
+                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+
+                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+            })#";
+
+	constexpr char k_kv_matte_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "generic.vfx"
+
+                F_DISABLE_Z_BUFFERING = 1
+                F_DISABLE_Z_WRITE = 1
+
+                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+
+                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+            })#";
+
+	constexpr char k_kv_flat[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "csgo_unlitgeneric.vfx"
+
+                F_RENDER_BACKFACES = 0
+                F_DISABLE_Z_BUFFERING = 0
+                F_PAINT_VERTEX_COLORS = 1
+                F_TRANSLUCENT = 1
+                F_BLEND_MODE = 1
+
+                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+
+                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+            })#";
+
+	constexpr char k_kv_flat_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "csgo_unlitgeneric.vfx"
+
+                F_RENDER_BACKFACES = 0
+                F_DISABLE_Z_BUFFERING = 1
+                F_DISABLE_Z_WRITE = 1
+                F_PAINT_VERTEX_COLORS = 1
+                F_TRANSLUCENT = 1
+                F_BLEND_MODE = 1
+
+                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+
+                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+            })#";
+
+	constexpr char k_kv_bloom[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "solidcolor.vfx"
+
+                F_DISABLE_Z_WRITE = 0
+
+                g_vColorTint = [8.0, 8.0, 8.0]
+            })#";
+
+	constexpr char k_kv_bloom_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "solidcolor.vfx"
+
+                F_IGNOREZ = 1
+                F_DISABLE_Z_WRITE = 1
+
+                g_vColorTint = [5.0, 5.0, 5.0]
+            })#";
+
+	constexpr char k_kv_outlines[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "csgo_effects.vfx"
+
+                F_ADDITIVE_BLEND = 1
+                F_BLEND_MODE = 1
+                F_TRANSLUCENT = 1
+
+                g_vColorTint = [1.0, 1.0, 1.0, 0.0]
+                g_flOpacityScale = 0.45
+                g_flFresnelExponent = 0.75
+                g_flFresnelFalloff = 1.0
+                g_flFresnelMax = 0.0
+                g_flFresnelMin = 1.0
+			g_flColorBoost = 2.25
+                g_flToolsVisCubemapReflectionRoughness = 1.0
+                g_flBeginMixingRoughness = 1.0
+
+                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+            })#";
+
+	constexpr char k_kv_outlines_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "csgo_effects.vfx"
+
+                F_ADDITIVE_BLEND = 1
+                F_BLEND_MODE = 1
+                F_TRANSLUCENT = 1
+                F_DISABLE_Z_BUFFERING = 1
+                F_DISABLE_Z_WRITE = 1
+
+                g_vColorTint = [1.0, 1.0, 1.0, 0.0]
+                g_flOpacityScale = 0.45
+                g_flFresnelExponent = 0.75
+                g_flFresnelFalloff = 1.0
+                g_flFresnelMax = 0.0
+                g_flFresnelMin = 1.0
+			g_flColorBoost = 2.25
+                g_flToolsVisCubemapReflectionRoughness = 1.0
+                g_flBeginMixingRoughness = 1.0
+
+                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+            })#";
+
+	constexpr char k_kv_glow[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "csgo_effects.vfx"
+
+                F_ADDITIVE_BLEND = 1
+                F_BLEND_MODE = 1
+                F_TRANSLUCENT = 1
+                F_IGNOREZ = 0
+                F_DISABLE_Z_BUFFERING = 0
+                F_RENDER_BACKFACES = 0
+
+                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_flFresnelExponent = 1.5
+			g_flFresnelFalloff = 5.0
+			g_flFresnelMax = 0.0
+			g_flFresnelMin = 1.0
+			g_flColorBoost = 20.0
+			g_flOpacityScale = 0.6
+
+                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tMask1 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+                g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+                g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+            })#";
+
+	constexpr char k_kv_glow_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "csgo_effects.vfx"
+
+                F_ADDITIVE_BLEND = 1
+                F_BLEND_MODE = 1
+                F_TRANSLUCENT = 1
+                F_IGNOREZ = 1
+                F_DISABLE_Z_BUFFERING = 1
+                F_DISABLE_Z_WRITE = 1
+                F_RENDER_BACKFACES = 0
+
+                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_flFresnelExponent = 1.5
+			g_flFresnelFalloff = 5.0
+			g_flFresnelMax = 0.0
+			g_flFresnelMin = 1.0
+			g_flColorBoost = 20.0
+			g_flOpacityScale = 0.6
+
+                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tMask1 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+                g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+                g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+            })#";
+
+	constexpr char k_kv_hologram[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+		format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+
+			F_SELF_ILLUM = 1
+			F_RENDER_BACKFACES = 1
+			F_TRANSLUCENT = 1
+
+			g_vColorTint = [0.0, 0.0, 0.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 0.6
+
+			g_flSelfIllumBrightness = 4.5
+			g_flSelfIllumScale = 2.0
+			g_vSelfIllumTint = [0.45, 0.85, 1.0]
+			g_flSelfIllumAlbedoFactor = 0.55
+			g_vSelfIllumScrollSpeed = [0.0, 0.35]
+
+			g_vTexCoordScale = [0.75, 9.0]
+
+			g_bFogEnabled = 0
+
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	constexpr char k_kv_hologram_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+		format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+
+			F_SELF_ILLUM = 1
+			F_RENDER_BACKFACES = 1
+			F_TRANSLUCENT = 1
+			F_DISABLE_Z_BUFFERING = 1
+
+			g_vColorTint = [0.0, 0.0, 0.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 0.6
+
+			g_flSelfIllumBrightness = 4.5
+			g_flSelfIllumScale = 2.0
+			g_vSelfIllumTint = [0.45, 0.85, 1.0]
+			g_flSelfIllumAlbedoFactor = 0.55
+			g_vSelfIllumScrollSpeed = [0.0, 0.35]
+
+			g_vTexCoordScale = [0.75, 9.0]
+
+			g_bFogEnabled = 0
+
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	constexpr char k_kv_distortion[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+		format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_effects.vfx"
+
+			F_ADDITIVE_BLEND = 1
+			F_BLEND_MODE = 1
+			F_TRANSLUCENT = 1
+			F_RENDER_BACKFACES = 1
+
+			g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_flOpacityScale = 0.85
+			g_flFresnelExponent = 1.25
+			g_flFresnelFalloff = 2.25
+			g_flFresnelMax = 0.32
+			g_flFresnelMin = 1.0
+			g_flColorBoost = 14.0
+			g_vTexCoordScrollSpeed = [0.24, 0.17]
+			g_vTexCoordScale = [2.75, 2.75]
+			g_flToolsVisCubemapReflectionRoughness = 1.0
+			g_flBeginMixingRoughness = 1.0
+
+			g_tColor = resource:"materials/dev/water_waves.vtex"
+			g_tMask1 = resource:"materials/dev/water_waves.vtex"
+			g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+			g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+			g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	constexpr char k_kv_distortion_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+		format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_effects.vfx"
+
+			F_ADDITIVE_BLEND = 1
+			F_BLEND_MODE = 1
+			F_TRANSLUCENT = 1
+			F_RENDER_BACKFACES = 1
+			F_DISABLE_Z_BUFFERING = 1
+			F_DISABLE_Z_WRITE = 1
+
+			g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_flOpacityScale = 0.85
+			g_flFresnelExponent = 1.25
+			g_flFresnelFalloff = 2.25
+			g_flFresnelMax = 0.32
+			g_flFresnelMin = 1.0
+			g_flColorBoost = 14.0
+			g_vTexCoordScrollSpeed = [0.24, 0.17]
+			g_vTexCoordScale = [2.75, 2.75]
+			g_flToolsVisCubemapReflectionRoughness = 1.0
+			g_flBeginMixingRoughness = 1.0
+
+			g_tColor = resource:"materials/dev/water_waves.vtex"
+			g_tMask1 = resource:"materials/dev/water_waves.vtex"
+			g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+			g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+			g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	constexpr char k_kv_pearl[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+		format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_character.vfx"
+
+			F_IRIDESCENCE = 1
+			F_CLOTH_SHADING = 1
+			F_RENDER_BACKFACES = 1
+			F_DISABLE_Z_PREPASS = 1
+
+			g_vColorTint = [1.0, 1.0, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 1.0
+
+			g_vTexCoordScale = [1.0, 1.0]
+
+			g_flIridescentStrength = 3.5
+			g_flIridescentFresnelStrength = 4.0
+			g_flIridescentHueShift = 1.0
+
+			g_flSheenScale = 6.0
+			g_flSheenTintColor = [1.0, 1.0, 1.0]
+
+			g_fContrast = 0.35
+			g_fBrightness = 1.25
+			g_fSaturation = 1.6
+
+			g_flAmbientOcclusionMasking = 0.0
+			g_bFogEnabled = 0
+
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tIridescentThickness_Mask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* botox tf2 shader chams ( fx_cham_ps.hlsl ) on stock cs2 shaders, params checked in shaders_pc_dir.vpk *_features.vcs 12-06.
+	   procedural noise / bind pose position -> game textures panned in uv. all textures in pak01 12-06 */
+	constexpr char k_damascus[] = "materials/models/weapons/customization/paints/antiqued/damascus_psd_cf544394.vtex";
+	constexpr char k_noise[]    = "materials/effects/noise_fractal_001_mask_psd_88aff3b4.vtex";
+	constexpr char k_worley[]   = "materials/dev/noise/worley_perlin_z0000_tga_37c9ebc1.vtex";
+	constexpr char k_fire[]     = "materials/effects/fire_cloud1_color_tga_d783e8ef.vtex";
+	constexpr char k_caustics[] = "materials/de_nuke/hr_nuke/caustics/caustics_004_color_mks_25af7814.vtex";
+	constexpr char k_clouds[]   = "materials/effects/clouds_001_mask_psd_a537be2a.vtex";
+	constexpr char k_grid[]     = "materials/dev/gray_grid_8_color_tga_2bcb1c0a.vtex";
+	constexpr char k_marble[]   = "materials/models/weapons/customization/paints/hydrographic/marbleized_psd_29845fe0.vtex";
+	constexpr char k_spectrum[] = "items/assets/stickers/community/elemental_craft/holo_rainbow_trail_holo_spectrum_tga_9fefea05.vtex";
+
+	/* tf2 shaded: lit by the map instead of the camera key */
+	constexpr char k_kv_shaded[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+			g_vColorTint = [1.0, 1.0, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flMetalness = 0.0
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* tf2 pearlescent: white, soft view angle hue sheen */
+	constexpr char k_kv_pearlescent[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_character.vfx"
+			F_IRIDESCENCE = 1
+			F_DISABLE_Z_PREPASS = 1
+			g_vColorTint = [1.0, 1.0, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 1.0
+			g_flIridescentStrength = 1.2
+			g_flIridescentFresnelStrength = 2.0
+			g_flIridescentHueShift = 0.55
+			g_flAmbientOcclusionMasking = 0.0
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tIridescentThickness_Mask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* tf2 ambient ( debugambientcube ): soft wrapped light, no spec */
+	constexpr char k_kv_ambient[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_character.vfx"
+			F_CLOTH_SHADING = 1
+			g_vColorTint = [1.0, 1.0, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 1.0
+			g_flReflectance = 0.0
+			g_flSheenScale = 1.0
+			g_flSheenTintColor = [1.0, 1.0, 1.0]
+			g_flAmbientOcclusionMasking = 0.0
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* tf2 gold: $color2 [.2 .11 .02] + envmap [.55 .3 .05] -> full metal, gold albedo */
+	constexpr char k_kv_gold[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+			g_vColorTint = [1.0, 0.66, 0.18]
+			g_flModelTintAmount = 1.0
+			g_flMetalness = 1.0
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* tf2 damascus: textured + phong. tf2 used ice_player, cs2 has the real damascus paint */
+	constexpr char k_kv_damascus[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+			g_vColorTint = [1.0, 1.0, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flMetalness = 0.6
+			g_vTexCoordScale = [1.5, 1.5]
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/models/weapons/customization/paints/antiqued/damascus_psd_cf544394.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* tf2 crystal: see through, cold reflections */
+	constexpr char k_kv_crystal[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+			F_TRANSLUCENT = 1
+			g_vColorTint = [0.85, 0.92, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 0.4
+			g_flMetalness = 1.0
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* tf2 wet: additive reflections only, a coat over the layer below */
+	constexpr char k_kv_wet[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+			F_TRANSLUCENT = 1
+			F_ADDITIVE_BLEND = 1
+			g_vColorTint = [1.0, 1.0, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 1.0
+			g_flMetalness = 1.0
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* atlas fresnel: 5.5 * ( 1 - facing^0.75 ), blended not added ( glow = the additive one ) */
+	constexpr char k_kv_fresnel[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_effects.vfx"
+			g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_flFresnelExponent = 0.75
+			g_flFresnelFalloff = 1.0
+			g_flFresnelMax = 0.0
+			g_flFresnelMin = 1.0
+			g_flColorBoost = 5.5
+			g_flOpacityScale = 1.0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* atlas lava: noise flowing up + hot spots glowing */
+	constexpr char k_kv_lava[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+			F_SELF_ILLUM = 1
+			g_vColorTint = [1.0, 1.0, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flMetalness = 0.0
+			g_vTexCoordScale = [1.5, 1.5]
+			g_vTexCoordScrollSpeed = [0.0, 0.06]
+			g_flSelfIllumBrightness = 3.0
+			g_flSelfIllumScale = 1.5
+			g_vSelfIllumTint = [1.0, 0.55, 0.1]
+			g_flSelfIllumAlbedoFactor = 0.5
+			g_vSelfIllumScrollSpeed = [0.0, 0.1]
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/effects/fire_cloud1_color_tga_d783e8ef.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tSelfIllumMask = resource:"materials/effects/noise_fractal_001_mask_psd_88aff3b4.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* atlas bubble: view angle colour ramp, added */
+	constexpr char k_kv_bubble[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_character.vfx"
+			F_IRIDESCENCE = 1
+			F_TRANSLUCENT = 1
+			F_ADDITIVE_BLEND = 1
+			F_DISABLE_Z_PREPASS = 1
+			g_vColorTint = [1.0, 1.0, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 1.0
+			g_flIridescentStrength = 6.0
+			g_flIridescentFresnelStrength = 1.0
+			g_flIridescentHueShift = 0.15
+			g_flAmbientOcclusionMasking = 0.0
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tIridescentThickness_Mask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* atlas lsd ( botox neon ): rainbow bands sliding over the rim */
+	constexpr char k_kv_neon[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_effects.vfx"
+			F_ADDITIVE_BLEND = 1
+			g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_vTexCoordScrollSpeed = [0.2, 0.0]
+			g_flFresnelExponent = 3.0
+			g_flFresnelFalloff = 1.0
+			g_flFresnelMax = 0.0
+			g_flFresnelMin = 1.0
+			g_flColorBoost = 4.0
+			g_flOpacityScale = 1.0
+			g_tColor = resource:"items/assets/stickers/community/elemental_craft/holo_rainbow_trail_holo_spectrum_tga_9fefea05.vtex"
+			g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* atlas network: drifting cells, two worley layers panning against each other */
+	constexpr char k_kv_network[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_effects.vfx"
+			F_ADDITIVE_BLEND = 1
+			g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_flFresnelExponent = 1.0
+			g_flFresnelFalloff = 1.0
+			g_flFresnelMax = 1.0
+			g_flFresnelMin = 1.0
+			g_flColorBoost = 3.0
+			g_flOpacityScale = 0.9
+			g_vMask1Scale = [2.0, 2.0]
+			g_vMask1PanSpeed = [0.03, 0.05]
+			g_vMask2Scale = [3.1, 3.1]
+			g_vMask2PanSpeed = [-0.04, 0.02]
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask1 = resource:"materials/dev/noise/worley_perlin_z0000_tga_37c9ebc1.vtex"
+			g_tMask2 = resource:"materials/dev/noise/worley_perlin_z0000_tga_37c9ebc1.vtex"
+			g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* atlas soap: thin film swirls, film thickness = marbled paint */
+	constexpr char k_kv_soap[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_character.vfx"
+			F_IRIDESCENCE = 1
+			F_TRANSLUCENT = 1
+			F_DISABLE_Z_PREPASS = 1
+			g_vColorTint = [0.85, 0.92, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flOpacityScale = 0.6
+			g_vTexCoordScrollSpeed = [0.02, 0.015]
+			g_flIridescentStrength = 4.0
+			g_flIridescentFresnelStrength = 2.5
+			g_flIridescentHueShift = 0.0
+			g_flAmbientOcclusionMasking = 0.0
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tIridescentThickness_Mask = resource:"materials/models/weapons/customization/paints/hydrographic/marbleized_psd_29845fe0.vtex"
+		})#";
+
+	/* atlas aurora: deep blue body, green streaks drifting up */
+	constexpr char k_kv_aurora[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+			F_SELF_ILLUM = 1
+			g_vColorTint = [0.05, 0.35, 0.75]
+			g_flModelTintAmount = 1.0
+			g_flMetalness = 0.0
+			g_vTexCoordScale = [0.6, 2.5]
+			g_flSelfIllumBrightness = 3.0
+			g_flSelfIllumScale = 1.5
+			g_vSelfIllumTint = [0.35, 1.0, 0.55]
+			g_flSelfIllumAlbedoFactor = 0.0
+			g_vSelfIllumScrollSpeed = [0.0, 0.12]
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tSelfIllumMask = resource:"materials/effects/clouds_001_mask_psd_a537be2a.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* atlas aquarium: blue body, caustics glowing over it */
+	constexpr char k_kv_aquarium[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+			F_SELF_ILLUM = 1
+			g_vColorTint = [0.05, 0.45, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flMetalness = 0.0
+			g_vTexCoordScale = [2.0, 2.0]
+			g_flSelfIllumBrightness = 3.0
+			g_flSelfIllumScale = 1.5
+			g_vSelfIllumTint = [0.44, 0.68, 0.8]
+			g_flSelfIllumAlbedoFactor = 0.0
+			g_vSelfIllumScrollSpeed = [0.04, 0.03]
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tSelfIllumMask = resource:"materials/de_nuke/hr_nuke/caustics/caustics_004_color_mks_25af7814.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* atlas sky: blue body, clouds sliding sideways ( no grass band: no bind pose height in a vmat ) */
+	constexpr char k_kv_sky[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_complex.vfx"
+			F_SELF_ILLUM = 1
+			g_vColorTint = [0.45, 0.78, 1.0]
+			g_flModelTintAmount = 1.0
+			g_flMetalness = 0.0
+			g_vTexCoordScale = [1.2, 1.2]
+			g_flSelfIllumBrightness = 1.2
+			g_flSelfIllumScale = 1.0
+			g_vSelfIllumTint = [1.0, 1.0, 1.0]
+			g_flSelfIllumAlbedoFactor = 0.0
+			g_vSelfIllumScrollSpeed = [0.06, 0.0]
+			g_bFogEnabled = 0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tSelfIllumMask = resource:"materials/effects/clouds_001_mask_psd_a537be2a.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+		})#";
+
+	/* botox grid: dev grid cubed ( same mask x3 ) = lines pop, fill fades */
+	constexpr char k_kv_grid[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_effects.vfx"
+			F_ADDITIVE_BLEND = 1
+			g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_flFresnelExponent = 1.0
+			g_flFresnelFalloff = 1.0
+			g_flFresnelMax = 1.0
+			g_flFresnelMin = 1.0
+			g_flColorBoost = 2.0
+			g_flOpacityScale = 1.0
+			g_vMask1Scale = [4.0, 4.0]
+			g_vMask2Scale = [4.0, 4.0]
+			g_vMask3Scale = [4.0, 4.0]
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask1 = resource:"materials/dev/gray_grid_8_color_tga_2bcb1c0a.vtex"
+			g_tMask2 = resource:"materials/dev/gray_grid_8_color_tga_2bcb1c0a.vtex"
+			g_tMask3 = resource:"materials/dev/gray_grid_8_color_tga_2bcb1c0a.vtex"
+		})#";
+
+	/* murky latex / xray. both carry their own z flags: build_kv3's xqz insert would duplicate F_DISABLE_Z_WRITE */
+	constexpr char k_kv_latex[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_character.vfx"
+			F_DISABLE_Z_PREPASS = 1
+			F_DISABLE_Z_WRITE = 1
+			F_BLEND_MODE = 1
+			F_RENDER_BACKFACES = 0
+			g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_bFogEnabled = 0
+			g_flMetalness = 0.000
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
+		})#";
+
+	constexpr char k_kv_latex_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_character.vfx"
+			F_DISABLE_Z_BUFFERING = 1
+			F_DISABLE_Z_PREPASS = 1
+			F_DISABLE_Z_WRITE = 1
+			F_BLEND_MODE = 1
+			F_RENDER_BACKFACES = 0
+			g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_bFogEnabled = 0
+			g_flMetalness = 0.000
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
+		})#";
+
+	constexpr char k_kv_xray[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_effects.vfx"
+			F_ADDITIVE_BLEND = 1
+			F_BLEND_MODE = 1
+			F_TRANSLUCENT = 1
+			g_flOpacityScale = 0.45
+			g_flFresnelExponent = 0.75
+			g_flFresnelFalloff = 1.0
+			g_flFresnelMax = 0.0
+			g_flFresnelMin = 1.0
+			g_flToolsVisCubemapReflectionRoughness = 1.0
+			g_flBeginMixingRoughness = 1.0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_vColorTint = [1.0, 1.0, 1.0, 0.0]
+		})#";
+
+	constexpr char k_kv_xray_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+		{
+			shader = "csgo_effects.vfx"
+			F_ADDITIVE_BLEND = 1
+			F_BLEND_MODE = 1
+			F_TRANSLUCENT = 1
+			F_DISABLE_Z_BUFFERING = 1
+			g_flOpacityScale = 0.45
+			g_flFresnelExponent = 0.75
+			g_flFresnelFalloff = 1.0
+			g_flFresnelMax = 0.0
+			g_flFresnelMin = 1.0
+			g_flToolsVisCubemapReflectionRoughness = 1.0
+			g_flBeginMixingRoughness = 1.0
+			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+			g_vColorTint = [1.0, 1.0, 1.0, 0.0]
+		})#";
+
+	struct velocity_mat_t {
+		const char* m_kv;
+		const char* m_kv_ignorez; // nullptr = velocity has none: m_kv + z flags
+		bool m_alpha = false;     // tf2 ports: translucent variant gets F_TRANSLUCENT ( layer alpha < 255 )
+	};
+
+	constexpr velocity_mat_t k_velocity[ mat_style_max ] = {
+		{ nullptr, nullptr }, // wireframe = build_kv3
+		{ k_kv_liquid, k_kv_liquid_ignorez },
+		{ k_kv_metallic, nullptr },
+		{ k_kv_matte, k_kv_matte_ignorez },
+		{ k_kv_flat, k_kv_flat_ignorez },
+		{ k_kv_bloom, k_kv_bloom_ignorez },
+		{ k_kv_outlines, k_kv_outlines_ignorez },
+		{ k_kv_glow, k_kv_glow_ignorez },
+		{ k_kv_electric, nullptr },
+		{ k_kv_distortion, k_kv_distortion_ignorez },
+		{ k_kv_hologram, k_kv_hologram_ignorez },
+		{ k_kv_pearl, nullptr },
+		{ k_kv_shaded, nullptr, true },
+		{ k_kv_pearlescent, nullptr, true },
+		{ k_kv_ambient, nullptr, true },
+		{ k_kv_gold, nullptr, true },
+		{ k_kv_damascus, nullptr, true },
+		{ k_kv_crystal, nullptr, true },
+		{ k_kv_wet, nullptr, true },
+		{ k_kv_fresnel, nullptr, true },
+		{ k_kv_lava, nullptr, true },
+		{ k_kv_bubble, nullptr, true },
+		{ k_kv_neon, nullptr, true },
+		{ k_kv_network, nullptr, true },
+		{ k_kv_soap, nullptr, true },
+		{ k_kv_aurora, nullptr, true },
+		{ k_kv_aquarium, nullptr, true },
+		{ k_kv_sky, nullptr, true },
+		{ k_kv_grid, nullptr, true },
+		{ k_kv_latex, k_kv_latex_ignorez, true },
+		{ k_kv_xray, k_kv_xray_ignorez },
+	};
+	static_assert( sizeof( k_velocity ) / sizeof( k_velocity[ 0 ] ) == mat_style_max );
+
+	/* velocity mats ignore opaque / translucent ( blend is in the kv3 ); xqz = velocity's ignorez copy */
 	std::string build_kv3( const int style, const int variant )
 	{
-		std::string kv  = k_kv3_header;
-		const auto line = [ &kv ]( const char* key, const std::string& value ) { kv += "\t" + std::string( key ) + " = " + value + "\n"; };
-		const auto tex  = [ &line ]( const char* key, const char* path ) { line( key, std::string( "resource:\"" ) + path + "\"" ); };
-
-		const bool additive    = style == mat_style_glow || style == mat_style_metallic || style == mat_style_wet;
-		const bool translucent = additive || variant != variant_opaque;
-
 		if ( style == mat_style_wireframe ) {
-			/* only shader with a wireframe combo ( geometry shader lines ); colour = instance tint */
-			line( "shader", "\"tools_wireframe.vfx\"" );
-			line( "F_WIREFRAME", "1" );
-			if ( translucent )
-				line( "F_TRANSLUCENT", "1" );
+			/* factor 0 = vertex COLOR stream, player mesh has none = black. factor 1 + white override, instance tint = layer colour */
+			std::string kv = k_kv3_header;
+			kv += "\tshader = \"tools_wireframe.vfx\"\n\tF_WIREFRAME = 1\n\tg_bIgnoreTintAlpha = 0\n\tg_OverrideColorFactor = 1.0\n"
+			      "\tg_vOverrideColor = [1.0, 1.0, 1.0, 1.0]\n";
+			if ( variant != variant_opaque )
+				kv += "\tF_TRANSLUCENT = 1\n";
 			if ( variant == variant_xqz )
-				line( "F_NO_ZTEST", "1" );
+				kv += "\tF_NO_ZTEST = 1\n";
 			return kv + "}";
 		}
 
-		switch ( style ) {
-		case mat_style_glow:
-		case mat_style_metallic:
-			/* glow = rim ( fresnel min 1 / max 0, velocity + ZOPA glow numbers ); metallic = flat additive, stock exp 0.001 */
-			line( "shader", "\"csgo_effects.vfx\"" );
-			line( "F_ADDITIVE_BLEND", "1" );
-			line( "g_flColorBoost", style == mat_style_glow ? "20.0" : "1.0" );
-			line( "g_flOpacityScale", style == mat_style_glow ? "0.6" : "1.0" );
-			line( "g_flFresnelExponent", style == mat_style_glow ? "1.5" : "0.001" );
-			line( "g_flFresnelFalloff", style == mat_style_glow ? "5.0" : "1.0" );
-			line( "g_flFresnelMin", style == mat_style_glow ? "1.0" : "0.0" );
-			line( "g_flFresnelMax", style == mat_style_glow ? "0.0" : "1.0" );
-			tex( "g_tColor", k_white );
-			tex( "g_tMask1", k_white );
-			tex( "g_tMask2", k_white );
-			tex( "g_tMask3", k_white );
-			tex( "g_tSceneDepth", k_white );
-			break;
-		case mat_style_flat:
-			line( "shader", "\"csgo_unlitgeneric.vfx\"" );
-			if ( translucent )
-				line( "F_BLEND_MODE", "1" );
-			line( "g_flModelTintAmount", "1.0" );
-			tex( "g_tColor", k_white );
-			break;
-		default: {
-			/* shaded = vertexlit white; gloss = pearlescent phong; gold = csgo envmaptint .55 .3 .05 normalised; crystal = black base
-			   + envmap = reflection only; wet = additive envmap + phong over the model */
-			const bool metal  = style == mat_style_gold || style == mat_style_crystal || style == mat_style_wet;
-			const bool chrome = metal || style == mat_style_gloss;
-			line( "shader", "\"csgo_complex.vfx\"" );
-			if ( style == mat_style_wet )
-				line( "F_ADDITIVE_BLEND", "1" );
-			line( "g_flModelTintAmount", "1.0" );
-			line( "g_flMetalness", metal ? "1.0" : "0.0" );
-			if ( style == mat_style_gold )
-				line( "g_vColorTint", "[1.0, 0.545, 0.091, 1.0]" );
-			tex( "g_tColor", style == mat_style_damascus ? k_damascus : k_white );
-			tex( "g_tNormal", chrome ? k_chrome_normal : k_normal );
-			tex( "g_tAmbientOcclusion", k_white );
-			break;
-		}
-		}
-
-		if ( style != mat_style_gold )
-			line( "g_vColorTint", "[1.0, 1.0, 1.0, 1.0]" );
-		if ( translucent )
-			line( "F_TRANSLUCENT", "1" );
-		if ( variant == variant_xqz ) {
-			line( "F_DISABLE_Z_BUFFERING", "1" );
-			line( "F_DISABLE_Z_WRITE", "1" );
-		}
-		return kv + "}";
+		const velocity_mat_t& mat = k_velocity[ style ];
+		if ( variant == variant_xqz && mat.m_kv_ignorez )
+			return mat.m_kv_ignorez;
+		std::string kv           = mat.m_kv;
+		const std::size_t header = kv.find( "-->" );
+		const std::size_t body   = kv.find( '{', header ) + 1;
+		if ( variant == variant_xqz )
+			kv.insert( body, "\n\t\t\t\tF_DISABLE_Z_BUFFERING = 1\n\t\t\t\tF_DISABLE_Z_WRITE = 1" );
+		/* never a duplicate key */
+		if ( variant == variant_translucent && mat.m_alpha && kv.find( "F_TRANSLUCENT" ) == std::string::npos )
+			kv.insert( body, "\n\t\t\t\tF_TRANSLUCENT = 1" );
+		return kv;
 	}
 
 	/* additive black = draws nothing: the extra passes of a part with fewer layers than its object's other part */
@@ -186,36 +1100,13 @@ namespace
 		return kv + "}";
 	}
 
-	/* menu ids = botox csgo e_chams_material. lsd / two tone / atlas / grid / glass were d3d9 pixel shaders: nearest kv3 look */
-	int map_menu_material( const int id )
-	{
-		if ( id <= 0 )
-			return id; // -1 = none, 0 = original
-		switch ( id ) {
-		case 1: return 1 + mat_style_flat;
-		case 3: return 1 + mat_style_wireframe;
-		case 4:
-		case 14:
-		case 18: return 1 + mat_style_glow;
-		case 5: return 1 + mat_style_metallic;
-		case 6:
-		case 16: return 1 + mat_style_gloss;
-		case 8: return 1 + mat_style_gold;
-		case 9: return 1 + mat_style_damascus;
-		case 10:
-		case 25: return 1 + mat_style_crystal;
-		case 11: return 1 + mat_style_wet;
-		default: return 1 + mat_style_shaded;
-		}
-	}
-
 	/* csgo draw_layers skips empty slots, keeps order */
 	void sync_group( group_t& dst, const std::vector< int >& layers, const std::vector< c_color >& colors )
 	{
 		int n = 0;
 		for ( std::size_t i = 0; i < layers.size( ) && n < chams_max_layers; ++i ) {
-			const int style = map_menu_material( layers[ i ] );
-			if ( style < 0 )
+			const int style = layers[ i ];
+			if ( style < 0 || style > mat_style_max )
 				continue;
 			const c_color c          = i < colors.size( ) ? colors[ i ] : c_color( 255, 255, 255, 255 );
 			const std::uint32_t rgba = static_cast< std::uint32_t >( c[ 0 ] ) | ( static_cast< std::uint32_t >( c[ 1 ] ) << 8 ) |
@@ -241,6 +1132,8 @@ namespace
 		const int key = owner + 1;
 		if ( key == g_chams.m_preview_occ.load( std::memory_order_relaxed ) )
 			return kind_preview_occ;
+		if ( holds( g_chams.m_preview_hidden, 4, key ) )
+			return kind_preview_hidden;
 		if ( g_chams.m_enemy_enable.load( std::memory_order_relaxed ) ) {
 			if ( holds( g_chams.m_enemies, 64, key ) || key == g_chams.m_preview_vis.load( std::memory_order_relaxed ) )
 				return kind_enemy;
@@ -387,12 +1280,12 @@ void n_materials::chams_frame( const bool restore )
 
 	if ( !g_mats_created ) {
 		/* damascus / chrome normal are not map resident: unloaded vtex = error checker ( sheen band same ) */
-		for ( const char* vtex : { k_white, k_normal, k_chrome_normal, k_damascus } )
+		for ( const char* vtex : { k_white, k_normal, k_mask, k_waves, k_cracks, k_damascus, k_noise, k_worley, k_fire, k_caustics, k_clouds, k_grid, k_marble, k_spectrum } )
 			precache( vtex, 'xetv' );
 		for ( int style = 0; style < mat_style_max; ++style ) {
 			for ( int variant = 0; variant < variant_max; ++variant ) {
 				char name[ 96 ];
-				std::snprintf( name, sizeof( name ), "materials/botox/chm_%s_%s.vmat", k_style_names[ style ], k_variant_names[ variant ] );
+				std::snprintf( name, sizeof( name ), "materials/botox/chv_%s_%s.vmat", k_style_names[ style ], k_variant_names[ variant ] );
 				g_chams.m_mats[ variant ][ style ].store( create_material( name, build_kv3( style, variant ).c_str( ) ), std::memory_order_relaxed );
 			}
 		}
@@ -434,10 +1327,12 @@ void n_materials::chams_frame( const bool restore )
 	}
 }
 
-void n_materials::chams_set_preview( const int vis, const int occ )
+void n_materials::chams_set_preview( const int vis, const int occ, const int* hidden, const int n_hidden )
 {
 	g_chams.m_preview_vis.store( vis + 1, std::memory_order_relaxed );
 	g_chams.m_preview_occ.store( occ + 1, std::memory_order_relaxed );
+	for ( int i = 0; i < 4; ++i )
+		g_chams.m_preview_hidden[ i ].store( i < n_hidden ? hidden[ i ] + 1 : 0, std::memory_order_relaxed );
 }
 
 bool n_materials::chams_generate( const fn_generate_t original, void* desc, void* object, void* view, output_buffer_t* buffer, const int owner,
@@ -448,6 +1343,9 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 	const int kind = kind_of( owner );
 	if ( kind == kind_none )
 		return false;
+
+	if ( kind == kind_preview_hidden )
+		return true;
 
 	/* behind a wall only the occluded layers show; none = nothing at all */
 	if ( kind == kind_preview_occ ) {

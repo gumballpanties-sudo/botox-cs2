@@ -1,5 +1,40 @@
 #include "utils.h"
 #include <share.h>
+#include <cstring>
+
+namespace
+{
+	/* tier0 ILoggingListener ( RE'd 12-06, tier0 dispatcher 0x180127ea0 ): vt[0] Log( ctx, msg ), vt[1] Flush, vt[4] channel flags
+	   changed, 2/3 unseen. called on any thread under tier0's log lock: only touch our file mutex here */
+	struct game_log_listener_t {
+		virtual void log( const void*, const char* msg )
+		{
+			if ( !msg || ( !std::strstr( msg, "[f_" ) && !std::strstr( msg, "[mvfx]" ) ) )
+				return;
+			char line[ 1024 ]{ };
+			strncpy_s( line, msg, _TRUNCATE );
+			for ( std::size_t n = std::strlen( line ); n && ( line[ n - 1 ] == '\n' || line[ n - 1 ] == '\r' ); --n )
+				line[ n - 1 ] = 0;
+			MESSAGE_INFO( "[js] %s", line );
+		}
+		virtual int flush( ) { return 0; }
+		virtual int unk2( ) { return 0; }
+		virtual int unk3( ) { return 0; }
+		virtual int channel_flags( int ) { return 0; }
+		virtual int unk5( ) { return 0; }
+		virtual int unk6( ) { return 0; }
+		virtual int unk7( ) { return 0; }
+	} g_game_log{ };
+
+	using listener_fn = void( __cdecl* )( void* );
+	bool g_game_log_on = false;
+
+	listener_fn tier0_fn( const char* name )
+	{
+		const HMODULE tier0 = GetModuleHandleA( "tier0.dll" );
+		return tier0 ? reinterpret_cast< listener_fn >( GetProcAddress( tier0, name ) ) : nullptr;
+	}
+}
 
 void Utils::Console::Attach()
 {
@@ -12,9 +47,21 @@ void Utils::Console::Attach()
     SetConsoleTitleA("command line");
 #endif
 	MESSAGE_SUCCESS("console attached");
+	/* game console lines from our panorama js ( $.Msg '[f_*]' ) -> this log */
+	if ( const listener_fn reg = tier0_fn( "LoggingSystem_RegisterLoggingListener" ) ) {
+		reg( &g_game_log );
+		g_game_log_on = true;
+	}
+	MESSAGE_INFO( "game console bridge %s", g_game_log_on ? "on ( js lines tagged [js] )" : "OFF ( tier0 export missing )" );
 }
 void Utils::Console::Destroy()
 {
+	/* before our mutex: unregister waits on tier0's log lock, an in-flight log() under it waits on our mutex */
+	if ( g_game_log_on ) {
+		if ( const listener_fn unreg = tier0_fn( "LoggingSystem_UnregisterLoggingListener" ) )
+			unreg( &g_game_log );
+		g_game_log_on = false;
+	}
 	std::lock_guard lock(mutex);
     if (file)
     {

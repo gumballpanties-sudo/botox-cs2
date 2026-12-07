@@ -13,8 +13,14 @@
     <Filter Include="core\features">
       <UniqueIdentifier>{064adf77-a6df-5c15-bd5d-894420c8677d}</UniqueIdentifier>
     </Filter>
+    <Filter Include="core\features\aimbot">
+      <UniqueIdentifier>{352016f1-0a4d-5fdc-91d6-0f4ee1f474f7}</UniqueIdentifier>
+    </Filter>
     <Filter Include="core\features\chud">
       <UniqueIdentifier>{c41c1b70-7275-56aa-b9e8-6e2e86fbfb5a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\esp">
+      <UniqueIdentifier>{8f01af43-9295-5ccc-ab79-2841399eaa51}</UniqueIdentifier>
     </Filter>
     <Filter Include="core\features\extras">
       <UniqueIdentifier>{27ba6b78-bdcb-5fab-ab9b-f632dfa60b25}</UniqueIdentifier>
@@ -40,29 +46,44 @@
     <Filter Include="core\features\movement">
       <UniqueIdentifier>{348ab17c-041c-59fd-92e7-c79b3fddc25a}</UniqueIdentifier>
     </Filter>
+    <Filter Include="core\features\movement\air_stuck">
+      <UniqueIdentifier>{429b7574-11d5-5df9-b04a-67cdf33da6fe}</UniqueIdentifier>
+    </Filter>
     <Filter Include="core\features\movement\edgebug">
       <UniqueIdentifier>{37a62f76-be92-5590-871f-c3776c3f01af}</UniqueIdentifier>
     </Filter>
-    <Filter Include="core\features\movement\mori_fr">
-      <UniqueIdentifier>{a6f28b89-4aaa-53e0-9597-8f3a5561e6c4}</UniqueIdentifier>
+    <Filter Include="core\features\movement\fireman">
+      <UniqueIdentifier>{9678a53e-5141-5f83-867c-be83ab829796}</UniqueIdentifier>
     </Filter>
-    <Filter Include="core\features\movement\mori_ps">
-      <UniqueIdentifier>{3a5d714b-5cd4-5fa3-ab25-8cb3e15fedd1}</UniqueIdentifier>
+    <Filter Include="core\features\movement\ground">
+      <UniqueIdentifier>{60b253b0-a3f9-51a2-bcd5-5dcd0890b006}</UniqueIdentifier>
     </Filter>
-    <Filter Include="core\features\movement\mori_ps\recovered">
-      <UniqueIdentifier>{f1ab433b-6545-5d1e-a81d-868feac3b331}</UniqueIdentifier>
+    <Filter Include="core\features\movement\head_surf">
+      <UniqueIdentifier>{2f49e183-9921-5527-b4e7-fc25eb96cee3}</UniqueIdentifier>
     </Filter>
-    <Filter Include="core\features\movement\mori_ps\recovered\generated">
-      <UniqueIdentifier>{fc9335b9-0a26-5f35-8fb1-d0229a135bab}</UniqueIdentifier>
+    <Filter Include="core\features\movement\jump">
+      <UniqueIdentifier>{3a9e96d5-b4fc-52c4-a851-8f899eb541f0}</UniqueIdentifier>
     </Filter>
-    <Filter Include="core\features\movement\mori_shared">
-      <UniqueIdentifier>{3b99fc72-0dc3-59f7-b2ac-50357c6bce88}</UniqueIdentifier>
+    <Filter Include="core\features\movement\ladder">
+      <UniqueIdentifier>{e93bb0cd-2253-5f58-ae96-820e3683815e}</UniqueIdentifier>
     </Filter>
-    <Filter Include="core\features\movement\mori_strafe">
-      <UniqueIdentifier>{eb4c710a-32c4-5c2f-b59f-bda899e5cbe3}</UniqueIdentifier>
+    <Filter Include="core\features\movement\pixelsurf">
+      <UniqueIdentifier>{bab7bdff-ba59-5e43-a739-d90b6ac85869}</UniqueIdentifier>
     </Filter>
-    <Filter Include="core\features\movement\mori_tb">
-      <UniqueIdentifier>{c2220f87-2688-5909-9291-43c5ea770f5a}</UniqueIdentifier>
+    <Filter Include="core\features\movement\risebug">
+      <UniqueIdentifier>{d6fcb4e8-690c-59be-b19b-dbdc63240bdf}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\shared">
+      <UniqueIdentifier>{af97e4d1-468c-5a55-a6b4-63bd869e6be6}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\shared\physics">
+      <UniqueIdentifier>{d0771ce7-14a6-5d94-b018-dfabdd15d054}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\strafe">
+      <UniqueIdentifier>{e9687e17-2d87-5e03-9127-505a36274fc9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\movement\texturebug">
+      <UniqueIdentifier>{66c7a6a3-f8a6-5330-b988-a2329d513267}</UniqueIdentifier>
     </Filter>
     <Filter Include="core\features\oldhuds">
       <UniqueIdentifier>{cb4eaaed-c9f6-5013-8b7e-0c5bfcd7a25c}</UniqueIdentifier>
@@ -72,6 +93,9 @@
     </Filter>
     <Filter Include="core\features\prediction">
       <UniqueIdentifier>{b7cc5c85-68fb-511b-9c58-c80a9c12bcbe}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\scaleform">
+      <UniqueIdentifier>{24fea8f2-ebfe-524f-ada2-5f6f7bee0ea1}</UniqueIdentifier>
     </Filter>
     <Filter Include="core\features\screen">
       <UniqueIdentifier>{937c5240-73ef-5321-aff8-e561a828cb37}</UniqueIdentifier>
@@ -246,6 +270,12 @@
     <ClCompile Include="core\config\config.cpp">
       <Filter>core\config</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\aimbot\aimbot.cpp">
+      <Filter>core\features\aimbot</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\aimbot\grenade_aim.cpp">
+      <Filter>core\features\aimbot</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\chud\chud.cpp">
       <Filter>core\features\chud</Filter>
     </ClCompile>
@@ -257,6 +287,15 @@
     </ClCompile>
     <ClCompile Include="core\features\chud\mc_hud.cpp">
       <Filter>core\features\chud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\esp\esp.cpp">
+      <Filter>core\features\esp</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\esp\esp_grenades.cpp">
+      <Filter>core\features\esp</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\esp\esp_render.cpp">
+      <Filter>core\features\esp</Filter>
     </ClCompile>
     <ClCompile Include="core\features\extras\chat.cpp">
       <Filter>core\features\extras</Filter>
@@ -315,6 +354,9 @@
     <ClCompile Include="core\features\indicators\indicators_draw.cpp">
       <Filter>core\features\indicators</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\materials\chams.cpp">
+      <Filter>core\features\materials</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\materials\materials.cpp">
       <Filter>core\features\materials</Filter>
     </ClCompile>
@@ -336,134 +378,158 @@
     <ClCompile Include="core\features\misc\server_browser.cpp">
       <Filter>core\features\misc</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\air_model.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\air_stuck\air_stuck.cpp">
+      <Filter>core\features\movement\air_stuck</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\air_sim.cpp">
-      <Filter>core\features\movement</Filter>
-    </ClCompile>
-    <ClCompile Include="core\features\movement\edge_policy.cpp">
-      <Filter>core\features\movement</Filter>
-    </ClCompile>
-    <ClCompile Include="core\features\movement\edge_route.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\air_stuck\air_stuck_rise.cpp">
+      <Filter>core\features\movement\air_stuck</Filter>
     </ClCompile>
     <ClCompile Include="core\features\movement\edgebug\edgebug.cpp">
       <Filter>core\features\movement\edgebug</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\edgebug_sound.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\fireman\fireman.cpp">
+      <Filter>core\features\movement\fireman</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\f_move.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\fireman\geometry.cpp">
+      <Filter>core\features\movement\fireman</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\head_lips.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\ground\edge_jump.cpp">
+      <Filter>core\features\movement\ground</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\head_surf.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\ground\edge_stop.cpp">
+      <Filter>core\features\movement\ground</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_fr\geometry.cpp">
-      <Filter>core\features\movement\mori_fr</Filter>
+    <ClCompile Include="core\features\movement\ground\quick_stop.cpp">
+      <Filter>core\features\movement\ground</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_fr\native.cpp">
-      <Filter>core\features\movement\mori_fr</Filter>
+    <ClCompile Include="core\features\movement\ground\slow_walk.cpp">
+      <Filter>core\features\movement\ground</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_ps\ps_native.cpp">
-      <Filter>core\features\movement\mori_ps</Filter>
+    <ClCompile Include="core\features\movement\head_surf\head_lips.cpp">
+      <Filter>core\features\movement\head_surf</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_ps\recovered\command_capture.cpp">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    <ClCompile Include="core\features\movement\head_surf\head_surf.cpp">
+      <Filter>core\features\movement\head_surf</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_ps\recovered\pixel_control.cpp">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    <ClCompile Include="core\features\movement\jump\air_auto_duck.cpp">
+      <Filter>core\features\movement\jump</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_ps\recovered\pixel_search.cpp">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
+    <ClCompile Include="core\features\movement\jump\bhop.cpp">
+      <Filter>core\features\movement\jump</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_shared\physics.cpp">
-      <Filter>core\features\movement\mori_shared</Filter>
+    <ClCompile Include="core\features\movement\jump\crouch_bug.cpp">
+      <Filter>core\features\movement\jump</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_shared\shared_command.cpp">
-      <Filter>core\features\movement\mori_shared</Filter>
+    <ClCompile Include="core\features\movement\jump\delay_hop.cpp">
+      <Filter>core\features\movement\jump</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_shared\shared_native.cpp">
-      <Filter>core\features\movement\mori_shared</Filter>
+    <ClCompile Include="core\features\movement\jump\jump_bug.cpp">
+      <Filter>core\features\movement\jump</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_strafe\strafe_entry.cpp">
-      <Filter>core\features\movement\mori_strafe</Filter>
+    <ClCompile Include="core\features\movement\jump\jump_common.cpp">
+      <Filter>core\features\movement\jump</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_tb\air_stuck.cpp">
-      <Filter>core\features\movement\mori_tb</Filter>
+    <ClCompile Include="core\features\movement\jump\long_mini_jump.cpp">
+      <Filter>core\features\movement\jump</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_tb\CTextureBug.cpp">
-      <Filter>core\features\movement\mori_tb</Filter>
+    <ClCompile Include="core\features\movement\ladder\fast_ladder.cpp">
+      <Filter>core\features\movement\ladder</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_tb\LumiaTextureBug.cpp">
-      <Filter>core\features\movement\mori_tb</Filter>
+    <ClCompile Include="core\features\movement\ladder\ladder_edge_jump.cpp">
+      <Filter>core\features\movement\ladder</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_tb\tb_entry.cpp">
-      <Filter>core\features\movement\mori_tb</Filter>
+    <ClCompile Include="core\features\movement\ladder\ladder_glide.cpp">
+      <Filter>core\features\movement\ladder</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\mori_tb\tb_host.cpp">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClCompile>
-    <ClCompile Include="core\features\movement\move_hold.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\ladder\ladder_regrab.cpp">
+      <Filter>core\features\movement\ladder</Filter>
     </ClCompile>
     <ClCompile Include="core\features\movement\movement.cpp">
       <Filter>core\features\movement</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\movement_common.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\pixelsurf\pixelsurf.cpp">
+      <Filter>core\features\movement\pixelsurf</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\physics_mesh.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\risebug\risebug.cpp">
+      <Filter>core\features\movement\risebug</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\pixelsurf_recode.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\risebug\wall_edges.cpp">
+      <Filter>core\features\movement\risebug</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\risebug.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\air_model.cpp">
+      <Filter>core\features\movement\shared</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\solace_common.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\edge_policy.cpp">
+      <Filter>core\features\movement\shared</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\solace_plan.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\f_move.cpp">
+      <Filter>core\features\movement\shared</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\solace_vars.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\feature_common.cpp">
+      <Filter>core\features\movement\shared</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\subtick_steps.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\move_vars.cpp">
+      <Filter>core\features\movement\shared</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\velocity_common.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\movement_common.cpp">
+      <Filter>core\features\movement\shared</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\velocity_ground.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\physics\physics.cpp">
+      <Filter>core\features\movement\shared\physics</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\velocity_jump.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\physics\physics_command.cpp">
+      <Filter>core\features\movement\shared\physics</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\velocity_keys.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\physics\physics_native.cpp">
+      <Filter>core\features\movement\shared\physics</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\velocity_ladder.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\physics_mesh.cpp">
+      <Filter>core\features\movement\shared</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\velocity_strafe.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\subtick_steps.cpp">
+      <Filter>core\features\movement\shared</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\velocity_trial.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\trial.cpp">
+      <Filter>core\features\movement\shared</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\wall_edges.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\trick_common.cpp">
+      <Filter>core\features\movement\shared</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\wall_rows.cpp">
-      <Filter>core\features\movement</Filter>
+    <ClCompile Include="core\features\movement\shared\trick_plan.cpp">
+      <Filter>core\features\movement\shared</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\shared\trick_sound.cpp">
+      <Filter>core\features\movement\shared</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\strafe\advanced_strafe.cpp">
+      <Filter>core\features\movement\strafe</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\strafe\auto_strafe.cpp">
+      <Filter>core\features\movement\strafe</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\strafe\legit_strafe.cpp">
+      <Filter>core\features\movement\strafe</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\strafe\null_strafes.cpp">
+      <Filter>core\features\movement\strafe</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\strafe\snap_tap.cpp">
+      <Filter>core\features\movement\strafe</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\strafe\strafe_common.cpp">
+      <Filter>core\features\movement\strafe</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\texturebug\texturebug.cpp">
+      <Filter>core\features\movement\texturebug</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\texturebug\texturebug_entry.cpp">
+      <Filter>core\features\movement\texturebug</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\texturebug\texturebug_host.cpp">
+      <Filter>core\features\movement\texturebug</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\texturebug\texturebug_route.cpp">
+      <Filter>core\features\movement\texturebug</Filter>
     </ClCompile>
     <ClCompile Include="core\features\oldhuds\cod4.cpp">
       <Filter>core\features\oldhuds</Filter>
@@ -498,6 +564,9 @@
     <ClCompile Include="core\features\prediction\run_command_trial.cpp">
       <Filter>core\features\prediction</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\scaleform\sf.cpp">
+      <Filter>core\features\scaleform</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\screen\bloom.cpp">
       <Filter>core\features\screen</Filter>
     </ClCompile>
@@ -505,9 +574,6 @@
       <Filter>core\features\screen</Filter>
     </ClCompile>
     <ClCompile Include="core\features\screen\fx.cpp">
-      <Filter>core\features\screen</Filter>
-    </ClCompile>
-    <ClCompile Include="core\features\screen\hud_point.cpp">
       <Filter>core\features\screen</Filter>
     </ClCompile>
     <ClCompile Include="core\features\screen\screen.cpp">
@@ -603,6 +669,9 @@
     <ClCompile Include="core\menu\menu_deps.cpp">
       <Filter>core\menu</Filter>
     </ClCompile>
+    <ClCompile Include="core\menu\menu_esp.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
     <ClCompile Include="core\menu\menu_misc_pure.cpp">
       <Filter>core\menu</Filter>
     </ClCompile>
@@ -616,9 +685,6 @@
       <Filter>core\menu</Filter>
     </ClCompile>
     <ClCompile Include="core\menu\menu_tab_visuals.cpp">
-      <Filter>core\menu</Filter>
-    </ClCompile>
-    <ClCompile Include="core\menu\menu_esp.cpp">
       <Filter>core\menu</Filter>
     </ClCompile>
     <ClCompile Include="core\menu\minesweeper.cpp">
@@ -741,6 +807,15 @@
     <ClInclude Include="core\config\visual_variables.inc">
       <Filter>core\config</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\aimbot\aimbot.h">
+      <Filter>core\features\aimbot</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\aimbot\grenade_aim.h">
+      <Filter>core\features\aimbot</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\aimbot\grenade_math.h">
+      <Filter>core\features\aimbot</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\chud\chud.h">
       <Filter>core\features\chud</Filter>
     </ClInclude>
@@ -758,6 +833,12 @@
     </ClInclude>
     <ClInclude Include="core\features\cmd_buttons.h">
       <Filter>core\features</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\esp\esp.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\esp\esp_weapons.h">
+      <Filter>core\features\esp</Filter>
     </ClInclude>
     <ClInclude Include="core\features\extras\extras.h">
       <Filter>core\features\extras</Filter>
@@ -831,179 +912,56 @@
     <ClInclude Include="core\features\misc\misc.h">
       <Filter>core\features\misc</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\air_model.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\air_stuck\air_log.h">
+      <Filter>core\features\movement\air_stuck</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\edge_policy.h">
-      <Filter>core\features\movement</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\edge_route.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\air_stuck\air_stuck.h">
+      <Filter>core\features\movement\air_stuck</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\edgebug\eb_logic.h">
       <Filter>core\features\movement\edgebug</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\f_move_compat.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\fireman\command.h">
+      <Filter>core\features\movement\fireman</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\head_audit.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\fireman\diagnostics.h">
+      <Filter>core\features\movement\fireman</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\head_continuation.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\fireman\geometry.h">
+      <Filter>core\features\movement\fireman</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\head_lifecycle.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\fireman\host.h">
+      <Filter>core\features\movement\fireman</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\head_lips.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\fireman\ladder_trace.h">
+      <Filter>core\features\movement\fireman</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\head_policy.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\fireman\options.h">
+      <Filter>core\features\movement\fireman</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\mori_fr\command.h">
-      <Filter>core\features\movement\mori_fr</Filter>
+    <ClInclude Include="core\features\movement\fireman\planner.h">
+      <Filter>core\features\movement\fireman</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\mori_fr\control.h">
-      <Filter>core\features\movement\mori_fr</Filter>
+    <ClInclude Include="core\features\movement\fireman\search.h">
+      <Filter>core\features\movement\fireman</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\mori_fr\diagnostics.h">
-      <Filter>core\features\movement\mori_fr</Filter>
+    <ClInclude Include="core\features\movement\ground\ground_common.h">
+      <Filter>core\features\movement\ground</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\mori_fr\geometry.h">
-      <Filter>core\features\movement\mori_fr</Filter>
+    <ClInclude Include="core\features\movement\head_surf\edgesurf_search.h">
+      <Filter>core\features\movement\head_surf</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\mori_fr\host.h">
-      <Filter>core\features\movement\mori_fr</Filter>
+    <ClInclude Include="core\features\movement\head_surf\head_audit.h">
+      <Filter>core\features\movement\head_surf</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\mori_fr\ladder_trace.h">
-      <Filter>core\features\movement\mori_fr</Filter>
+    <ClInclude Include="core\features\movement\head_surf\head_lips.h">
+      <Filter>core\features\movement\head_surf</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\mori_fr\native.h">
-      <Filter>core\features\movement\mori_fr</Filter>
+    <ClInclude Include="core\features\movement\head_surf\head_policy.h">
+      <Filter>core\features\movement\head_surf</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\mori_fr\options.h">
-      <Filter>core\features\movement\mori_fr</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_fr\planner.h">
-      <Filter>core\features\movement\mori_fr</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_fr\search.h">
-      <Filter>core\features\movement\mori_fr</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_fr\trial.h">
-      <Filter>core\features\movement\mori_fr</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\marker_geometry.h">
-      <Filter>core\features\movement\mori_ps</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\native.h">
-      <Filter>core\features\movement\mori_ps</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\options.h">
-      <Filter>core\features\movement\mori_ps</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\ps_vars.h">
-      <Filter>core\features\movement\mori_ps</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\recovered\always_strafe.h">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\recovered\command_capture.h">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\recovered\generated\pixel_bytes.inc">
-      <Filter>core\features\movement\mori_ps\recovered\generated</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\recovered\generated\pixel_metadata.inc">
-      <Filter>core\features\movement\mori_ps\recovered\generated</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\recovered\pixel_control.h">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\recovered\pixel_search.h">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\recovered\private_model.h">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\recovered\profiling.h">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\recovered\replay.h">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\recovered\selected_edge.h">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\recovered\values.h">
-      <Filter>core\features\movement\mori_ps\recovered</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\trace_cache.h">
-      <Filter>core\features\movement\mori_ps</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_ps\transport.h">
-      <Filter>core\features\movement\mori_ps</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_shared\command.h">
-      <Filter>core\features\movement\mori_shared</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_shared\native.h">
-      <Filter>core\features\movement\mori_shared</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_shared\physics.h">
-      <Filter>core\features\movement\mori_shared</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_strafe\host.h">
-      <Filter>core\features\movement\mori_strafe</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_strafe\mori_strafe.h">
-      <Filter>core\features\movement\mori_strafe</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_strafe\reverie_autostrafe.h">
-      <Filter>core\features\movement\mori_strafe</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\adapter.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\air_stuck.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\command.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\CTextureBug.hpp">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\head_wallbug.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\hit_input.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\knobs.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\options.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\ranking.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\replay.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\rise_acquisition.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\subtick.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\tb_host.h">
-      <Filter>core\features\movement\mori_tb</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\mori_tb\yaw_diagnostics.h">
-      <Filter>core\features\movement\mori_tb</Filter>
+    <ClInclude Include="core\features\movement\jump\jump_common.h">
+      <Filter>core\features\movement\jump</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\movement.h">
       <Filter>core\features\movement</Filter>
@@ -1011,26 +969,71 @@
     <ClInclude Include="core\features\movement\movement_internal.h">
       <Filter>core\features\movement</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\physics_mesh.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\risebug\rise_state.h">
+      <Filter>core\features\movement\risebug</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\solace_common.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\risebug\wall_edges.h">
+      <Filter>core\features\movement\risebug</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\solace_plan.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\shared\air_model.h">
+      <Filter>core\features\movement\shared</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\solace_vars.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\shared\edge_policy.h">
+      <Filter>core\features\movement\shared</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\velocity_movement.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\shared\f_move_compat.h">
+      <Filter>core\features\movement\shared</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\wall_edges.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\shared\feature_api.h">
+      <Filter>core\features\movement\shared</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\wall_rows.h">
-      <Filter>core\features\movement</Filter>
+    <ClInclude Include="core\features\movement\shared\move_vars.h">
+      <Filter>core\features\movement\shared</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\shared\physics\command.h">
+      <Filter>core\features\movement\shared\physics</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\shared\physics\native.h">
+      <Filter>core\features\movement\shared\physics</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\shared\physics\physics.h">
+      <Filter>core\features\movement\shared\physics</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\shared\physics_mesh.h">
+      <Filter>core\features\movement\shared</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\shared\trick_common.h">
+      <Filter>core\features\movement\shared</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\shared\trick_plan.h">
+      <Filter>core\features\movement\shared</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\strafe\advanced_strafe.h">
+      <Filter>core\features\movement\strafe</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\strafe\strafe_common.h">
+      <Filter>core\features\movement\strafe</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\texturebug\cut_seed.h">
+      <Filter>core\features\movement\texturebug</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\texturebug\edge_surf.h">
+      <Filter>core\features\movement\texturebug</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\texturebug\head_wallbug.h">
+      <Filter>core\features\movement\texturebug</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\texturebug\knobs.h">
+      <Filter>core\features\movement\texturebug</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\texturebug\rise_acquisition.h">
+      <Filter>core\features\movement\texturebug</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\texturebug\texturebug.h">
+      <Filter>core\features\movement\texturebug</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\texturebug\texturebug_host.h">
+      <Filter>core\features\movement\texturebug</Filter>
     </ClInclude>
     <ClInclude Include="core\features\oldhuds\air_wings_mesh.h">
       <Filter>core\features\oldhuds</Filter>
@@ -1083,11 +1086,20 @@
     <ClInclude Include="core\features\prediction\air_probe.h">
       <Filter>core\features\prediction</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\prediction\net_queue.h">
+      <Filter>core\features\prediction</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\prediction\prediction.h">
       <Filter>core\features\prediction</Filter>
     </ClInclude>
     <ClInclude Include="core\features\prediction\run_command_trial.h">
       <Filter>core\features\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\prediction\start_cache.h">
+      <Filter>core\features\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\scaleform\sf_scripts.h">
+      <Filter>core\features\scaleform</Filter>
     </ClInclude>
     <ClInclude Include="core\features\screen\fx.h">
       <Filter>core\features\screen</Filter>
@@ -1106,6 +1118,9 @@
     </ClInclude>
     <ClInclude Include="core\features\view\view.h">
       <Filter>core\features\view</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\precip_vpcf.h">
+      <Filter>core\features\world</Filter>
     </ClInclude>
     <ClInclude Include="core\features\world\world_internal.h">
       <Filter>core\features\world</Filter>
@@ -1167,16 +1182,16 @@
     <ClInclude Include="core\menu\menu_deps.h">
       <Filter>core\menu</Filter>
     </ClInclude>
-    <ClInclude Include="core\menu\menu_internal.h">
+    <ClInclude Include="core\menu\menu_esp_materials.h">
+      <Filter>core\menu</Filter>
+    </ClInclude>
+    <ClInclude Include="core\menu\menu_esp_preview.h">
       <Filter>core\menu</Filter>
     </ClInclude>
     <ClInclude Include="core\menu\menu_esp_state.h">
       <Filter>core\menu</Filter>
     </ClInclude>
-    <ClInclude Include="core\menu\menu_esp_materials.h">
-      <Filter>core\menu</Filter>
-    </ClInclude>
-    <ClInclude Include="core\menu\menu_esp_preview.h">
+    <ClInclude Include="core\menu\menu_internal.h">
       <Filter>core\menu</Filter>
     </ClInclude>
     <ClInclude Include="core\menu\minesweeper.h">

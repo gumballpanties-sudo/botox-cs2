@@ -1,6 +1,7 @@
 #include "world_internal.h"
 #include "../materials/materials.h"
 #include "../../renderer/drawing.h"
+#include "../hud/hud.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,7 +9,7 @@
 #include <deque>
 
 /* own shots ( + visible teammates' bullet_impact ): tracer = eye -> first hit along the view ( traced client side when m_iShotsFired steps ), impact box there,
-   world hit marker on player_hurt where we are the attacker. movement trail = segments of our own origin */
+   world hit marker on player_hurt where we are the attacker, at own server impact on the victim ( else hit bone ). movement trail = segments of our own origin */
 namespace
 {
 	struct tracer_t {
@@ -29,7 +30,7 @@ namespace
 	};
 
 	std::deque< tracer_t > g_tracers{ };
-	std::deque< point_t > g_impacts{ }, g_boxes{ }, g_server_boxes{ }, g_markers{ };
+	std::deque< point_t > g_own_impacts{ }, g_boxes{ }, g_server_boxes{ }, g_markers{ };
 	std::deque< segment_t > g_trail{ };
 
 	int g_last_shots    = -1;
@@ -128,7 +129,6 @@ namespace
 			return;
 
 		const float now = n_world::now( );
-		push_capped( g_impacts, point_t{ hit, now }, 64 );
 
 		if ( GET_VARIABLE( g_variables.m_bullet_impacts, bool ) )
 			push_capped( g_boxes, point_t{ hit, now }, 256 );
@@ -273,6 +273,7 @@ static void bullet_impact( void* event )
 
 	const float now = n_world::now( );
 	if ( slot == local_slot ) {
+		push_capped( g_own_impacts, point_t{ position, now }, 64 );
 		if ( GET_VARIABLE( g_variables.m_bullet_impacts, bool ) )
 			push_capped( g_server_boxes, point_t{ position, now }, 256 );
 		return;
@@ -311,17 +312,29 @@ void n_world::bullets_event( void* event, const char* name )
 
 	/* event userid / attacker = player slot = controller entindex - 1 */
 	const int local_slot = EntitySystem::GetEntityIndex( controller ) - 1;
-	if ( local_slot < 0 || event_int( event, "attacker" ) != local_slot || event_int( event, "userid" ) == local_slot )
+	const int victim_slot = event_int( event, "userid" );
+	if ( local_slot < 0 || event_int( event, "attacker" ) != local_slot || victim_slot == local_slot || victim_slot < 0 || victim_slot > 63 )
 		return;
 
-	const float now      = n_world::now( );
-	const point_t* best  = nullptr;
-	for ( const point_t& impact : g_impacts )
-		if ( now - impact.m_time <= 0.5f && now >= impact.m_time )
-			best = &impact;
+	auto* victim_controller = reinterpret_cast< CCSPlayerController* >( EntitySystem::GetEntityByIndex( victim_slot + 1 ) );
+	C_BaseEntity* victim    = victim_controller ? EntitySystem::GetEntityByHandle( victim_controller->GetPawnHandle( ) ) : nullptr;
+	Vector3D bone{ };
+	if ( !victim || !n_hud::bone_position( victim, n_hud::hitgroup_bone( event_int( event, "hitgroup" ) ), bone ) || !sane_position( bone ) )
+		return;
 
-	if ( best )
-		push_capped( g_markers, point_t{ best->m_position, now }, 32 );
+	/* bullet_impact can land after player_hurt in the same tick -> bone fallback */
+	const float now     = n_world::now( );
+	Vector3D position   = bone;
+	float best_distance = 32.f;
+	for ( const point_t& impact : g_own_impacts ) {
+		const float distance = impact.m_position.DistanceTo( bone );
+		if ( now - impact.m_time <= 0.5f && now >= impact.m_time && distance < best_distance ) {
+			best_distance = distance;
+			position      = impact.m_position;
+		}
+	}
+
+	push_capped( g_markers, point_t{ position, now }, 32 );
 }
 
 void n_world::bullets_paint( )
@@ -400,7 +413,7 @@ void n_world::bullets_paint( )
 void n_world::bullets_reset( )
 {
 	g_tracers.clear( );
-	g_impacts.clear( );
+	g_own_impacts.clear( );
 	g_boxes.clear( );
 	g_server_boxes.clear( );
 	g_markers.clear( );

@@ -1,0 +1,2292 @@
+#include "../shared/air_model.h"
+
+#include <algorithm>
+
+// ---- pixelsurf ----
+//
+// Falling along the side of a ledge with the hull 1/32 off it, the bottom of the hull catches on the ledge's top edge every tick: the
+// speed falls to the -6.25 of half a tick's gravity and stays there. Near a ledge (its side within 8 units of the hull, its top at most
+// 128 below the feet) the way along the wall is tried with the game's own movement on a copy of the player, up to 32 ticks ahead:
+// one number s (-1 .. 1) says how much of the air acceleration goes off the wall or into it, the one in the middle of those that hold
+// goes into the command; while nothing holds yet the hull is brought to the 1/32.
+
+using namespace TrickCore;
+
+namespace
+{
+	constexpr float SKIN = 0.03125f;
+	constexpr int TRIAL_TICKS = 32;
+	constexpr int MAX_SIM_TICKS = 320;
+	constexpr double BUDGET_MS = 3.0;
+	constexpr double HOLD_BUDGET_MS = 5.0;
+	constexpr double NATIVE_ROOM_MS = 1.5;      // of the hold budget kept for the wall search after the native fallback (4 trials)
+	constexpr int OWN_TRACES = 160;             // of a command, the far ring of directions has 112 more
+	constexpr int FAR_TRACES = 112;
+	constexpr int TRACE_BUDGET = 900 - 24;      // traces a command (the last 24 are not for the assists)
+
+	// what a way along the wall came to
+	enum Kind : uint8_t
+	{
+		Nothing = 0, // the ticks ran out
+		Holds = 1,
+		Falls = 2,   // past the ledge, or off it
+		Lands = 3    // on it, or pushed up
+	};
+
+	struct Trial
+	{
+		float S = 0.f;
+		uint8_t What = Nothing;
+		int Slips = 0;      // ticks on the edge in a row
+		int FirstSlip = 0;
+		int FirstTouch = 0; // the first tick next to the ledge, near its height
+		int LastTick = 0;
+	};
+
+	struct PixelState
+	{
+		bool Locked = false;
+		float ViewYaw = 0.f;
+		bool HitLogged = false;
+		int Slips = 0;
+		float LastVz = 0.f;
+		float PlanYaw = 0.f;        // the move's yaw; forward / left in its frame
+		float PlanForward = 0.f;
+		float PlanLeft = 0.f;
+		float PlanCut = 0.f;
+		float PlanTurn = 0.f;
+		bool Hold = false;          // the plan held in its trial
+		float S = 0.f;
+		bool Bracket = false;
+		float Low = 0.f;
+		float High = 0.f;
+		float NormalX = 0.f;
+		float NormalY = 0.f;
+		Vector3D Point;
+		float LedgeZ = 0.f;
+		float GradX = 0.f;          // a ramp's top, LedgeZ is its height where the origin was then
+		float GradY = 0.f;
+		float AnchorX = 0.f;
+		float AnchorY = 0.f;
+
+		// the cmd the plan is in, written again on every later pass, and the surf's numbers for the log
+		uint32_t Command = 0;
+		bool WriteAgain = false;
+		float StartForward = 0.f;
+		float StartLeft = 0.f;
+		int Held = 0;
+		int Backs = 0;
+		int Boosts = 0;             // boosted commands of the surf, and what they gained along
+		float Gain = 0.f;
+		int Seconds = 0;            // commands taken on a 2nd+ pick after the game's movement refused the first
+		int Natives = 0;            // commands the model said fall, the game's movement held
+		StrafePhases Phases;       // zigzag boost of the plan
+		float HeldSpeed = 0.f;
+		float HeldZ = 0.f;
+	};
+
+	PixelState State;
+	int TracesLeft = 0;
+	ULONGLONG SlowLog = 0;
+	ULONGLONG WhyLog = 0;
+	ULONGLONG AccelLog = 0;
+	ULONGLONG CutLog = 0;
+	ULONGLONG KeptLog = 0;
+	ULONGLONG CrossLog = 0;
+	const char* SteerWhy = "";          // why the last command was not steered
+	float LiveOff[5] = {};              // last SameLive: live - model x y z vz, landed live
+	int NativeTried = 0;                // native fallback trials of this command
+	bool OnRidge = false;               // the last measured top tilts across the side
+
+	// a plan: forward / left in the frame of a yaw
+	struct Way
+	{
+		float Yaw = 0.f;
+		float Forward = 0.f;
+		float Left = 0.f;
+		float Cut = 0.f;  // the tick in two pieces, the second one into another direction
+		float Turn = 0.f;
+		StrafePhases Phases; // zigzag boost
+	};
+
+	// The same direction with one whole key: the server rounds forward / left to whole keys, so the wall search's part keys (it
+	// uses them while slower than the air's 30) would go out as one of eight directions.
+	MovePlan PlanOf(const Way& way)
+	{
+		MovePlan plan;
+		plan.Yaw = way.Yaw;
+		plan.Left = way.Left;
+		plan.CutTurn = way.Turn;
+		if (way.Forward != 0.f || (way.Left != 1.f && way.Left != -1.f && way.Left != 0.f))
+		{
+			const float direction = way.Yaw + std::atan2(way.Left, way.Forward) * 57.295776f;
+			plan.Left = way.Left >= 0.f ? 1.f : -1.f;
+			plan.Yaw = WrapYaw(direction - plan.Left * 90.f);
+		}
+		return plan;
+	}
+
+	struct Search
+	{
+		CUserCmd* Command = nullptr;
+		C_CSPlayerPawn* Pawn = nullptr;
+		CCSPlayerController* Controller = nullptr;
+		uintptr_t Services = 0;
+		std::vector<CUserCmd*> Before;
+		CommandSave Save;
+		LARGE_INTEGER Started{};
+
+		Vector3D Origin;
+		Vector3D Velocity;
+		Vector3D Mins, Maxs;
+		float Standable = 0.7f;
+		float Reach = 0.f;  // rising: how far over the feet the apex goes (ledges up to there are found)
+
+		// the traces
+		int Used = 0;
+		int Limit = OWN_TRACES;
+		bool OutOfTraces = false;
+
+		// the ledge
+		bool Found = false;
+		float Score = 10000.f;
+		float NormalX = 0.f;
+		float NormalY = 0.f;
+		Vector3D Point;
+		float LedgeZ = 0.f;
+		float Gap = 0.f;
+		float GradX = 0.f;  // a ramp's top: its rise per unit, 0 0 level
+		float GradY = 0.f;
+
+		// the trials
+		int SimTicks = 0;
+		bool OutOfBudget = false;
+		bool Slipping = false;
+		int Needed = 4;
+		float WallYaw = 0.f;
+		float WishSpeed = 30.f;
+		float Along = 0.f;
+		float MaxAngle = 90.f;
+		float MinAngle = 0.f;
+		float Side = 1.f;
+		std::vector<Trial> Trials;
+		Trial Best;
+		bool HaveBest = false;
+
+		float GapOf(const Vector3D& origin, float nx, float ny, const Vector3D& point) const
+		{
+			const float halfX = (std::max)(std::fabs(Mins.x), std::fabs(Maxs.x));
+			const float halfY = (std::max)(std::fabs(Mins.y), std::fabs(Maxs.y));
+			return ((origin.x - point.x) * nx + (origin.y - point.y) * ny) - (std::fabs(nx) * halfX + std::fabs(ny) * halfY);
+		}
+	};
+
+	// ---- ramps: a walkable top tilted along the wall, the side square to it. In the frame sheared by
+	// the slope the ride is a level one: heights under the hull's uphill corner (a box rests on a slope by it), vz less the slope's.
+	// Level: both gradients 0, every value below exactly the level one. ----
+
+	float SlopeVz(float gradX, float gradY, const Vector3D& velocity)
+	{
+		return velocity.z - (gradX * velocity.x + gradY * velocity.y);
+	}
+
+	// how much higher the top is under the uphill corner than under the origin
+	float CornerLift(float gradX, float gradY)
+	{
+		return (std::fabs(gradX) + std::fabs(gradY)) * 16.f;
+	}
+
+	// the ledge's height (LedgeZ: under the origin) where the origin is now, as the locked one goes on
+	float StateLedgeAt(const Vector3D& origin)
+	{
+		return State.LedgeZ + State.GradX * (origin.x - State.AnchorX) + State.GradY * (origin.y - State.AnchorY);
+	}
+
+	void ReportHeld(const char* why)
+	{
+		if (State.Held > 0)
+			MESSAGE_INFO("[ps] surf over: %d commands on the edge (z %.2f, %.0f u/s), the gap taken back %d times, %d boosted (%+.1f u/s), %d on a 2nd pick, %d native only: %s", State.Held, State.HeldZ,
+				State.HeldSpeed, State.Backs, State.Boosts, State.Gain, State.Seconds, State.Natives, why);
+		State.Held = 0;
+		State.Backs = 0;
+		State.Boosts = 0;
+		State.Gain = 0.f;
+		State.Seconds = 0;
+		State.Natives = 0;
+	}
+
+	void Reset(const char* why)
+	{
+		ReportHeld(why);
+		State.Locked = false;
+		State.Hold = false;
+		State.Bracket = false;
+		State.Slips = 0;
+		State.HitLogged = false;
+		State.LastVz = 0.f;
+		State.WriteAgain = false;
+	}
+
+	double ElapsedMs(const Search& search)
+	{
+		LARGE_INTEGER now, frequency;
+		QueryPerformanceCounter(&now);
+		QueryPerformanceFrequency(&frequency);
+		return static_cast<double>(now.QuadPart - search.Started.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart);
+	}
+
+	bool InBudget(Search& search)
+	{
+		if (search.SimTicks < MAX_SIM_TICKS && ElapsedMs(search) < (State.Held > 0 ? HOLD_BUDGET_MS : BUDGET_MS))
+			return true;
+		search.OutOfBudget = true;
+		return false;
+	}
+
+	// ---- the ledge ----
+
+	bool SmallBox(Search& search, const char* caller, const Vector3D& start, const Vector3D& end, CGameTrace& trace)
+	{
+		if (search.Used >= search.Limit || TracesLeft < 1)
+		{
+			search.OutOfTraces = true;
+			return false;
+		}
+
+		++search.Used;
+		--TracesLeft;
+		TraceHull(caller, start, end, Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), trace);
+		return true;
+	}
+
+	struct Floor
+	{
+		bool Ok = false; // something to stand on
+		float Z = 0.f;
+	};
+
+	// what is under a point, from 12 over the feet to 128 under them
+	Floor FloorAt(Search& search, float x, float y)
+	{
+		Floor out;
+		CGameTrace trace{};
+		const Vector3D start(x, y, search.Origin.z + 12.f + search.Reach), end(x, y, search.Origin.z - 128.f);
+		if (!SmallBox(search, "pixelsurf floor", start, end, trace) || !ValidHit(trace))
+			return out;
+
+		out.Ok = trace.Normal.z >= search.Standable;
+		out.Z = start.z + (end.z - start.z) * trace.Fraction;
+		return out;
+	}
+
+	// the ledge begins between the two
+	bool Begins(const Floor& far_, const Floor& near_)
+	{
+		return far_.Ok && (!near_.Ok || near_.Z + 3.f < far_.Z);
+	}
+
+	// the side of a ledge that begins between two distances of a direction. False: no traces left.
+	bool LookAtSide(Search& search, float dirX, float dirY, float ledgeZ, float dz, float nearBy, float farOff, const float* heights, int count)
+	{
+		for (int i = 0; i < 7; ++i)
+		{
+			if (TracesLeft < 1 || search.Used >= search.Limit)
+				break;
+
+			const float middle = (nearBy + farOff) * 0.5f;
+			const Floor floor = FloorAt(search, search.Origin.x + dirX * middle, search.Origin.y + dirY * middle);
+			if (floor.Ok && std::fabs(floor.Z - ledgeZ) <= 2.f)
+				farOff = middle;
+			else
+				nearBy = middle;
+		}
+
+		for (int i = 0; i < count; ++i)
+		{
+			const Vector3D start(search.Origin.x, search.Origin.y, ledgeZ - heights[i]);
+			const Vector3D end(search.Origin.x + dirX * (farOff + 2.f), search.Origin.y + dirY * (farOff + 2.f), start.z);
+			CGameTrace trace{};
+			if (!SmallBox(search, "pixelsurf side", start, end, trace))
+				return false;
+
+			if (!ValidHit(trace) || !(std::fabs(trace.Normal.z) < 0.2f))
+				continue;
+
+			float nx = trace.Normal.x, ny = trace.Normal.y;
+			const float squared = nx * nx + ny * ny;
+			if (!(squared > 0.25f))
+				continue;
+
+			const float scale = 1.f / std::sqrt(squared);
+			nx *= scale;
+			ny *= scale;
+			SnapAxis(nx, ny);
+			if (!(-dirX * nx - dirY * ny >= 0.75f))
+				continue;
+
+			const float support = (std::fabs(nx) + std::fabs(ny)) * 0.125f;
+			const Vector3D point(start.x + (end.x - start.x) * trace.Fraction - support * nx, start.y + (end.y - start.y) * trace.Fraction - support * ny, ledgeZ);
+			const float gap = search.GapOf(search.Origin, nx, ny, point);
+			if (std::fabs(gap) <= 8.f)
+			{
+				const float score = (std::max)(dz, 0.f) * 0.005f + std::fabs(gap - SKIN);
+				if (score < search.Score)
+				{
+					search.Score = score;
+					search.NormalX = nx;
+					search.NormalY = ny;
+					search.Point = point;
+					search.LedgeZ = ledgeZ;
+					search.Gap = gap;
+					search.Found = true;
+				}
+			}
+			break;
+		}
+
+		return true;
+	}
+
+	void FindLedge(Search& search)
+	{
+		static const float HEIGHTS[2] = { 1.f, 0.25f };
+
+		// jumping from a floor under it (de_nuke railings, 50 over the floor): its top is over feet + 12, the floor probes started
+		// in it and locked on a ledge that is not there
+		search.Reach = 0.f;
+		if (search.Velocity.z > 0.f && State.Held < 1)
+		{
+			const float gravity = Read<float>(reinterpret_cast<uintptr_t>(search.Pawn), Field("C_BaseEntity", "m_flGravityScale"), 1.f) * Gravity();
+			if (Finite(gravity) && gravity >= 1.f)
+				search.Reach = (std::min)(search.Velocity.z * search.Velocity.z / (2.f * gravity), 80.f);
+		}
+
+		// the one it is at
+		if (State.Locked && search.Reach <= 0.f)
+		{
+			const float gap = search.GapOf(search.Origin, State.NormalX, State.NormalY, State.Point);
+			const float ledgeZ = StateLedgeAt(search.Origin);
+			const float dz = search.Origin.z - ledgeZ;
+			if (std::fabs(gap) <= 8.f && dz <= 128.f && dz >= -8.f)
+			{
+				search.NormalX = State.NormalX;
+				search.NormalY = State.NormalY;
+				search.Point = State.Point;
+				search.LedgeZ = ledgeZ;
+				search.GradX = State.GradX;
+				search.GradY = State.GradY;
+				search.Gap = gap;
+				search.Found = true;
+				return;
+			}
+		}
+
+		// 16 directions, 12 and 20 units out
+		for (int i = 0; i < 16; ++i)
+		{
+			if (TracesLeft < 2 || search.Limit - 2 < search.Used)
+				break;
+
+			const float angle = static_cast<float>(i) * 360.f * 0.0625f * 0.017453292f;
+			const float c = cosf(angle), s = sinf(angle);
+			const Floor nearBy = FloorAt(search, search.Origin.x + c * 12.f, search.Origin.y + s * 12.f);
+			const Floor farOff = FloorAt(search, search.Origin.x + c * 20.f, search.Origin.y + s * 20.f);
+			if (!Begins(farOff, nearBy))
+				continue;
+
+			const float dz = search.Origin.z - farOff.Z;
+			if (!(dz >= -8.f - search.Reach && dz <= 128.f))
+				continue;
+
+			if (!LookAtSide(search, c, s, farOff.Z, dz, 12.f, 20.f, HEIGHTS, 1))
+				break;
+		}
+
+		if (search.Found || search.OutOfTraces)
+			return;
+
+		// a narrow one: right at the hull
+		search.Limit += FAR_TRACES;
+		const float halfX = (std::max)(std::fabs(search.Mins.x), std::fabs(search.Maxs.x));
+		const float halfY = (std::max)(std::fabs(search.Mins.y), std::fabs(search.Maxs.y));
+		for (int i = 0; i < 16; ++i)
+		{
+			if (TracesLeft < FAR_TRACES || search.Limit - 2 < search.Used)
+				break;
+
+			const float angle = static_cast<float>(i) * 360.f * 0.0625f * 0.017453292f;
+			const float c = cosf(angle), s = sinf(angle);
+			const float support = std::fabs(c) * halfX + std::fabs(s) * halfY;
+			const Floor base = FloorAt(search, search.Origin.x + (support - 4.f) * c, search.Origin.y + (support - 4.f) * s);
+
+			float before = support - 4.f;
+			for (float step : { -2.f, 0.f, 2.f, 4.f })
+			{
+				const float at = support + step;
+				const Floor floor = FloorAt(search, search.Origin.x + at * c, search.Origin.y + at * s);
+				if (!Begins(floor, base))
+				{
+					before = at;
+					continue;
+				}
+
+				const float dz = search.Origin.z - floor.Z;
+				if (dz >= -8.f - search.Reach && dz <= 128.f && !LookAtSide(search, c, s, floor.Z, dz, before, at, HEIGHTS, 2))
+					return;
+				break;
+			}
+		}
+	}
+
+	// A ledge of faces a degree or two apart (nuke's roofs, the silo): the face under the hull's leading corner once the wall turns
+	// toward it. Lab 12-06: every draw of the crossing "lands" there, the leading corner is over the next face's top by then.
+	// (a wall that turns away stays on the old face until the hull is past it, as before)
+	void FollowTurn(Search& search)
+	{
+		const float nx = search.NormalX, ny = search.NormalY;
+		const float along = search.Velocity.x * -ny + search.Velocity.y * nx;
+		if (std::fabs(along) < 30.f || search.GradX != 0.f || search.GradY != 0.f || TracesLeft < 1)
+			return;
+
+		const float tx = along > 0.f ? -ny : ny, ty = along > 0.f ? nx : -nx;
+		const float cx = std::fabs(nx) > 0.3f ? (nx > 0.f ? -16.f : 16.f) : (tx > 0.f ? 16.f : -16.f);
+		const float cy = std::fabs(ny) > 0.3f ? (ny > 0.f ? -16.f : 16.f) : (ty > 0.f ? 16.f : -16.f);
+		const float box = (std::fabs(nx) + std::fabs(ny)) * 0.125f;
+		const float out = 2.f + box + (std::max)(-search.Gap, 0.f), in = search.Gap + 2.f;
+		const Vector3D start(search.Origin.x + cx + nx * out, search.Origin.y + cy + ny * out, search.LedgeZ - 0.75f);
+		const Vector3D end(search.Origin.x + cx - nx * in, search.Origin.y + cy - ny * in, start.z);
+		CGameTrace trace{};
+		--TracesLeft;
+		TraceHull("pixelsurf turn", start, end, Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), trace);
+		if (!ValidHit(trace) || std::fabs(trace.Normal.z) >= 0.2f)
+			return;
+
+		float hx = trace.Normal.x, hy = trace.Normal.y;
+		const float length = std::sqrt(hx * hx + hy * hy);
+		if (!(length > 0.5f))
+			return;
+		hx /= length;
+		hy /= length;
+		SnapAxis(hx, hy);
+		const float same = hx * nx + hy * ny;
+		// 0.4 to 3 degrees, and leaning against the way the hull goes: nearer ahead. (the silo's 6 a face: lab falls 133 -> 128 with those)
+		if (same < 0.9986f || same > 0.99998f || hx * tx + hy * ty >= 0.f)
+			return;
+
+		// not while the hull still rides the old face by its other corner (lab: taken 1.16 off the new one, the ride ended 27 units early)
+		const float support = (std::fabs(hx) + std::fabs(hy)) * 0.125f;
+		const Vector3D point(start.x + (end.x - start.x) * trace.Fraction - support * hx, start.y + (end.y - start.y) * trace.Fraction - support * hy, search.LedgeZ);
+		const float gap = search.GapOf(search.Origin, hx, hy, point);
+		if (gap > search.Gap + 0.01f)
+			return;
+
+		search.NormalX = hx;
+		search.NormalY = hy;
+		search.Point = point;
+		search.Gap = gap;
+		static ULONGLONG turnLog = 0;
+		if (Every(turnLog, 250))
+			MESSAGE_INFO("[ps] the wall turns %.2f degrees toward the hull: its next face taken (gap %.4f)", std::acos((std::min)(same, 1.f)) * 57.295776f, search.Gap);
+	}
+
+	// ---- the way along the wall ----
+
+	Way WayFor(const Search& search, float s)
+	{
+		Way out;
+		float angle = search.MaxAngle - (search.MaxAngle - search.MinAngle) * std::fabs(s);
+		const float sign = s >= 0.f ? -search.Side : search.Side;
+		if (search.Along <= search.WishSpeed)
+		{
+			angle = (90.f - angle) * sign * 0.017453292f;
+			out.Forward = cosf(angle);
+			out.Left = sinf(angle);
+			out.Yaw = search.WallYaw;
+			if (std::fabs(out.Forward) < 1e-5f)
+				out.Forward = 0.f;
+			if (std::fabs(out.Left) < 1e-5f)
+				out.Left = 0.f;
+		}
+		else
+		{
+			out.Yaw = WrapYaw((s >= 0.f ? search.Side : -search.Side) * angle + search.WallYaw);
+			out.Left = sign;
+		}
+		return out;
+	}
+
+	void Put(Search& search, const Way& way, float startForward, float startLeft)
+	{
+		const MovePlan plan = PlanOf(way);
+		ApplyMove(search.Command, startForward, startLeft, State.ViewYaw, plan, way.Cut, true);
+		if (way.Phases.Count > 0)
+			ApplyPhases(search.Command, plan.Yaw, way.Phases);
+		DropEmptySteps(search.Command);
+		SyncButtons(search.Command);
+	}
+
+	Trial RunTrial(Search& search, const Way& way, int ticks)
+	{
+		Trial out;
+		if (!InBudget(search))
+			return out;
+
+		search.Save.Restore(search.Command);
+		Put(search, way, State.StartForward, State.StartLeft);
+
+		float beforeVz = search.Velocity.z;
+		float beforeZ = search.Origin.z;
+		bool slipping = search.Slipping;
+
+		RunCommandTrial::Run(search.Controller, search.Pawn, search.Command, search.Before, ticks, [&](int tick) -> bool
+			{
+				++search.SimTicks;
+
+				TrialResult after;
+				if (!ReadAfter(search.Pawn, search.Services, after))
+					return true;
+
+				out.LastTick = tick;
+				const float dz = after.Origin.z - search.LedgeZ;
+				if (after.Landed)
+				{
+					out.What = dz >= -2.f ? Lands : Falls;
+					return true;
+				}
+				if (dz < -8.f)
+				{
+					out.What = Falls;
+					return true;
+				}
+
+				const float vz = after.Velocity.z;
+				bool slip = false;
+				if (dz <= 2.f && std::fabs(search.GapOf(after.Origin, search.NormalX, search.NormalY, search.Point)) <= 2.f)
+				{
+					if (out.FirstTouch == 0)
+						out.FirstTouch = tick;
+
+					slip = vz <= 0.5f && vz >= -8.f && (beforeVz <= -15.f || (slipping && std::fabs(after.Origin.z - beforeZ) <= 1.f));
+				}
+
+				if (slip)
+				{
+					slipping = true;
+					++out.Slips;
+					if (out.FirstSlip == 0)
+						out.FirstSlip = tick;
+					if (out.Slips >= search.Needed)
+					{
+						out.What = Holds;
+						return true;
+					}
+				}
+				else if (out.Slips > 0)
+				{
+					out.What = (vz > 0.5f || dz > 2.f) ? Lands : Falls;
+					return true;
+				}
+				else
+				{
+					slipping = false;
+				}
+
+				beforeVz = vz;
+				beforeZ = after.Origin.z;
+
+				if (!InBudget(search))
+					return true;
+
+				// the tick after it is the same command again
+				static const uint32_t forward = Field("CPlayer_MovementServices", "m_flCmdForwardMove");
+				static const uint32_t left = Field("CPlayer_MovementServices", "m_flCmdLeftMove");
+				Put(search, way, Read<float>(search.Services, forward, 0.f), Read<float>(search.Services, left, 0.f));
+				return false;
+			}, false);
+
+		if (!search.Slipping && out.What == Nothing && out.Slips > 1 && out.LastTick >= ticks)
+			out.What = Holds;
+
+		search.Save.Restore(search.Command);
+		return out;
+	}
+
+	// a trial that counts
+	Trial Try(Search& search, float s, int ticks)
+	{
+		Trial out = RunTrial(search, WayFor(search, s), ticks);
+		out.S = s;
+		search.Trials.push_back(out);
+
+		bool better = !search.HaveBest;
+		if (!better)
+		{
+			const bool holds = out.What == Holds, bestHolds = search.Best.What == Holds;
+			if (holds != bestHolds)
+				better = holds;
+			else if (out.Slips != search.Best.Slips)
+				better = out.Slips > search.Best.Slips;
+			else
+				better = out.Slips >= 1 && out.FirstSlip < search.Best.FirstSlip;
+		}
+
+		if (better)
+		{
+			search.Best = out;
+			search.HaveBest = true;
+		}
+		return out;
+	}
+
+	std::vector<Trial> Sorted(const Search& search)
+	{
+		std::vector<Trial> out = search.Trials;
+		std::stable_sort(out.begin(), out.end(), [](const Trial& a, const Trial& b) { return a.S < b.S; });
+		return out;
+	}
+
+	// between one that falls and one that lands there is one that holds
+	bool Between(const std::vector<Trial>& sorted, float& a, float& b, uint8_t& what)
+	{
+		for (size_t i = 1; i < sorted.size(); ++i)
+		{
+			const uint8_t one = sorted[i - 1].What, two = sorted[i].What;
+			if ((one == Falls && two == Lands) || (one == Lands && two == Falls))
+			{
+				a = sorted[i - 1].S;
+				b = sorted[i].S;
+				what = one;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// the last one that holds on the way from one that does to one that does not
+	float Edge(Search& search, float good, float bad, int ticks)
+	{
+		for (int i = 0; i < 6 && InBudget(search); ++i)
+		{
+			const float middle = (good + bad) * 0.5f;
+			const Trial trial = Try(search, middle, ticks);
+			if (trial.What == Nothing)
+				break;
+			if (trial.What == Holds)
+				good = middle;
+			else
+				bad = middle;
+		}
+		return good;
+	}
+
+	float Middle(Search& search, float low, float high, float below, float above, int ticks, float& outLow, float& outHigh)
+	{
+		outLow = below < low ? Edge(search, low, below, ticks) : low;
+		outHigh = high < above ? Edge(search, high, above, ticks) : high;
+		return (outLow + outHigh) * 0.5f;
+	}
+
+	// the speed off the wall after one tick
+	float AwayAfter(Search& search, float s)
+	{
+		float out = NAN;
+		search.Save.Restore(search.Command);
+		Put(search, WayFor(search, s), State.StartForward, State.StartLeft);
+		RunCommandTrial::Run(search.Controller, search.Pawn, search.Command, search.Before, 1, [&](int) -> bool
+			{
+				++search.SimTicks;
+				TrialResult after;
+				if (ReadAfter(search.Pawn, search.Services, after))
+					out = after.Velocity.x * search.NormalX + after.Velocity.y * search.NormalY;
+				return true;
+			}, false);
+		search.Save.Restore(search.Command);
+		return out;
+	}
+
+	// to 1/32 off the wall
+	float Approach(Search& search, float s)
+	{
+		if (!InBudget(search))
+			return s;
+
+		const float still = AwayAfter(search, 0.f);
+		if (!Finite(still))
+			return 0.f;
+
+		const float target = std::clamp((SKIN - search.Gap) * 16.f, -16.f, 16.f);
+		const float off = still - target;
+		if (!(std::fabs(off) > 0.05f))
+			return 0.f;
+
+		// s 1 goes into the wall, -1 off it
+		const bool into = target < still;
+		float low = into ? 0.f : -1.f;
+		float high = into ? 1.f : 0.f;
+		if (!InBudget(search))
+			return (low + high) * 0.5f;
+
+		const float end = into ? 1.f : -1.f;
+		const float there = AwayAfter(search, end);
+		if (!Finite(there))
+			return (low + high) * 0.5f;
+
+		const float left = there - target;
+		float atLow = into ? off : left;
+		float atHigh = into ? left : off;
+		if (std::fabs(left) <= 0.05f || !(atLow > 0.f) || !(atHigh < 0.f))
+			return end;
+
+		int side = 0;
+		float middle = end;
+		for (int i = 0; i < 12; ++i)
+		{
+			if (!(high - low > 0.000244140625f) || !InBudget(search))
+				break;
+
+			middle = (low * atHigh - high * atLow) / (atHigh - atLow);
+			if (!Finite(middle) || middle <= low || high <= middle)
+				middle = (low + high) * 0.5f;
+
+			const float away = AwayAfter(search, middle);
+			if (!Finite(away))
+				break;
+
+			const float now = away - target;
+			if (std::fabs(now) <= 0.05f)
+				return middle;
+
+			if (now > 0.f)
+			{
+				low = middle;
+				atLow = now;
+				if (side < 0)
+					atHigh *= 0.5f;
+				side = -1;
+			}
+			else
+			{
+				high = middle;
+				atHigh = now;
+				if (side > 0)
+					atLow *= 0.5f;
+				side = 1;
+			}
+		}
+
+		return middle;
+	}
+
+	// ---- the search ----
+
+	// what goes into the command, and whether it holds
+	Way FindWay(Search& search, bool same)
+	{
+		const float before = same ? State.S : 0.f;
+		const auto choose = [&](float s, bool hold) -> Way
+			{
+				State.Hold = hold;
+				State.S = s;
+				return WayFor(search, s);
+			};
+		const auto approach = [&]() -> Way
+			{
+				const float s = Approach(search, before);
+				if (!search.OutOfBudget)
+					State.Bracket = false;
+				return choose(s, false);
+			};
+
+		// the plan it has still holds
+		if (same && State.Hold)
+		{
+			Way kept;
+			kept.Yaw = State.PlanYaw;
+			kept.Forward = State.PlanForward;
+			kept.Left = State.PlanLeft;
+			const Trial trial = RunTrial(search, kept, TRIAL_TICKS);
+			if (trial.What == Holds || (trial.What == Nothing && search.OutOfBudget))
+			{
+				State.Hold = true;
+				return kept;
+			}
+		}
+
+		if (!InBudget(search))
+			return choose(before, false);
+
+		// half a second away at most
+		const float gravity = Read<float>(reinterpret_cast<uintptr_t>(search.Pawn), Field("C_BaseEntity", "m_flGravityScale"), 1.f) * Gravity();
+		const float fall = (Finite(gravity) && gravity >= 1.f) ? gravity * 0.5f * 0.5f * -0.5f : -100.f;
+		if ((std::min)(search.Velocity.z * 0.5f + fall, 0.f) + search.Origin.z - search.LedgeZ > 26.f)
+			return approach();
+
+		// straight along
+		const Trial first = Try(search, 0.f, TRIAL_TICKS);
+		if (first.What == Holds)
+		{
+			State.Bracket = true;
+			State.Low = 0.f;
+			State.High = 0.f;
+			return choose(0.f, true);
+		}
+		if (first.What == Nothing && first.FirstTouch < 1 && first.Slips < 1)
+			return approach();
+
+		const int reach = first.LastTick + search.Needed;
+		const int ticks = reach < 27 ? (std::max)(reach, 6) + 6 : TRIAL_TICKS;
+
+		float a = 0.f, b = 0.f;
+		uint8_t what = Nothing;
+		bool scan = true;
+		if (same && State.Bracket)
+		{
+			const float low = State.Low, high = State.High;
+			if (InBudget(search))
+				Try(search, std::clamp((low + high) * 0.5f, -1.f, 1.f), ticks);
+			const float width = (std::max)(high - low, 0.03f);
+			if (InBudget(search))
+				Try(search, std::clamp(low - width, -1.f, 1.f), ticks);
+			if (InBudget(search))
+				Try(search, std::clamp(high + width, -1.f, 1.f), ticks);
+			scan = search.Best.What != Holds && !Between(Sorted(search), a, b, what);
+		}
+
+		if (scan)
+		{
+			for (float s : { -0.875f, -0.625f, -0.375f, -0.125f, 0.125f, 0.375f, 0.625f, 0.875f })
+			{
+				if (!InBudget(search))
+					break;
+				Try(search, s, ticks);
+			}
+		}
+
+		const std::vector<Trial> sorted = Sorted(search);
+		const float best = search.Best.S;
+
+		if (search.Best.What == Holds)
+		{
+			float low = best, high = best, s = best;
+			int at = -1;
+			for (size_t i = 0; i < sorted.size() && at < 0; ++i)
+			{
+				if (sorted[i].S == best)
+					at = static_cast<int>(i);
+			}
+
+			if (at >= 0)
+			{
+				// all of those next to it that hold too, then how far it goes on both sides
+				int from = at, to = at;
+				while (from > 0 && sorted[from - 1].What == Holds)
+					--from;
+				while (to + 1 < static_cast<int>(sorted.size()) && sorted[to + 1].What == Holds)
+					++to;
+
+				const float below = from > 0 ? sorted[from - 1].S : sorted[from].S;
+				const float above = to + 1 < static_cast<int>(sorted.size()) ? sorted[to + 1].S : sorted[to].S;
+				const float middle = Middle(search, sorted[from].S, sorted[to].S, below, above, ticks, low, high);
+				if (InBudget(search) && Try(search, middle, ticks).What == Holds)
+					s = middle;
+			}
+
+			State.Bracket = true;
+			State.Low = (std::min)(low, high);
+			State.High = (std::max)(low, high);
+			return choose(s, true);
+		}
+
+		if (!Between(sorted, a, b, what))
+		{
+			if (search.Best.Slips < 1)
+				return approach();
+
+			State.Bracket = true;
+			State.Low = best;
+			State.High = best;
+			return choose(best, false);
+		}
+
+		// between one that falls and one that lands
+		for (int i = 0; i < 12 && InBudget(search); ++i)
+		{
+			const float s = (a + b) * 0.5f;
+			const Trial trial = Try(search, s, ticks);
+			if (trial.What == Holds)
+			{
+				float low, high;
+				const float middle = Middle(search, s, s, (std::min)(a, b), (std::max)(a, b), ticks, low, high);
+				float out = s;
+				if (InBudget(search) && Try(search, middle, ticks).What == Holds)
+					out = middle;
+
+				State.Bracket = true;
+				State.Low = (std::min)(low, high);
+				State.High = (std::max)(low, high);
+				return choose(out, true);
+			}
+
+			if (trial.What == what)
+				a = s;
+			else if (trial.What == Falls || trial.What == Lands)
+				b = s;
+			else
+				break;
+		}
+
+		State.Bracket = true;
+		State.Low = (std::min)(a, b);
+		State.High = (std::max)(a, b);
+		return choose(search.Best.Slips < 1 ? (a + b) * 0.5f : search.Best.S, false);
+	}
+
+	// ---- the crossing of the ledge's height, steered exactly ----
+	//
+	// A command that takes the hull past the ledge's top is caught on it while the hull is beside its side within the trace's 1/32 and
+	// goes a hair into it; it stays there for as long as every command goes into it by at least a float's step and the way to the
+	// side is not used up. The speed across the wall can be set to any value with one key, so the hull is
+	// brought to the middle of the 1/32 while it falls and the crossing is picked with the movement's model. The wall search (above)
+	// is for everything this does not find.
+
+	constexpr float ENTRY_GAP = 0.021f;
+	constexpr float HOVER_GAP = 0.0276f;
+	constexpr double DRAW_MS = 1.4;
+	constexpr double BACK_MS = 1.6;
+	constexpr double LOOK_MS = 1.2;     // the approach's look into the command that crosses the ledge
+	constexpr float ON_EDGE_SPEED = -8.f;
+
+	struct Rim
+	{
+		AirModel::Rules Air;
+		AirModel::Player Start;
+		float Face = 0.f;    // normal . point of the ledge's side
+		float Top = 0.f;
+		float Support = 16.f;
+		float AlongX = 0.f;
+		float AlongY = 0.f;
+		float Accel = 11.71875f;
+		float Least = 0.02f; // u/s into the wall that still moves the hull at all (a float's step at these coordinates)
+		float GradX = 0.f;   // a ramp's top: Top is its height at TopX TopY, rising by these per unit
+		float GradY = 0.f;
+		float TopX = 0.f;
+		float TopY = 0.f;
+		float WallX = 0.f;   // out of the side, for the gradient along it
+		float WallY = 0.f;
+		bool Ridge = false;  // the top tilts across the side (a roof): Top is the edge's own height
+	};
+
+	float GapTo(const Search& search, const Rim& edge, const Vector3D& origin)
+	{
+		return origin.x * search.NormalX + origin.y * search.NormalY - edge.Support - edge.Face;
+	}
+
+	// the gradient along the side only: the edge is where the side meets the top, a tilt across the wall does not move it
+	void AlongGrad(const Rim& edge, float& gx, float& gy)
+	{
+		const float across = edge.GradX * edge.WallX + edge.GradY * edge.WallY;
+		gx = edge.GradX - across * edge.WallX;
+		gy = edge.GradY - across * edge.WallY;
+	}
+
+	// the top under the hull's uphill corner (level: Top)
+	float TopAt(const Rim& edge, const Vector3D& origin)
+	{
+		float gx, gy;
+		AlongGrad(edge, gx, gy);
+		const float ux = gx > 0.f ? 16.f : gx < 0.f ? -16.f : 0.f;
+		const float uy = gy > 0.f ? 16.f : gy < 0.f ? -16.f : 0.f;
+		return edge.Top + gx * (origin.x + ux - edge.TopX) + gy * (origin.y + uy - edge.TopY);
+	}
+
+	float EdgeVz(const Rim& edge, const AirModel::Player& player)
+	{
+		return SlopeVz(edge.GradX, edge.GradY, player.Velocity);
+	}
+
+	// the ledge's side and top without the 1/32 the traces keep
+	bool Measure(Search& search, Rim& edge)
+	{
+		const float nx = search.NormalX, ny = search.NormalY;
+		const float box = (std::fabs(nx) + std::fabs(ny)) * 0.125f;
+		edge.Support = std::fabs(nx) * 16.f + std::fabs(ny) * 16.f;
+		edge.WallX = nx;
+		edge.WallY = ny;
+
+		// where the hull is nearest to it: a corner, or the middle of a side
+		const float cx = std::fabs(nx) > 0.001f ? (nx > 0.f ? -16.f : 16.f) : 0.f;
+		const float cy = std::fabs(ny) > 0.001f ? (ny > 0.f ? -16.f : 16.f) : 0.f;
+		const float out = 2.f + box + (std::max)(-search.Gap, 0.f);
+		const float in = search.Gap + 2.f;
+
+		// (a side of the hull: its middle, else its ends - the ledge may begin or end there)
+		const bool flat = cx == 0.f || cy == 0.f;
+		const int places = flat ? 3 : 1;
+		float sx = cx, sy = cy;
+		const auto findFace = [&](float lift) -> bool
+			{
+				for (int i = 0; i < places * 2; ++i)
+				{
+					const float down = i < places ? 0.75f : 0.3f;
+					const float shift = i % places == 0 ? 0.f : i % places == 1 ? 14.f : -14.f;
+					sx = cx + (cx == 0.f ? shift : 0.f);
+					sy = cy + (cy == 0.f ? shift : 0.f);
+					const Vector3D start(search.Origin.x + sx + nx * out, search.Origin.y + sy + ny * out, search.LedgeZ + search.GradX * sx + search.GradY * sy - down + lift);
+					const Vector3D end(search.Origin.x + sx - nx * in, search.Origin.y + sy - ny * in, start.z);
+					CGameTrace trace{};
+					--TracesLeft;
+					TraceHull("pixelsurf face", start, end, Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), trace);
+					if (!ValidHit(trace) || trace.Normal.x * nx + trace.Normal.y * ny < 0.99f)
+						continue;
+
+					const float x = start.x + (end.x - start.x) * trace.Fraction, y = start.y + (end.y - start.y) * trace.Fraction;
+					edge.Face = x * nx + y * ny - box - SKIN;
+					return true;
+				}
+				return false;
+			};
+
+		// A ramp not measured yet: LedgeZ came from a floor probe off to a side, on a slope units off the edge under the hull (lab
+		// 12-05: 1481 face and 930 top misses on 60 nuke ramps). Lower faces and a wide top only when the level way found nothing, and
+		// only a sloped top is taken from them.
+		// (not on a ride: a level one's seam keeps its last measure, a floor tilted beside it must not take over)
+		const bool unknown = search.GradX == 0.f && search.GradY == 0.f && State.Held < 1;
+		bool searched = false;
+		if (!findFace(0.f))
+		{
+			if (!unknown || !(findFace(-4.f) || findFace(-8.f) || findFace(-12.f)))
+				return false;
+			searched = true;
+		}
+
+		const Vector3D corner(search.Origin.x + sx, search.Origin.y + sy, 0.f);
+		const float inside = corner.x * nx + corner.y * ny - edge.Face + 1.f;
+		const float ledgeZ = search.LedgeZ + search.GradX * sx + search.GradY * sy;
+		const float window = 4.f + CornerLift(search.GradX, search.GradY) * 2.f;
+		Vector3D over(corner.x - nx * inside, corner.y - ny * inside, ledgeZ + window);
+		Vector3D under(over.x, over.y, ledgeZ - window);
+		CGameTrace trace{};
+		--TracesLeft;
+		TraceHull("pixelsurf top", over, under, Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), trace);
+		if (!ValidHit(trace) || (searched && trace.Normal.z >= 0.9999f))
+		{
+			if (!unknown)
+				return false;
+			over.z = ledgeZ + 16.f;
+			under.z = ledgeZ - 28.f;
+			trace = CGameTrace{};
+			--TracesLeft;
+			TraceHull("pixelsurf ramp top", over, under, Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), trace);
+			if (!ValidHit(trace) || trace.Normal.z >= 0.9999f)
+				return false;
+		}
+
+		const float hit = over.z + (under.z - over.z) * trace.Fraction;
+		edge.GradX = edge.GradY = 0.f;
+		if (trace.Normal.z >= 0.9999f)
+		{
+			edge.Top = hit - SKIN;
+			return true;
+		}
+
+		if (trace.Normal.z < search.Standable)
+			return false;
+		// a roof's ridge or eave: the top tilted across the side only. The edge itself is level, 1 unit out of where the trace came down
+		// (nuke roofs, lab 12-06: 32 of 191 falls caught, every miss "no side or no level top")
+		if (std::fabs(trace.Normal.x * nx + trace.Normal.y * ny) > 0.02f)
+		{
+			const float gx = -trace.Normal.x / trace.Normal.z, gy = -trace.Normal.y / trace.Normal.z;
+			const float outward = gx * nx + gy * ny;
+			if (std::fabs(gx - outward * nx) + std::fabs(gy - outward * ny) > 0.02f)
+				return false;
+			const float top = hit - (std::fabs(gx) + std::fabs(gy)) * 0.125f - SKIN / trace.Normal.z + outward;
+			// mid-ride: a tilted thing lying on a level ledge is not the ledge
+			if (State.Held > 0 && std::fabs(top + SKIN - search.LedgeZ) > 0.2f)
+				return false;
+			edge.Top = top;
+			edge.Ridge = true;
+			return true;
+		}
+		// a ramp: walkable and tilted along the side
+		edge.GradX = -trace.Normal.x / trace.Normal.z;
+		edge.GradY = -trace.Normal.y / trace.Normal.z;
+		// the small box sat on the slope by its uphill corner, the trace 1/32 off the plane
+		edge.Top = hit - CornerLift(edge.GradX, edge.GradY) * 0.125f / 16.f - SKIN / trace.Normal.z;
+		edge.TopX = over.x;
+		edge.TopY = over.y;
+		return true;
+	}
+
+	// the key that changes the speed across the wall by this much (> 0: into it), as the game will have its direction
+	MovePlan KeyFor(const Search& search, const Rim& edge, const AirModel::Player& player, float target, float& x, float& y, float part = 1.f)
+	{
+		MovePlan plan;
+		x = y = 0.f;
+		plan.Yaw = State.ViewYaw;
+		if (std::fabs(target) < 0.0002f)
+			return plan;
+
+		AirPlanner planner;
+		planner.NormalX = search.NormalX;
+		planner.NormalY = search.NormalY;
+		planner.AlongX = edge.AlongX;
+		planner.AlongY = edge.AlongY;
+		planner.Velocity = player.Velocity;
+		planner.WishSpeed = search.WishSpeed;
+		planner.Accel = edge.Accel * player.Friction * part;
+		planner.RefYaw = State.ViewYaw;
+		planner.NothingForZero = true;
+		if (!planner.For(target, plan))
+			plan = MakePlan(target > 0.f ? -search.NormalX : search.NormalX, target > 0.f ? -search.NormalY : search.NormalY, State.ViewYaw, 1.f);
+
+		plan.Yaw = ReachableYaw(State.ViewYaw, plan.Yaw);
+		const float radians = plan.Yaw * 0.017453292f;
+		x = -sinf(radians) * plan.Left;
+		y = cosf(radians) * plan.Left;
+		const float length = std::sqrt(x * x + y * y);
+		if (length > 0.f)
+		{
+			x /= length;
+			y /= length;
+		}
+		return plan;
+	}
+
+	// the speed off the wall that brings the hull to the gap wanted and still can be stopped there
+	float SpeedTo(float off, float brake = 0.f)
+	{
+		// the offset in one tick, at most 45 (lab 12-05 nuke: the old 11 + half, at most 27, came too late 41 times; 643 vs 629 of 756 caught)
+		float speed = (std::min)(std::fabs(off) * 64.f, 45.f);
+		// rising (air friction 0.25) only brake u/s a tick: no faster than still stops in the offset, else over the top and landed
+		if (brake > 0.f)
+			speed = (std::min)(speed, std::sqrt(2.25f * brake * brake + 128.f * brake * std::fabs(off)) - 1.5f * brake);
+		return off > 0.f ? -speed : speed;
+	}
+
+	struct Ahead
+	{
+		int Held = 0;        // commands caught in a row
+		bool Lands = false;
+		float Gap = 0.f;
+		MovePlan First;
+		float Cut = 0.f;
+		AirModel::Player After; // the first command's end
+	};
+
+	bool OnEdge(const Rim& edge, const AirModel::Player& player)
+	{
+		const float height = player.Origin.z - TopAt(edge, player.Origin);
+		const float vz = EdgeVz(edge, player);
+		return vz > ON_EDGE_SPEED && vz <= 2.f && height > -0.2f && height < 0.2f;
+	}
+
+	// from a command that begins at the edge or crosses its height: `into` in the first, `then` in the ones after it
+	Ahead Look(Search& search, Rim& edge, const AirModel::Player& start, float into, float then, int ticks)
+	{
+		Ahead out;
+		AirModel::Player player = start;
+		for (int i = 0; i < ticks; ++i)
+		{
+			const float away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
+			float x, y;
+			const MovePlan plan = KeyFor(search, edge, player, away + (i == 0 ? into : then), x, y);
+			AirModel::Tick(edge.Air, player, x, y, plan.Left != 0.f ? 1.f : 0.f);
+			if (i == 0)
+			{
+				out.First = plan;
+				out.After = player;
+			}
+
+			if (player.OnGround)
+			{
+				out.Lands = true;
+				break;
+			}
+			if (!OnEdge(edge, player))
+				break;
+			++out.Held;
+			out.Gap = GapTo(search, edge, player.Origin);
+		}
+		return out;
+	}
+
+	// The way to the side is used up: a tick in two pieces, the first off the wall (it falls a little meanwhile), the second back at it,
+	// so that the hull ends on the edge with the gap back.
+	bool Back(Search& search, Rim& edge, const AirModel::Player& start, double until, Ahead& out)
+	{
+		const float now = GapTo(search, edge, start.Origin);
+		bool found = false;
+		for (int k = 0; k < 400 && ElapsedMs(search) < until; ++k)
+		{
+			const float a = std::fmod(0.5f + static_cast<float>(k) * 0.6180340f, 1.f);
+			const float b = std::fmod(0.25f + static_cast<float>(k) * 0.7548777f, 1.f);
+			const float c = std::fmod(0.75f + static_cast<float>(k) * 0.5698403f, 1.f);
+			const float part = static_cast<float>(10 + static_cast<int>(a * 22.f)) / 64.f;
+			const float wide = 0.006f + 0.02f * b;
+			if (now + wide > 0.0268f)
+				continue;
+
+			AirModel::Player player = start;
+			float away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
+			float x, y;
+			const MovePlan first = KeyFor(search, edge, player, away - wide / (part * 0.015625f), x, y, part);
+			if (first.Left == 0.f)
+				continue;
+			AirModel::Tick(edge.Air, player, x, y, 1.f, part * 0.015625f);
+			if (player.OnGround || player.Touched || player.Origin.z - TopAt(edge, player.Origin) < -0.16f)
+				continue;
+
+			away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
+			MovePlan second = KeyFor(search, edge, player, away + edge.Least * (1.f + 14.f * c * c), x, y, 1.f - part);
+			if (second.Left == 0.f)
+				continue;
+
+			// with the key of the first piece
+			const float yaw = second.Left * first.Left > 0.f ? second.Yaw : WrapYaw(second.Yaw + 180.f);
+			const float turn = WrapYaw(yaw - first.Yaw);
+			const float radians = yaw * 0.017453292f;
+			x = -sinf(radians) * first.Left;
+			y = cosf(radians) * first.Left;
+			const float length = std::sqrt(x * x + y * y);
+			AirModel::Tick(edge.Air, player, x / length, y / length, 1.f, (1.f - part) * 0.015625f);
+			if (player.OnGround || !OnEdge(edge, player))
+				continue;
+
+			const float gap = GapTo(search, edge, player.Origin);
+			if (gap < now + 0.004f)
+				continue;
+
+			const Ahead then = Look(search, edge, player, edge.Least, edge.Least, 4);
+			if (then.Held < 2)
+				continue;
+
+			const float worth = gap + (player.Origin.z - TopAt(edge, player.Origin)) * 0.25f;
+			if (!found || then.Held > out.Held || (then.Held == out.Held && worth > out.Gap))
+			{
+				found = true;
+				out.Held = then.Held;
+				out.Gap = worth;
+				out.First = first;
+				out.First.CutTurn = turn;
+				out.Cut = part;
+				out.After = player;
+			}
+			if (out.Held >= 4 && k > 60)
+				break;
+		}
+		return found;
+	}
+
+	// "acceleration": the tick cut at k/16 (4/64 steps), the first piece leaning along the ride for the air's
+	// speed-up (into the wall or off it), the second back onto the edge. Kept where the ride still holds, faster along it than `base`.
+	constexpr double ACCEL_MS = 1.0;
+	// boost spends spare gap only: Back fires under 0.003, boosted rides fell there (log 12-04)
+	constexpr float BOOST_FLOOR = 0.006f;
+	constexpr int BOOST_HELD = 4;
+
+	bool Accelerate(Search& search, Rim& edge, const AirModel::Player& start, const Ahead& base, double until, Ahead& out, float& lean)
+	{
+		const auto along = [&](const AirModel::Player& player) { return player.Velocity.x * edge.AlongX + player.Velocity.y * edge.AlongY; };
+		const float baseGap = GapTo(search, edge, base.After.Origin);
+		const int needed = BOOST_HELD;
+		// speed boost: gain >= 0.1 u/s, gap drift <= 0.015 from this cmd's plain hold
+		float fastest = along(base.After) + 0.1f;
+		bool found = false;
+
+		for (float push : { 12.f, -12.f, 6.f, -6.f, 24.f, -24.f, 3.f, -3.f })
+		{
+			for (int k : { 8, 4, 12, 2, 6, 10, 14 })
+			{
+				if (ElapsedMs(search) >= until)
+					return found;
+
+				const float part = static_cast<float>(k) / 16.f;
+				AirModel::Player player = start;
+				float x, y;
+				const MovePlan first = KeyFor(search, edge, player, push, x, y, part);
+				if (first.Left == 0.f)
+					continue;
+				AirModel::Tick(edge.Air, player, x, y, 1.f, part * 0.015625f);
+				if (player.OnGround || player.Touched || player.Origin.z - TopAt(edge, player.Origin) < -0.16f)
+					continue;
+
+				const float away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
+				const MovePlan second = KeyFor(search, edge, player, away + edge.Least, x, y, 1.f - part);
+				if (second.Left == 0.f)
+					continue;
+
+				// with the key of the first piece (as Back)
+				const float yaw = second.Left * first.Left > 0.f ? second.Yaw : WrapYaw(second.Yaw + 180.f);
+				const float turn = WrapYaw(yaw - first.Yaw);
+				const float radians = yaw * 0.017453292f;
+				x = -sinf(radians) * first.Left;
+				y = cosf(radians) * first.Left;
+				const float length = std::sqrt(x * x + y * y);
+				AirModel::Tick(edge.Air, player, x / length, y / length, 1.f, (1.f - part) * 0.015625f);
+				if (player.OnGround || !OnEdge(edge, player))
+					continue;
+
+				const float gap = GapTo(search, edge, player.Origin);
+				const float speed = along(player);
+				if (gap < baseGap - 0.015f || gap < BOOST_FLOOR || speed <= fastest)
+					continue;
+
+				const Ahead then = Look(search, edge, player, edge.Least, edge.Least, 4);
+				if (then.Held < needed)
+					continue;
+
+				found = true;
+				fastest = speed;
+				lean = push;
+				out.Held = then.Held + 1;
+				out.Gap = gap;
+				out.First = first;
+				out.First.CutTurn = turn;
+				out.Cut = part;
+				out.After = player;
+			}
+		}
+		return found;
+	}
+
+	// the command the game's own movement ends as the model said
+	bool SameLive(Search& search, const MovePlan& plan, const AirModel::Player& expected, float cut = 0.f, const StrafePhases* phases = nullptr)
+	{
+		TrialResult after;
+		search.Save.Restore(search.Command);
+		ApplyMove(search.Command, State.StartForward, State.StartLeft, State.ViewYaw, plan, cut, true);
+		if (phases && !ApplyPhases(search.Command, plan.Yaw, *phases))
+		{
+			search.Save.Restore(search.Command);
+			return false;
+		}
+		DropEmptySteps(search.Command);
+		SyncButtons(search.Command);
+		RunCommandTrial::Run(search.Controller, search.Pawn, search.Command, search.Before, 1, [&](int) -> bool
+			{
+				++search.SimTicks;
+				after.Ok = ReadAfter(search.Pawn, search.Services, after);
+				return true;
+			}, true);
+		search.Save.Restore(search.Command);
+		if (after.Ok)
+		{
+			LiveOff[0] = after.Origin.x - expected.Origin.x;
+			LiveOff[1] = after.Origin.y - expected.Origin.y;
+			LiveOff[2] = after.Origin.z - expected.Origin.z;
+			LiveOff[3] = after.Velocity.z - expected.Velocity.z;
+			LiveOff[4] = after.Landed ? 1.f : 0.f;
+		}
+		bool same = after.Ok && after.Landed == expected.OnGround && std::fabs(after.Velocity.z - expected.Velocity.z) < 1.f && std::fabs(after.Origin.z - expected.Origin.z) < 0.02f &&
+			std::fabs(after.Origin.x - expected.Origin.x) < 0.004f && std::fabs(after.Origin.y - expected.Origin.y) < 0.004f;
+
+		// both on the edge: the same distance off the wall and height is all the next cmd needs, it plans again from the game's answer.
+		// 12-05 log: 4 of 6 ride drops were "ends elsewhere" with the native on the edge (vz 0 vs the model's -6.25 at the same spot,
+		// or 0.015 along the wall)
+		if (!same && after.Ok && !after.Landed && !expected.OnGround)
+		{
+			const float across = (after.Origin.x - expected.Origin.x) * search.NormalX + (after.Origin.y - expected.Origin.y) * search.NormalY;
+			const auto onEdge = [&](const Vector3D& velocity)
+				{
+					const float vz = SlopeVz(search.GradX, search.GradY, velocity);
+					return vz > ON_EDGE_SPEED && vz <= 2.f;
+				};
+			same = onEdge(expected.Velocity) && onEdge(after.Velocity) && std::fabs(across) < 0.004f && std::fabs(after.Origin.z - expected.Origin.z) < 0.02f;
+		}
+		if (cut > 0.f && after.Ok && Every(CutLog, 1000))
+			MESSAGE_INFO("[ps] cut %d/64 turn %.1f %s: live - model d %.4f %.4f %.4f, vz %.2f, landed %d/%d", static_cast<int>(cut * 64.f + 0.5f), plan.CutTurn,
+				same ? "matches" : "OFF", after.Origin.x - expected.Origin.x, after.Origin.y - expected.Origin.y, after.Origin.z - expected.Origin.z,
+				after.Velocity.z - expected.Velocity.z, after.Landed ? 1 : 0, expected.OnGround ? 1 : 0);
+		return same;
+	}
+
+	// candidates verified on the game's movement, not a model. Log 12-06 07:35: model
+	// "no command stays" 29 cmds in a row while the game held the hull on that lip. One native tick: still on the edge, `room` = gap left.
+	bool NativeKeeps(Search& search, const Rim& edge, const MovePlan& plan, float& room)
+	{
+		TrialResult after;
+		search.Save.Restore(search.Command);
+		ApplyMove(search.Command, State.StartForward, State.StartLeft, State.ViewYaw, plan, 0.f, true);
+		DropEmptySteps(search.Command);
+		SyncButtons(search.Command);
+		RunCommandTrial::Run(search.Controller, search.Pawn, search.Command, search.Before, 1, [&](int) -> bool
+			{
+				++search.SimTicks;
+				after.Ok = ReadAfter(search.Pawn, search.Services, after);
+				return true;
+			}, true);
+		search.Save.Restore(search.Command);
+		if (!after.Ok || after.Landed)
+			return false;
+		const float vz = SlopeVz(search.GradX, search.GradY, after.Velocity);
+		const float height = after.Origin.z - TopAt(edge, after.Origin);
+		if (!(vz > ON_EDGE_SPEED && vz <= 2.f && height > -0.2f && height < 0.2f))
+			return false;
+		room = GapTo(search, edge, after.Origin);
+		return true;
+	}
+
+	// The best few by commands held, earlier first among equals: a native mismatch (SameLive) only drops that one
+	constexpr int PICKS = 4;
+
+	struct Picks
+	{
+		Ahead Items[PICKS];
+		int Count = 0;
+
+		int Held() const { return Count > 0 ? Items[0].Held : 0; }
+
+		void Add(const Ahead& ahead)
+		{
+			if (ahead.Held < 1)
+				return;
+			for (int i = 0; i < Count; ++i)
+			{
+				if (Items[i].First.Yaw == ahead.First.Yaw && Items[i].First.Left == ahead.First.Left && Items[i].Cut == ahead.Cut)
+					return;
+			}
+			int at = Count;
+			while (at > 0 && Items[at - 1].Held < ahead.Held)
+				--at;
+			if (at >= PICKS)
+				return;
+			for (int i = (std::min)(Count, PICKS - 1); i > at; --i)
+				Items[i] = Items[i - 1];
+			Items[at] = ahead;
+			Count = (std::min)(Count + 1, PICKS);
+		}
+	};
+
+	// index of the first pick the game's movement agrees with, -1: none
+	int FirstLive(Search& search, const Picks& picks)
+	{
+		for (int i = 0; i < picks.Count; ++i)
+		{
+			if (i > 0 && ElapsedMs(search) > (State.Held > 0 ? HOLD_BUDGET_MS : BUDGET_MS))
+				break;
+			if (SameLive(search, picks.Items[i].First, picks.Items[i].After))
+				return i;
+		}
+		return -1;
+	}
+
+	// speed boost: after a split of the tick at k/8 the hold's
+	// key turns phase by phase into the face and off it (+ - - +, or centered + - + - with half phases at both ends), each phase's wish
+	// at the air optimum v . w = cap - budget, so the across cancels inside the tick while every phase adds speed along.
+	struct Shape
+	{
+		int Phases;
+		int Split;
+		float Side;
+		bool Centered;
+	};
+
+	constexpr Shape SHAPES[] = {
+		{ 16, 0, -1.f, false }, { 17, 0, 1.f, true }, { 17, 0, -1.f, true }, { 16, 0, 1.f, false },
+		{ 13, 2, 1.f, true }, { 13, 2, -1.f, true }, { 9, 4, 1.f, true }, { 9, 4, -1.f, true },
+		{ 16, 4, 1.f, false }, { 16, 4, -1.f, false }, { 8, 6, 1.f, false }, { 8, 6, -1.f, false }, { 1, 7, 1.f, false },
+	};
+	constexpr int SHAPE_COUNT = static_cast<int>(sizeof(SHAPES) / sizeof(SHAPES[0]));
+	constexpr float STRAFE_ORDER[4] = { 1.f, -1.f, -1.f, 1.f };
+	constexpr double ZIG_MS = 0.8;
+
+	int LastShape = -1; // the shape of the last boosted command, tried first
+	int NextShape = 0;  // the others go on from here across commands
+
+	float SnapWhen(float when)
+	{
+		return (when + 131072.f) - 131072.f; // on the 1/64
+	}
+
+	void KeyDirection(float yaw, float left, float& x, float& y)
+	{
+		const float radians = yaw * 0.017453292f;
+		x = -sinf(radians) * left;
+		y = cosf(radians) * left;
+		const float length = std::sqrt(x * x + y * y);
+		if (length > 0.f)
+		{
+			x /= length;
+			y /= length;
+		}
+	}
+
+	// one shape in the model from the command's start: false when it lands, leaves the edge or does not hold `needed` after it
+	bool RunShape(Search& search, Rim& edge, const AirModel::Player& start, const Ahead& base, int index, int needed, float baseGap, Ahead& out, StrafePhases& phases)
+	{
+		const Shape& shape = SHAPES[index];
+		// a whole key: SameLive publishes the plan as it is
+		const float left = shape.Split == 0 ? 1.f : base.First.Left > 0.f ? 1.f : base.First.Left < 0.f ? -1.f : 0.f;
+		if (left == 0.f)
+			return false;
+
+		const float bearing = left > 0.f ? 90.f : -90.f;
+		const float wishSpeed = edge.Air.MaxSpeed;
+		const float cap = (std::min)(edge.Air.AirWishSpeed, wishSpeed);
+		const float tickBudget = edge.Air.AirAccelerate * wishSpeed * start.Friction * TICK_F;
+		const float begin = static_cast<float>(shape.Split) / 8.f;
+		const float rest = 1.f - begin;
+
+		AirModel::Player player = start;
+		float x, y;
+		if (shape.Split > 0)
+		{
+			KeyDirection(base.First.Yaw, left, x, y);
+			AirModel::Tick(edge.Air, player, x, y, 1.f, begin * TICK_F);
+			if (player.OnGround)
+				return false;
+		}
+
+		const auto bound = [&](int n) -> float
+			{
+				if (!shape.Centered || shape.Phases < 2)
+					return static_cast<float>(n) / static_cast<float>(shape.Phases);
+				const float units = n <= 0 ? 0.f : n >= shape.Phases ? static_cast<float>(shape.Phases - 1) : static_cast<float>(n) - 0.5f;
+				return units / static_cast<float>(shape.Phases - 1);
+			};
+
+		phases.Count = 0;
+		for (int i = 0; i < shape.Phases; ++i)
+		{
+			const float from = SnapWhen(begin + rest * bound(i));
+			const float to = i + 1 == shape.Phases ? 1.f : SnapWhen(begin + rest * bound(i + 1));
+			if (!(to > from))
+				continue;
+
+			const float speed = std::hypot(player.Velocity.x, player.Velocity.y);
+			if (!(speed >= 1.f) || phases.Count >= StrafePhases::MAX)
+				return false;
+
+			const float unitX = player.Velocity.x / speed, unitY = player.Velocity.y / speed;
+			float acrossX = -unitY, acrossY = unitX;
+			if (acrossX * search.NormalX + acrossY * search.NormalY > 0.f)
+			{
+				acrossX = -acrossX;
+				acrossY = -acrossY;
+			}
+
+			const float order = shape.Phases < 2 ? 1.f : shape.Centered ? (i % 2 == 0 ? 1.f : -1.f) : STRAFE_ORDER[i % 4];
+			const float budget = tickBudget * (to - from);
+			const float cosine = std::clamp((std::max)(cap - budget, 0.f) / speed, 0.f, 1.f);
+			const float sine = std::sqrt((std::max)(1.f - cosine * cosine, 0.f)) * shape.Side * order;
+			const float wishX = unitX * cosine + acrossX * sine, wishY = unitY * cosine + acrossY * sine;
+			const float yaw = WrapYaw(std::atan2(wishY, wishX) * 57.295776f - bearing);
+			if (!Finite(yaw))
+				return false;
+
+			phases.When[phases.Count] = from;
+			phases.Yaw[phases.Count] = yaw;
+			++phases.Count;
+
+			KeyDirection(yaw, left, x, y);
+			AirModel::Tick(edge.Air, player, x, y, 1.f, (to - from) * TICK_F);
+			if (player.OnGround)
+				return false;
+		}
+
+		if (phases.Count < 1 || !OnEdge(edge, player))
+			return false;
+		const float gap = GapTo(search, edge, player.Origin);
+		if (gap < baseGap - 0.015f || gap < BOOST_FLOOR)
+			return false;
+
+		const Ahead then = Look(search, edge, player, edge.Least, edge.Least, 4);
+		if (then.Held < needed)
+			return false;
+
+		out = Ahead{};
+		out.Held = then.Held + 1;
+		out.Gap = gap;
+		out.First.Yaw = shape.Split > 0 ? base.First.Yaw : phases.Yaw[0];
+		out.First.Left = left;
+		out.After = player;
+		return true;
+	}
+
+	// the shape with the most speed along over the plain hold: the last one while it gains, else all of them as time allows
+	bool Zigzag(Search& search, Rim& edge, const AirModel::Player& start, const Ahead& base, double until, Ahead& out, StrafePhases& phases, int& shape)
+	{
+		const auto along = [&](const AirModel::Player& player) { return player.Velocity.x * edge.AlongX + player.Velocity.y * edge.AlongY; };
+		const float baseGap = GapTo(search, edge, base.After.Origin);
+		const int needed = BOOST_HELD;
+		float fastest = along(base.After) + 0.1f;
+		bool found = false;
+
+		const auto attempt = [&](int index)
+			{
+				Ahead ahead;
+				StrafePhases tape;
+				if (!RunShape(search, edge, start, base, index, needed, baseGap, ahead, tape) || along(ahead.After) <= fastest)
+					return;
+				fastest = along(ahead.After);
+				out = ahead;
+				phases = tape;
+				shape = index;
+				found = true;
+			};
+
+		if (LastShape >= 0)
+		{
+			attempt(LastShape);
+			if (found)
+				return true;
+		}
+
+		int tried = 0;
+		for (; tried < SHAPE_COUNT && ElapsedMs(search) < until; ++tried)
+		{
+			const int index = (NextShape + tried) % SHAPE_COUNT;
+			if (index != LastShape)
+				attempt(index);
+		}
+		NextShape = (NextShape + tried) % SHAPE_COUNT;
+		return found;
+	}
+
+	// The command that crosses the ledge's height. A ledge flush with the wall over it: it hangs on the last bits whether a command
+	// is caught (one in ten to twenty), so many of them, each a little different.
+	void CrossDraws(Search& search, Rim& edge, const AirModel::Player& player, float gap, double until, int draws, Picks& picks)
+	{
+		for (float into : { 0.08f, 0.1f, 0.06f, 0.12f, 0.05f, 0.15f, 0.04f, 0.19f, 0.03f, 0.24f, 0.02f, 0.32f, 0.45f, 0.65f, 0.9f, 1.2f })
+		{
+			picks.Add(Look(search, edge, player, into, edge.Least, 6));
+			if (picks.Count >= PICKS && picks.Items[PICKS - 1].Held >= 6)
+				return;
+		}
+
+		for (int k = 0; k < draws && (picks.Held() < 4 || picks.Count < 2) && ElapsedMs(search) < until; ++k)
+		{
+			const float u = std::fmod(0.5f + static_cast<float>(k) * 0.6180340f, 1.f);
+			if ((k & 1) != 0)
+			{
+				edge.AlongX = -edge.AlongX;
+				edge.AlongY = -edge.AlongY;
+			}
+			const Ahead ahead = Look(search, edge, player, gap * (1.f + 7.f * u), edge.Least, 6);
+			if ((k & 1) != 0)
+			{
+				edge.AlongX = -edge.AlongX;
+				edge.AlongY = -edge.AlongY;
+			}
+			picks.Add(ahead);
+		}
+	}
+
+	bool Steer(Search& search, Way& way)
+	{
+		const auto no = [](const char* why) -> bool
+			{
+				SteerWhy = why;
+				return false;
+			};
+
+		SteerWhy = "";
+		Rim edge;
+
+		// mid-ride a missed measure (seam, notch, a face trace off by a hair: 7 ride drops 12-05) keeps the last one of this wall
+		// for a few cmds; the native check of the picks still says whether the ledge goes on
+		constexpr int KEEP_MEASURE = 8;
+		static Rim lastEdge;
+		static uint32_t lastEdgeCommand = 0;
+		static int kept = 0;
+		static float lastNx = 0.f, lastNy = 0.f;
+		const uint32_t command = search.Command->CommandNumber;
+		if (Measure(search, edge))
+			kept = 0;
+		else if (State.Held > 0 && kept < KEEP_MEASURE && (lastEdgeCommand == command || lastEdgeCommand + 1 == command) && lastNx == search.NormalX && lastNy == search.NormalY &&
+			std::fabs(StateLedgeAt(search.Origin) - search.LedgeZ) < 0.01f)
+		{
+			edge.Face = lastEdge.Face;
+			edge.Top = lastEdge.Top;
+			edge.Support = lastEdge.Support;
+			edge.GradX = lastEdge.GradX;
+			edge.GradY = lastEdge.GradY;
+			edge.TopX = lastEdge.TopX;
+			edge.TopY = lastEdge.TopY;
+			edge.WallX = lastEdge.WallX;
+			edge.WallY = lastEdge.WallY;
+			edge.Ridge = lastEdge.Ridge;
+			++kept;
+			if (Every(KeptLog, 250))
+				MESSAGE_INFO("[ps] ride cmd %d: side / top not measured, the last one kept (%d in a row, gap %.4f)", State.Held, kept, search.Gap);
+		}
+		else
+			return no("no side or no level top");
+		lastEdge = edge;
+		lastEdgeCommand = command;
+		lastNx = search.NormalX;
+		lastNy = search.NormalY;
+		search.GradX = edge.GradX;
+		search.GradY = edge.GradY;
+		// a ramp's LedgeZ from its measured edge from now on (the floor probe's is units off on a slope)
+		if (edge.GradX != 0.f || edge.GradY != 0.f)
+		{
+			float gx, gy;
+			AlongGrad(edge, gx, gy);
+			search.LedgeZ = TopAt(edge, search.Origin) - CornerLift(gx, gy) + SKIN;
+		}
+		// a ridge's too: the floor probe's is the roof units in from the edge
+		else if (edge.Ridge)
+			search.LedgeZ = edge.Top + SKIN;
+		OnRidge = edge.Ridge;
+
+		const uintptr_t pawn = reinterpret_cast<uintptr_t>(search.Pawn);
+		AirModel::Build(pawn, search.Services, edge.Air);
+		AirModel::Player& start = edge.Start;
+		start.Origin = search.Origin;
+		start.Velocity = search.Velocity;
+		start.Remainder = Read<float>(search.Services, Field("CCSPlayer_MovementServices", "m_flAccumulatedJumpError"), 0.f);
+		if (!Finite(start.Remainder))
+			start.Remainder = 0.f;
+		start.Friction = PositiveOr(Read<float>(search.Services, Field("CPlayer_MovementServices_Humanoid", "m_flSurfaceFriction"), 1.f), 1.f);
+		start.Ducked = Read<bool>(search.Services, Field("CCSPlayer_MovementServices", "m_bDucked"), false);
+
+		const float radians = search.WallYaw * 0.017453292f;
+		edge.AlongX = cosf(radians);
+		edge.AlongY = sinf(radians);
+		edge.Accel = edge.Air.AirAccelerate * edge.Air.MaxSpeed * 0.015625f * 0.5f;
+
+		const float far_ = (std::max)(std::fabs(search.NormalX) > 0.001f ? std::fabs(start.Origin.x) : 0.f, std::fabs(search.NormalY) > 0.001f ? std::fabs(start.Origin.y) : 0.f);
+		edge.Least = (std::max)((std::nextafterf(far_, FLT_MAX) - far_) * 0.65f * 64.f, 0.003f);
+
+		const auto take = [&](const Ahead& ahead) -> bool
+			{
+				way.Yaw = ahead.First.Yaw;
+				way.Forward = 0.f;
+				way.Left = ahead.First.Left;
+				way.Cut = ahead.Cut;
+				way.Turn = ahead.First.CutTurn;
+				return true;
+			};
+
+		// on it
+		if (OnEdge(edge, start))
+		{
+			Picks picks;
+			// tried[0] = no key, then the first cmds of the 3 smallest pushes: the native fallback's candidates
+			MovePlan tried[4];
+			int triedCount = 1;
+			tried[0].Yaw = State.ViewYaw;
+			for (float more : { 1.f, 1.3f, 1.7f, 2.3f, 3.2f, 5.f, 8.f, 14.f, 24.f, 45.f })
+			{
+				const Ahead ahead = Look(search, edge, start, edge.Least * more, edge.Least, 8);
+				if (triedCount < 4)
+					tried[triedCount++] = ahead.First;
+				picks.Add(ahead);
+				if (picks.Count >= PICKS && picks.Items[PICKS - 1].Held >= 8)
+					break;
+			}
+			// mid-ride, none the model holds / the game refuses them: the plan the game's own movement keeps on the edge, most gap left.
+			// Lab 12-06: 4 candidates (11 starved FindWay: a lower ledge missed), not on the first cmd (apex1 -3). Room NATIVE_ROOM_MS: 2.5 never fired live
+			const auto native = [&](const char* why) -> bool
+				{
+					if (State.Held < 1)
+						return no(why);
+					int at = -1;
+					float most = -FLT_MAX;
+					for (int i = 0; i < triedCount; ++i)
+					{
+						if (ElapsedMs(search) > HOLD_BUDGET_MS - NATIVE_ROOM_MS)
+							break;
+						float room = 0.f;
+						++NativeTried;
+						if (NativeKeeps(search, edge, tried[i], room) && room > most)
+						{
+							most = room;
+							at = i;
+						}
+					}
+					if (at < 0)
+						return no(why);
+					++State.Natives;
+					if (Every(KeptLog, 250))
+						MESSAGE_INFO("[ps] ride cmd %d: model says %s, the game's movement keeps plan %d of %d (gap left %.4f, top %.3f)", State.Held, why, at, triedCount, most, TopAt(edge, start.Origin));
+					way.Yaw = tried[at].Yaw;
+					way.Forward = 0.f;
+					way.Left = tried[at].Left;
+					way.Cut = 0.f;
+					way.Turn = 0.f;
+					return true;
+				};
+			const Ahead best = picks.Count > 0 ? picks.Items[0] : Ahead{};
+			// the gap is nearly used up
+			if (best.Held < 4 || GapTo(search, edge, start.Origin) < 0.003f)
+			{
+				Ahead back;
+				if (Back(search, edge, start, ElapsedMs(search) + BACK_MS, back) && SameLive(search, back.First, back.After, back.Cut))
+				{
+					++State.Backs;
+					return take(back);
+				}
+			}
+
+			// "speed boost" menu knob: a faster cut that still holds, else the plain hold
+			if (Variables::Misc::PixelSurfSpeedBoost && best.Held >= 4)
+			{
+				Ahead fast;
+				float lean = 0.f;
+				const auto speedAlong = [&](const AirModel::Player& player) { return player.Velocity.x * edge.AlongX + player.Velocity.y * edge.AlongY; };
+
+				// zigzag first, the single cut below when no shape is taken
+				StrafePhases phases;
+				int shape = -1;
+				if (Zigzag(search, edge, start, best, ElapsedMs(search) + ZIG_MS, fast, phases, shape))
+				{
+					const float gain = speedAlong(fast.After) - speedAlong(best.After);
+					const bool live = SameLive(search, fast.First, fast.After, 0.f, &phases);
+					if (Every(AccelLog, 250))
+						MESSAGE_INFO("[ps] boost: zigzag shape %d (%d phases from %d/8): %+.3f u/s along (%.1f), %d held ahead, gap %.4f -> %.4f: %s", shape, phases.Count, SHAPES[shape].Split, gain,
+							speedAlong(fast.After), fast.Held, GapTo(search, edge, start.Origin), fast.Gap, live ? "taken" : "the game's movement ends elsewhere");
+					if (live)
+					{
+						LastShape = shape;
+						++State.Boosts;
+						State.Gain += gain;
+						take(fast);
+						way.Phases = phases;
+						return true;
+					}
+				}
+				LastShape = -1;
+
+				if (Accelerate(search, edge, start, best, ElapsedMs(search) + ACCEL_MS, fast, lean))
+				{
+					const bool live = SameLive(search, fast.First, fast.After, fast.Cut);
+					if (Every(AccelLog, 250))
+						MESSAGE_INFO("[ps] boost: %+.3f u/s along (%.1f), cut %d/64, lean %.0f, %d held ahead: %s", speedAlong(fast.After) - speedAlong(best.After),
+							speedAlong(fast.After), static_cast<int>(fast.Cut * 64.f + 0.5f), lean, fast.Held, live ? "taken" : "the game's movement ends elsewhere");
+					if (live)
+					{
+						++State.Boosts;
+						State.Gain += speedAlong(fast.After) - speedAlong(best.After);
+						return take(fast);
+					}
+				}
+				else if (Every(AccelLog, 1000))
+					MESSAGE_INFO("[ps] boost: no cut holds faster (%.1f u/s along, %d held ahead)", speedAlong(best.After), best.Held);
+			}
+
+			if (best.Held < 1)
+				return native("no command stays on the edge");
+			const int live = FirstLive(search, picks);
+			if (live < 0)
+				return native("the game's movement ends elsewhere (on the edge)");
+			State.Seconds += live > 0;
+			return take(picks.Items[live]);
+		}
+
+		// down to the command that crosses its height
+		AirModel::Player player = start;
+		MovePlan first;
+		bool haveFirst = false;
+		for (int i = 0; i < 64; ++i)
+		{
+			const float half = edge.Air.Gravity * 0.5f * 0.015625f;
+			const float gap = GapTo(search, edge, player.Origin);
+			const float top = TopAt(edge, player.Origin);
+			const float end = player.Origin.z + (EdgeVz(edge, player) - half) * 0.015625f + player.Remainder;
+			// still rising to it: the apex may clear the top (was "under it" every rising cmd = no approach until ~2 ticks before the apex)
+			const bool below = player.Origin.z - top < 0.f;
+			if (below && EdgeVz(edge, player) <= 0.f)
+				return no("under it");
+
+			if (!below && end < top + 0.04f)
+			{
+				// nothing to be done about it any more
+				if (i > 0)
+				{
+					if (gap > 0.1f || gap < -0.05f)
+						return no("cannot be next to it in time");
+					break;
+				}
+				if (gap < 0.0005f || gap > 0.0315f)
+					return no("not next to it");
+
+				Picks picks;
+				CrossDraws(search, edge, player, gap, ElapsedMs(search) + DRAW_MS, 240, picks);
+				if (picks.Count > 0)
+				{
+					const int live = FirstLive(search, picks);
+					if (live < 0)
+						return no("the game's movement ends elsewhere");
+					State.Seconds += live > 0;
+					return take(picks.Items[live]);
+				}
+
+				// z ends on the 1/64: the estimate said this cmd crosses, a plain tick still ends over the top untouched (lab 12-06: 6 of
+				// 71 "no command is caught"), so the crossing is the next cmd's and this one approaches it
+				AirModel::Player plain = player;
+				AirModel::Tick(edge.Air, plain, 0.f, 0.f, 0.f);
+				if (plain.Touched || plain.OnGround || plain.Origin.z - TopAt(edge, plain.Origin) <= 0.f)
+					return no("no command is caught");
+			}
+
+			const float away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
+			// rising ticks ahead brake at air friction 0.25 (air_model FrictionOf), also when this one still has 1
+			const float brake = player.Velocity.z > 0.f ? 2.f * edge.Accel * 0.25f : 0.f;
+			float x, y;
+			MovePlan plan = KeyFor(search, edge, player, away - SpeedTo(gap - ENTRY_GAP, brake), x, y);
+			if (!haveFirst)
+			{
+				first = plan;
+				haveFirst = true;
+
+				// The wall goes on over the ledge: the trace lets nothing that goes straight at it nearer than 7/8 of its 1/32. So to there,
+				// and further in only by a small part of the fall (the texturebug hovers the same way).
+				if (gap < 1.f)
+				{
+					const float fall = (std::max)(std::fabs(EdgeVz(edge, player) - half) * 0.015625f, 0.5f);
+					float aims[10];
+					int count = 0;
+					aims[count++] = ENTRY_GAP;
+					if (gap > 0.0285f)
+					{
+						for (float aim : { 0.02745f, HOVER_GAP, 0.028f, 0.0295f, 0.034f, 0.05f })
+							aims[count++] = aim;
+					}
+					else
+					{
+						for (float part : { 25.f, 35.f, 45.f, 60.f, 80.f, 120.f, 250.f })
+							aims[count++] = (std::max)(gap - gap * fall / part, 0.016f);
+						aims[count++] = gap;
+					}
+
+					// The next command crosses the ledge's height: whether it can catch is decided here (lab 12-05: 40 of 131 missed falls
+					// were "no command is caught" there, and 4x the draws in that command caught none more). So the aim whose crossing has
+					// a catch, else the first that does not touch as before.
+					const double lookUntil = ElapsedMs(search) + LOOK_MS;
+					const auto aimAt = [&](float aim, AirModel::Player& after)
+						{
+							float ax, ay;
+							const MovePlan p = KeyFor(search, edge, player, away - SpeedTo(gap - aim, brake), ax, ay);
+							after = player;
+							AirModel::Tick(edge.Air, after, ax, ay, p.Left != 0.f ? 1.f : 0.f);
+						};
+					const auto crossesNext = [&](const AirModel::Player& after) -> bool
+						{
+							const float afterTop = TopAt(edge, after.Origin);
+							return after.Origin.z >= afterTop && after.Origin.z + (EdgeVz(edge, after) - half) * 0.015625f + after.Remainder < afterTop + 0.04f;
+						};
+					const auto crossCatches = [&](const AirModel::Player& after) -> bool
+						{
+							const float nextGap = GapTo(search, edge, after.Origin);
+							if (after.Origin.z - TopAt(edge, after.Origin) < 0.f || !crossesNext(after) || nextGap < 0.0005f || nextGap > 0.0315f)
+								return false;
+							Picks ahead;
+							CrossDraws(search, edge, after, nextGap, (std::min)(ElapsedMs(search) + 0.25, lookUntil), 40, ahead);
+							return ahead.Count > 0;
+						};
+					AirModel::Player after;
+					float chosen = aims[count - 1];
+					bool picked = false, crossingNext = false, caught = false;
+					for (int k = 0; k < count && !caught; ++k)
+					{
+						aimAt(aims[k], after);
+						if (after.Touched)
+							continue;
+						if (!picked)
+						{
+							picked = true;
+							chosen = aims[k];
+							crossingNext = crossesNext(after);
+							if (!crossingNext)
+								break;
+						}
+						if (crossCatches(after))
+						{
+							chosen = aims[k];
+							caught = true;
+						}
+						else if (ElapsedMs(search) > lookUntil)
+							break;
+					}
+
+					// none of those: the band the crossing can hold in, drawn
+					for (int k = 0; crossingNext && !caught && k < 48 && ElapsedMs(search) < lookUntil; ++k)
+					{
+						const float aim = 0.0015f + 0.0295f * std::fmod(0.5f + static_cast<float>(k) * 0.6180340f, 1.f);
+						aimAt(aim, after);
+						if (!after.Touched && crossCatches(after))
+						{
+							chosen = aim;
+							caught = true;
+						}
+					}
+					plan = KeyFor(search, edge, player, away - SpeedTo(gap - chosen, brake), x, y);
+					first = plan;
+					if (crossingNext && Every(CrossLog, 250))
+						MESSAGE_INFO("[ps] approach: the next command crosses the ledge, %s (gap %.4f, top %.3f%s, at %.1f %.1f)", caught ? "aimed where it catches" : "no aim catches there", gap, top,
+							edge.Ridge ? " of a roof's edge" : "", player.Origin.x, player.Origin.y);
+				}
+			}
+			AirModel::Free(edge.Air, player, x, y, plan.Left != 0.f ? 1.f : 0.f);
+		}
+
+		if (!haveFirst)
+			return no("nothing to do");
+
+		way.Yaw = first.Yaw;
+		way.Forward = 0.f;
+		way.Left = first.Left;
+		return true;
+	}
+
+	float AsinDegrees(float part)
+	{
+		return std::asin(part) * 57.295776f + 0.25f;
+	}
+
+	// the yaw along the wall that is nearer to where the player goes
+	float YawAlong(float nx, float ny, float refYaw)
+	{
+		float yaw = std::atan2(ny, nx) * 57.295776f + 90.f;
+		if (std::fabs(WrapYaw((yaw + 180.f) - refYaw)) < std::fabs(WrapYaw(yaw - refYaw)))
+			yaw += 180.f;
+		return WrapYaw(yaw);
+	}
+}
+
+namespace MovementInternal
+{
+	void PixelSurfRide(CUserCmd* pCommand, const PreState& pre)
+	{
+		State.WriteAgain = false;
+		std::fill(LiveOff, LiveOff + 5, NAN);
+		NativeTried = 0;
+		OnRidge = false;
+
+		Search search;
+		QueryPerformanceCounter(&search.Started);
+		TracesLeft = TRACE_BUDGET;
+
+		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
+		CCSPlayerController* pController = Globals::LocalPlayerController;
+		CBaseUserCmdPB* pBase = pCommand ? pCommand->CSGOUserCmd.BaseUserCmd : nullptr;
+		if (!pBase || !Variables::Misc::PixelSurf || !Variables::Misc::PixelSurfKey.IsActive() || !pPawn || !pController || !pPawn->IsEntityAlive())
+			return Reset("switched off");
+		if (EdgeBugActive || PixelSurfActive || RunHeld || EdgeAssistMoves(pCommand->CommandNumber))
+		{
+			static ULONGLONG ownerLog = 0;
+			if (Every(ownerLog, 500))
+				MESSAGE_INFO("[ps] another one has the movement: eb %d ps %d run %d assist %d", EdgeBugActive ? 1 : 0, PixelSurfActive ? 1 : 0, RunHeld ? 1 : 0, EdgeAssistMoves(pCommand->CommandNumber) ? 1 : 0);
+			return Reset("another one has the movement");
+		}
+
+		search.Command = pCommand;
+		search.Pawn = pPawn;
+		search.Controller = pController;
+		State.ViewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : pre.ViewAngles.y;
+
+		const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
+		const uint8_t moveType = Read<uint8_t>(pawn, Field("C_BaseEntity", "m_nActualMoveType"), 2);
+		search.Services = Read<uintptr_t>(pawn, Field("C_BasePlayerPawn", "m_pMovementServices"), 0);
+		if (moveType == MOVETYPE_LADDER || moveType == MOVETYPE_NOCLIP || !search.Services || !Read<uintptr_t>(pawn, Field("C_BaseEntity", "m_pGameSceneNode"), 0) || !RunCommandTrial::Ready())
+			return Reset("no player");
+
+		// ---- the player where the command starts ----
+
+		uint32_t flags = 0;
+		const bool started = RunCommandTrial::CommandStart(pController, pPawn, pCommand, [&]()
+			{
+				float start[3];
+				if (RunCommandTrial::PredictedOrigin(pPawn, start))
+					search.Origin = Vector3D(start[0], start[1], start[2]);
+				else
+					search.Origin = Vector3D(NAN, NAN, NAN);
+
+				search.Velocity = Read<Vector3D>(pawn, Field("C_BaseEntity", "m_vecAbsVelocity"), Vector3D(NAN, NAN, NAN));
+				flags = Read<uint32_t>(pawn, Field("C_BaseEntity", "m_fFlags"), 0);
+				const float forward = Read<float>(search.Services, Field("CPlayer_MovementServices", "m_flCmdForwardMove"), 0.f);
+				const float left = Read<float>(search.Services, Field("CPlayer_MovementServices", "m_flCmdLeftMove"), 0.f);
+				State.StartForward = Finite(forward) ? forward : 0.f;
+				State.StartLeft = Finite(left) ? left : 0.f;
+			});
+
+		if (!started || !Finite(search.Origin) || !Finite(search.Velocity) || !RunCommandTrial::Unpredicted(pController, pPawn, pCommand, search.Before))
+			return Reset("no start");
+		if (flags & FL_ONGROUND)
+			return Reset("on the ground");
+
+		PlayerHull(pawn, search.Services, search.Mins, search.Maxs);
+		search.Standable = StandableNormal();
+		if (!Finite(search.Standable) || search.Standable < 0.1f || search.Standable > 1.f)
+			search.Standable = 0.7f;
+
+		// ---- the ledge ----
+
+		FindLedge(search);
+		if (!search.Found)
+		{
+			static ULONGLONG noLedgeLog = 0;
+			if (search.Velocity.z > -40.f && search.Velocity.z < 140.f && Every(noLedgeLog, 250))
+				MESSAGE_INFO("[ps] near the apex, no ledge: z %.2f vz %.1f, traces %d%s", search.Origin.z, search.Velocity.z, search.Used, search.OutOfTraces ? " (out of traces)" : "");
+			return Reset("no ledge");
+		}
+		FollowTurn(search);
+		// (up a ramp being ridden the rise is the slope's: its gradient is only there on the locked one)
+		const bool rising = SlopeVz(search.GradX, search.GradY, search.Velocity) > 0.f;
+
+		const bool same = State.Locked && search.NormalX * State.NormalX + search.NormalY * State.NormalY > 0.96f && std::fabs(search.LedgeZ - StateLedgeAt(search.Origin)) <= 2.f;
+		if (!same)
+			State.Slips = 0;
+
+		// ---- on the edge right now? ----
+
+		const float speed = Length2D(search.Velocity);
+		const float vz = SlopeVz(search.GradX, search.GradY, search.Velocity);
+		const float height = search.Origin.z - (search.LedgeZ + CornerLift(search.GradX, search.GradY));
+		const bool beside = std::fabs(search.Gap - SKIN) <= 1.f && height >= -8.f && height <= 2.f;
+		if (!beside)
+			State.Slips = 0;
+		else if (State.LastVz <= -40.f && vz >= State.LastVz + 20.f && vz >= -15.f && vz <= 2.f)
+			State.Slips = 1;
+		else if (speed >= 5.f && (State.Slips < 1 ? (vz >= -7.f && vz <= -6.f) : (vz >= -15.f && vz <= 2.f)))
+			State.Slips = (std::min)(State.Slips, 2) + 1;
+		else
+			State.Slips = 0;
+
+		State.LastVz = vz;
+		if (!same)
+		{
+			State.Locked = false;
+			State.Hold = false;
+			State.Bracket = false;
+		}
+
+		// ---- the directions ----
+
+		float refYaw = pre.ViewAngles.y;
+		if (speed >= 5.f)
+			refYaw = std::atan2(search.Velocity.y, search.Velocity.x) * 57.295776f;
+
+		search.WallYaw = YawAlong(search.NormalX, search.NormalY, refYaw);
+		const float intoYaw = std::atan2(-search.NormalY, -search.NormalX) * 57.295776f;
+		search.Side = WrapYaw(search.WallYaw - intoYaw) >= 0.f ? 1.f : -1.f;
+
+		search.Slipping = beside && vz <= 0.5f && vz >= -8.f;
+		search.Needed = search.Slipping ? 12 : 4;
+
+		search.WishSpeed = PositiveOr(ConVarFloat("sv_air_max_wishspeed", 30.f), 30.f);
+		const float airAccelerate = PositiveOr(ConVarFloat("sv_airaccelerate", 12.f), 12.f);
+		const float maxSpeed = PositiveOr(Read<float>(search.Services, Field("CPlayer_MovementServices", "m_flMaxspeed"), 250.f), 250.f);
+		const float friction = PositiveOr(Read<float>(search.Services, Field("CPlayer_MovementServices_Humanoid", "m_flSurfaceFriction"), 1.f), 1.f);
+
+		const float radians = search.WallYaw * 0.017453292f;
+		search.Along = std::fabs(cosf(radians) * search.Velocity.x + sinf(radians) * search.Velocity.y);
+		search.MaxAngle = search.Along <= search.WishSpeed ? 90.f : (std::min)(AsinDegrees(search.WishSpeed / search.Along), 90.f);
+		search.MinAngle = 0.f;
+		if (search.WishSpeed < search.Along)
+		{
+			const float over = (std::max)(airAccelerate * maxSpeed * 0.015625f * friction - search.WishSpeed, 0.f);
+			const float angle = search.Along <= over ? 90.25f : AsinDegrees(over / search.Along);
+			search.MinAngle = -(std::min)(angle, 90.f);
+		}
+
+		if (!search.Save.Save(pCommand, pre.ViewAngles.y))
+			return Reset("no command");
+
+		// ---- the plan ----
+
+		Way way;
+		if (Steer(search, way))
+		{
+			static ULONGLONG risingSteerLog = 0;
+			if (rising && Every(risingSteerLog, 100))
+				MESSAGE_INFO("[ps] rising, steered: gap %.4f, %.2f over it, vz %.0f", search.Gap, search.Origin.z - search.LedgeZ, search.Velocity.z);
+			State.Hold = false;
+			State.Bracket = false;
+			State.S = 0.f;
+		}
+		else if (rising)
+		{
+			static ULONGLONG risingLog = 0;
+			if (Every(risingLog, 100))
+				MESSAGE_INFO("[ps] rising, not steered: %s (gap %.4f, %.2f over it, vz %.0f, ducked %d)", SteerWhy, search.Gap, search.Origin.z - search.LedgeZ, search.Velocity.z,
+					Read<bool>(search.Services, Field("CCSPlayer_MovementServices", "m_bDucked"), false) ? 1 : 0);
+			return Reset("going up");
+		}
+		else
+		{
+			// every cmd on a ride: the drop's cmd was hidden by the throttle (12-04)
+			if (State.Held > 0)
+			{
+				MESSAGE_INFO("[ps] ride cmd %d not steered: %s (gap %.4f, %.3f over it, vz %.2f, at %.1f %.1f), last native - model d %.4f %.4f %.4f vz %.2f landed %.0f, %d native fallback trials", State.Held, SteerWhy, search.Gap,
+					search.Origin.z - search.LedgeZ, search.Velocity.z, search.Origin.x, search.Origin.y, LiveOff[0], LiveOff[1], LiveOff[2], LiveOff[3], LiveOff[4], NativeTried);
+			}
+			else if (Every(WhyLog, 250))
+			{
+				MESSAGE_INFO("[ps] not steered: %s (gap %.4f, %.2f over it, vz %.0f, at %.1f %.1f, wall %.3f %.3f)", SteerWhy, search.Gap, search.Origin.z - search.LedgeZ, search.Velocity.z,
+					search.Origin.x, search.Origin.y, search.NormalX, search.NormalY);
+			}
+			way = FindWay(search, same);
+		}
+
+		State.PlanYaw = way.Yaw;
+		State.PlanForward = way.Forward;
+		State.PlanLeft = way.Left;
+		State.PlanCut = way.Cut;
+		State.PlanTurn = way.Turn;
+		State.Phases = way.Phases;
+		State.NormalX = search.NormalX;
+		State.NormalY = search.NormalY;
+		State.Point = search.Point;
+		State.LedgeZ = search.LedgeZ;
+		State.GradX = search.GradX;
+		State.GradY = search.GradY;
+		State.AnchorX = search.Origin.x;
+		State.AnchorY = search.Origin.y;
+		State.Locked = true;
+		State.Command = pCommand->CommandNumber;
+		State.WriteAgain = true;
+
+		search.Save.Restore(pCommand);
+		Put(search, way, State.StartForward, State.StartLeft);
+		PixelRecodeActive = true;
+		PixelSurfActive = true;
+
+		const double took = ElapsedMs(search);
+		if ((took > 4.0 || search.OutOfBudget) && Every(SlowLog, 1000))
+			MESSAGE_INFO("[ps] slow command: %.2f ms, %d ticks simulated, %d traces%s", took, search.SimTicks, search.Used, search.OutOfBudget ? ", budget reached" : "");
+
+		if (State.Slips < 3)
+		{
+			if (State.Held > 0 && State.Slips == 0)
+				ReportHeld("off the edge");
+			return;
+		}
+
+		++State.Held;
+		State.HeldSpeed = speed;
+		State.HeldZ = search.Origin.z;
+		if (!State.HitLogged)
+		{
+			State.HitLogged = true;
+			MESSAGE_INFO("[ps] on the edge: z %.3f (ledge %.3f), gap %.5f, wall (%.3f,%.3f), %.0f u/s, at %.1f %.1f%s", search.Origin.z, search.LedgeZ, search.Gap, search.NormalX, search.NormalY, speed,
+				search.Origin.x, search.Origin.y, search.GradX != 0.f || search.GradY != 0.f ? ", on a ramp" : OnRidge ? ", on a roof's edge" : "");
+		}
+	}
+
+	// the plan once more, as the last thing that touches the cmd (see WriteRiseBug). True: this cmd is the pixelsurf's.
+	bool WritePixelSurfRide(CUserCmd* pCommand)
+	{
+		if (!PixelRecodeActive || !State.WriteAgain || State.Command != pCommand->CommandNumber || !Variables::Misc::PixelSurf)
+			return false;
+
+		CBaseUserCmdPB* pBase = pCommand->CSGOUserCmd.BaseUserCmd;
+		const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : State.ViewYaw;
+		Way way;
+		way.Yaw = State.PlanYaw;
+		way.Forward = State.PlanForward;
+		way.Left = State.PlanLeft;
+		way.Cut = State.PlanCut;
+		way.Turn = State.PlanTurn;
+		const MovePlan plan = PlanOf(way);
+		ApplyMove(pCommand, State.StartForward, State.StartLeft, viewYaw, plan, way.Cut, true);
+		if (State.Phases.Count > 0)
+			ApplyPhases(pCommand, plan.Yaw, State.Phases);
+		DropEmptySteps(pCommand);
+		SyncButtons(pCommand);
+		MoveRebuiltCommand = pCommand->CommandNumber;
+		return true;
+	}
+}

@@ -6,9 +6,12 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <thread>
+#include <vector>
 
 namespace
 {
@@ -722,6 +725,560 @@ void n_custom_crosshair::draw_preview( ImDrawList* list, const ImVec2& min, cons
 	list->PopClipRect( );
 }
 
+/* ==== csgo default crosshair ( cl_crosshairstyle 0 / 1 ), botox tf2 hud/crosshair.cpp RenderCsgoPanorama port ====
+   panorama crosshair.xml / crosshair.css, placed by CCSGO_HudReticle::UpdateCrosshairUI ( csgo_hudreticle.cpp:894-1010 ).
+   sizes are real screen px at any res, only gap / spread are res-scaled.
+   hazard: imgui rtv is unorm, no linear-light add here ( tf2 "linear" option dropped ); black washes take the exact
+   gamma-space equivalent instead, pure black commutes with the curve */
+namespace
+{
+	constexpr float k_cs_pip_offset       = 7.f; /* cppPipDefaultOffset */
+	constexpr float k_cs_black_pip_offset = 2.f; /* cppBlackPipDefaultOffset */
+	constexpr float k_cs_arc_offset       = 4.f; /* cppArcDefaultOffset */
+	constexpr float k_cs_arc_size         = 9.f;
+	constexpr float k_cs_fixed_gap        = 3.f; /* cl_fixedcrosshairgap */
+
+	/* art as it lands on screen: even-length pips box-filtered by the 0.5px panel shift ( 12 -> 13, 6 -> 7 ), circle 8 -> 7 */
+	const unsigned char k_cs_pip[ 13 ][ 5 ][ 4 ] = {
+		{ { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 255, 255, 255, 23 }, { 255, 255, 255, 128 }, { 255, 255, 255, 23 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 247, 247, 247, 42 }, { 255, 255, 255, 255 }, { 247, 247, 247, 42 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 231, 231, 231, 34 }, { 255, 255, 255, 255 }, { 231, 231, 231, 34 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 240, 240, 240, 14 }, { 255, 255, 255, 255 }, { 240, 240, 240, 14 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 255 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 255 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 247, 247, 247, 206 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 232, 232, 232, 127 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 241, 241, 241, 48 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 } },
+		{ { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 }, { 255, 255, 255, 0 } },
+	};
+	const unsigned char k_cs_black_pip[ 7 ][ 1 ][ 4 ] = {
+		{ { 255, 255, 255, 117 } }, { { 255, 255, 255, 213 } }, { { 255, 255, 255, 170 } }, { { 255, 255, 255, 128 } },
+		{ { 255, 255, 255, 86 } },  { { 255, 255, 255, 42 } },  { { 255, 255, 255, 10 } },
+	};
+	const unsigned char k_cs_circle[ 7 ][ 7 ][ 4 ] = {
+		{ { 0, 0, 0, 5 }, { 0, 0, 0, 70 }, { 0, 0, 0, 185 }, { 0, 0, 0, 218 }, { 0, 0, 0, 184 }, { 0, 0, 0, 70 }, { 0, 0, 0, 5 } },
+		{ { 0, 0, 0, 70 }, { 0, 0, 0, 200 }, { 0, 0, 0, 97 }, { 0, 0, 0, 48 }, { 0, 0, 0, 98 }, { 0, 0, 0, 200 }, { 0, 0, 0, 69 } },
+		{ { 0, 0, 0, 185 }, { 0, 0, 0, 98 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 100 }, { 0, 0, 0, 184 } },
+		{ { 0, 0, 0, 218 }, { 0, 0, 0, 50 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 50 }, { 0, 0, 0, 218 } },
+		{ { 0, 0, 0, 185 }, { 0, 0, 0, 100 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 101 }, { 0, 0, 0, 183 } },
+		{ { 0, 0, 0, 70 }, { 0, 0, 0, 200 }, { 0, 0, 0, 99 }, { 0, 0, 0, 49 }, { 0, 0, 0, 100 }, { 0, 0, 0, 200 }, { 0, 0, 0, 68 } },
+		{ { 0, 0, 0, 5 }, { 0, 0, 0, 69 }, { 0, 0, 0, 184 }, { 0, 0, 0, 217 }, { 0, 0, 0, 184 }, { 0, 0, 0, 69 }, { 0, 0, 0, 5 } },
+	};
+	constexpr float k_cs_pip_opacity    = 0.99f;
+	constexpr float k_cs_black_pip_wash = 170.f; /* #000000AA */
+	constexpr float k_cs_circle_wash    = 136.f; /* #00000088 */
+
+	/* ak-47 ( weapon_ak47_prefab ), schema x 0.001; movement state is live */
+	constexpr float k_cs_inacc_stand        = 0.00641f;
+	constexpr float k_cs_inacc_crouch       = 0.00481f;
+	constexpr float k_cs_inacc_move         = 0.17506f;
+	constexpr float k_cs_inacc_jump         = 0.14076f;
+	constexpr float k_cs_inacc_jump_initial = 0.10094f;
+	constexpr float k_cs_inacc_land         = 0.000242f;
+	constexpr float k_cs_spread             = 0.00060f;
+	constexpr float k_cs_recovery_stand     = 0.368f;
+	constexpr float k_cs_recovery_crouch    = 0.305257f;
+	constexpr float k_cs_duck_speed_mod     = 0.34f;
+	constexpr float k_cs_move_curve_exp     = 0.25f;
+	constexpr float k_cs_jump_impulse       = 301.993377f;
+	constexpr float k_cs_max_speed          = 215.f; /* ak max_player_speed = csgo GetMaxSpeed */
+	constexpr float k_cs_fov                = 90.f;  /* drawn unscoped only */
+
+	struct cs_state_t {
+		bool valid = false, on_ground = true, ducking = false;
+		float speed_2d = 0.f, vel_z = 0.f;
+	};
+
+	float cs_remap_clamped( const float v, const float a, const float b, const float ra, const float rb )
+	{
+		if ( a == b )
+			return v >= b ? rb : ra;
+		const float t = std::clamp( ( v - a ) / ( b - a ), 0.f, 1.f );
+		return ra + ( rb - ra ) * t;
+	}
+
+	/* tau > 0 eases csgo's hard snaps, display only */
+	float cs_ease( float& cur, const float target, const float dt, const float tau )
+	{
+		if ( tau <= 0.001f || dt <= 0.f )
+			return cur = target;
+		cur += ( target - cur ) * std::min( 1.f - std::exp( -dt / tau ), 1.f );
+		return cur;
+	}
+
+	/* CWeaponCSBase::UpdateAccuracyPenalty + GetInaccuracy, minus fire / reload / ladder terms */
+	float cs_update_inaccuracy( const cs_state_t& st, const float dt, const float vel_sens )
+	{
+		static float s_penalty    = 0.f;
+		static bool s_was_ground  = true;
+		static float s_last_vel_z = 0.f;
+
+		if ( st.on_ground && !s_was_ground )
+			s_penalty += k_cs_inacc_land * std::fabs( s_last_vel_z ) * vel_sens;
+		s_was_ground  = st.on_ground;
+		s_last_vel_z  = st.vel_z;
+
+		const float target = !st.on_ground ? k_cs_inacc_stand + k_cs_inacc_jump * vel_sens : st.ducking ? k_cs_inacc_crouch : k_cs_inacc_stand;
+		if ( target > s_penalty )
+			s_penalty = target;
+		else {
+			const float recovery = !st.on_ground ? k_cs_recovery_crouch * 4.f : st.ducking ? k_cs_recovery_crouch : k_cs_recovery_stand;
+			s_penalty = target + ( s_penalty - target ) * std::exp( dt * -( std::log( 10.f ) / recovery ) );
+		}
+
+		float acc = s_penalty;
+		const float move_scale = cs_remap_clamped( st.speed_2d, k_cs_max_speed * k_cs_duck_speed_mod, k_cs_max_speed * 0.95f, 0.f, 1.f );
+		if ( move_scale > 0.f )
+			acc += std::pow( move_scale, k_cs_move_curve_exp ) * k_cs_inacc_move * vel_sens;
+
+		if ( !st.on_ground ) {
+			const float sq_max = std::sqrt( k_cs_jump_impulse );
+			const float air    = std::min( cs_remap_clamped( std::sqrt( std::fabs( st.vel_z ) ), sq_max * 0.25f, sq_max, 0.f, k_cs_inacc_jump_initial ),
+			                               2.f * k_cs_inacc_jump_initial );
+			acc += air * vel_sens;
+		}
+		return std::min( acc, 1.f );
+	}
+
+	/* black wash as 8-bit coverage, gamma-space equivalent of csgo's linear-light wash */
+	float cs_wash_alpha( const float a255, const float black )
+	{
+		const float a = std::clamp( a255 * std::clamp( black, 0.f, 1.f ) / 255.f, 0.f, 1.f );
+		return ( 1.f - std::pow( 1.f - a, 1.f / 2.2f ) ) * 255.f;
+	}
+
+	/* ---- atlas: pip 5x13, circle 7x7, black pip 1x7, 2px clamp border each, baked at integer prescale n ---- */
+	struct cs_sprite_t {
+		int x, y, w, h;
+	};
+	constexpr int k_cs_pad         = 2;
+	constexpr int k_cs_atlas_n_max = 8;
+	cs_sprite_t s_sp_pip{ }, s_sp_circle{ }, s_sp_black_pip{ };
+	ID3D11ShaderResourceView* s_cs_srv = nullptr;
+	ID3D11Device* s_cs_dev            = nullptr;
+	ID3D11SamplerState* s_cs_point    = nullptr;
+	ID3D11BlendState* s_cs_normal     = nullptr;
+	bool s_cs_tried                   = false;
+	int s_cs_dim = 32, s_cs_n = 0;
+
+	/* linear at scale > 1 smears a texel over `scale` px; bake the enlarging with a sharp bilinear instead, crisp = raw art */
+	int cs_want_n( const float scale, const bool crisp )
+	{
+		if ( crisp )
+			return 1;
+		return std::clamp( static_cast< int >( std::ceil( scale - 0.001f ) ), 1, k_cs_atlas_n_max );
+	}
+
+	float cs_sharp_w( const float f, const int n )
+	{
+		return std::clamp( ( f - 0.5f ) * static_cast< float >( n ) + 0.5f, 0.f, 1.f );
+	}
+
+	/* premultiplied 4-tap so a covered texel never pulls rgb from a transparent one; BGRA out */
+	void cs_blit_sprite( unsigned char* bits, const int pitch, const cs_sprite_t& sp, const unsigned char* rgba, const int src_w, const int src_h,
+	                     const int n )
+	{
+		for ( int y = -k_cs_pad; y < sp.h + k_cs_pad; ++y ) {
+			unsigned int* row = reinterpret_cast< unsigned int* >( bits + ( sp.y + y ) * pitch );
+			const float fy    = ( y + 0.5f ) / n - 0.5f;
+			const int y0      = static_cast< int >( std::floor( fy ) );
+			const float wy    = cs_sharp_w( fy - y0, n );
+
+			for ( int x = -k_cs_pad; x < sp.w + k_cs_pad; ++x ) {
+				const float fx = ( x + 0.5f ) / n - 0.5f;
+				const int x0   = static_cast< int >( std::floor( fx ) );
+				const float wx = cs_sharp_w( fx - x0, n );
+
+				float acc[ 4 ] = { };
+				for ( int j = 0; j < 2; ++j )
+					for ( int i = 0; i < 2; ++i ) {
+						const float w = ( i ? wx : 1.f - wx ) * ( j ? wy : 1.f - wy );
+						if ( w <= 0.f )
+							continue;
+						const int sx           = std::clamp( x0 + i, 0, src_w - 1 );
+						const int sy           = std::clamp( y0 + j, 0, src_h - 1 );
+						const unsigned char* t = rgba + ( sy * src_w + sx ) * 4;
+						const float a          = t[ 3 ] / 255.f;
+						acc[ 0 ] += w * t[ 0 ] * a;
+						acc[ 1 ] += w * t[ 1 ] * a;
+						acc[ 2 ] += w * t[ 2 ] * a;
+						acc[ 3 ] += w * a;
+					}
+
+				unsigned int px = 0;
+				if ( acc[ 3 ] > 0.0001f ) {
+					const float inv = 1.f / acc[ 3 ];
+					auto ch         = []( const float v ) { return static_cast< unsigned int >( std::clamp( static_cast< int >( v + 0.5f ), 0, 255 ) ); };
+					px = ( ch( acc[ 3 ] * 255.f ) << 24 ) | ( ch( acc[ 0 ] * inv ) << 16 ) | ( ch( acc[ 1 ] * inv ) << 8 ) | ch( acc[ 2 ] * inv );
+				}
+				row[ sp.x + x ] = px;
+			}
+		}
+	}
+
+	int cs_layout_atlas( const int n )
+	{
+		int x          = k_cs_pad;
+		s_sp_pip       = { x, k_cs_pad, 5 * n, 13 * n };
+		x += 5 * n + k_cs_pad * 2;
+		s_sp_circle    = { x, k_cs_pad, 7 * n, 7 * n };
+		x += 7 * n + k_cs_pad * 2;
+		s_sp_black_pip = { x, k_cs_pad, 1 * n, 7 * n };
+		x += 1 * n + k_cs_pad;
+
+		const int need = std::max( 13 * n + k_cs_pad * 2, x );
+		int dim        = 32;
+		while ( dim < need )
+			dim <<= 1;
+		return dim;
+	}
+
+	void cs_release_atlas( )
+	{
+		if ( s_cs_srv )
+			s_cs_srv->Release( );
+		s_cs_srv   = nullptr;
+		s_cs_dev   = nullptr;
+		s_cs_tried = false;
+		s_cs_n     = 0;
+	}
+
+	/* rebake before any AddImage of this frame, so no draw list holds the dropped srv */
+	bool cs_ensure_atlas( const int want_n )
+	{
+		dx11_backend_t* bd = backend( );
+		if ( !bd || !bd->m_device )
+			return false;
+		if ( s_cs_dev != bd->m_device || ( s_cs_tried && want_n != s_cs_n ) )
+			cs_release_atlas( );
+		if ( s_cs_tried )
+			return s_cs_srv != nullptr;
+
+		s_cs_tried = true;
+		s_cs_dev   = bd->m_device;
+		s_cs_n     = want_n;
+		s_cs_dim   = cs_layout_atlas( want_n );
+
+		std::vector< unsigned int > bits( static_cast< std::size_t >( s_cs_dim ) * s_cs_dim, 0u );
+		unsigned char* raw = reinterpret_cast< unsigned char* >( bits.data( ) );
+		const int pitch    = s_cs_dim * 4;
+		cs_blit_sprite( raw, pitch, s_sp_pip, &k_cs_pip[ 0 ][ 0 ][ 0 ], 5, 13, want_n );
+		cs_blit_sprite( raw, pitch, s_sp_circle, &k_cs_circle[ 0 ][ 0 ][ 0 ], 7, 7, want_n );
+		cs_blit_sprite( raw, pitch, s_sp_black_pip, &k_cs_black_pip[ 0 ][ 0 ][ 0 ], 1, 7, want_n );
+
+		D3D11_TEXTURE2D_DESC desc{ };
+		desc.Width            = s_cs_dim;
+		desc.Height           = s_cs_dim;
+		desc.MipLevels        = 1;
+		desc.ArraySize        = 1;
+		desc.Format           = DXGI_FORMAT_B8G8R8A8_UNORM;
+		desc.SampleDesc.Count = 1;
+		desc.Usage            = D3D11_USAGE_IMMUTABLE;
+		desc.BindFlags        = D3D11_BIND_SHADER_RESOURCE;
+		const D3D11_SUBRESOURCE_DATA init{ bits.data( ), static_cast< UINT >( pitch ), 0 };
+
+		ID3D11Texture2D* tex = nullptr;
+		if ( FAILED( bd->m_device->CreateTexture2D( &desc, &init, &tex ) ) || !tex )
+			return false;
+		if ( FAILED( bd->m_device->CreateShaderResourceView( tex, nullptr, &s_cs_srv ) ) )
+			s_cs_srv = nullptr;
+		tex->Release( );
+		return s_cs_srv != nullptr;
+	}
+
+	/* UserCallbackData non-null = crisp ( point sampler ). ImDrawCallback_ResetRenderState undoes both */
+	void cs_state( const ImDrawCmd* cmd, const bool add )
+	{
+		dx11_backend_t* bd = backend( );
+		if ( !bd || !bd->m_device )
+			return;
+		if ( add )
+			blend_add_on( nullptr, nullptr );
+		else {
+			if ( !s_cs_normal ) {
+				D3D11_BLEND_DESC desc{ };
+				auto& rt                 = desc.RenderTarget[ 0 ];
+				rt.BlendEnable           = TRUE;
+				rt.SrcBlend              = D3D11_BLEND_SRC_ALPHA;
+				rt.DestBlend             = D3D11_BLEND_INV_SRC_ALPHA;
+				rt.BlendOp               = D3D11_BLEND_OP_ADD;
+				rt.SrcBlendAlpha         = D3D11_BLEND_ONE;
+				rt.DestBlendAlpha        = D3D11_BLEND_INV_SRC_ALPHA;
+				rt.BlendOpAlpha          = D3D11_BLEND_OP_ADD;
+				rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+				if ( FAILED( bd->m_device->CreateBlendState( &desc, &s_cs_normal ) ) )
+					s_cs_normal = nullptr;
+			}
+			const float factor[ 4 ] = { };
+			if ( s_cs_normal )
+				bd->m_context->OMSetBlendState( s_cs_normal, factor, 0xffffffff );
+		}
+
+		if ( cmd && cmd->UserCallbackData ) {
+			if ( !s_cs_point ) {
+				D3D11_SAMPLER_DESC desc{ };
+				desc.Filter         = D3D11_FILTER_MIN_MAG_MIP_POINT;
+				desc.AddressU       = D3D11_TEXTURE_ADDRESS_CLAMP;
+				desc.AddressV       = D3D11_TEXTURE_ADDRESS_CLAMP;
+				desc.AddressW       = D3D11_TEXTURE_ADDRESS_CLAMP;
+				desc.ComparisonFunc = D3D11_COMPARISON_ALWAYS;
+				if ( FAILED( bd->m_device->CreateSamplerState( &desc, &s_cs_point ) ) )
+					s_cs_point = nullptr;
+			}
+			if ( s_cs_point )
+				bd->m_context->PSSetSamplers( 0, 1, &s_cs_point );
+		}
+	}
+	void cs_add( const ImDrawList*, const ImDrawCmd* cmd )
+	{
+		cs_state( cmd, true );
+	}
+	void cs_normal( const ImDrawList*, const ImDrawCmd* cmd )
+	{
+		cs_state( cmd, false );
+	}
+
+	/* fallback without atlas: one rect per baked texel. dir 0 top, 1 right, 2 bottom, 3 left ( art turned clockwise ) */
+	void cs_draw_texels( ImDrawList* dl, const unsigned char* art, const int w, const int h, const float cx, const float cy, const float off,
+	                     const int dir, const int r, const int g, const int b, const float alpha_mul, const float s )
+	{
+		const bool horiz = ( dir & 1 ) != 0;
+		const float pcx  = dir == 1 ? cx + off : dir == 3 ? cx - off : cx;
+		const float pcy  = dir == 0 ? cy - off : dir == 2 ? cy + off : cy;
+		const float ox   = pcx - ( horiz ? h : w ) * 0.5f * s;
+		const float oy   = pcy - ( horiz ? w : h ) * 0.5f * s;
+
+		for ( int ty = 0; ty < h; ++ty )
+			for ( int tx = 0; tx < w; ++tx ) {
+				const unsigned char* t = art + ( ty * w + tx ) * 4;
+				const int a            = static_cast< int >( t[ 3 ] * alpha_mul + 0.5f );
+				if ( a <= 0 )
+					continue;
+				int lx, ly;
+				switch ( dir ) {
+				case 1: lx = h - 1 - ty; ly = tx; break;
+				case 2: lx = w - 1 - tx; ly = h - 1 - ty; break;
+				case 3: lx = ty; ly = w - 1 - tx; break;
+				default: lx = tx; ly = ty; break;
+				}
+				dl->AddRectFilled( ImVec2( ox + lx * s, oy + ly * s ), ImVec2( ox + ( lx + 1 ) * s, oy + ( ly + 1 ) * s ),
+				                   IM_COL32( r * t[ 0 ] / 255, g * t[ 1 ] / 255, b * t[ 2 ] / 255, a ) );
+			}
+	}
+
+	/* orient = xml orientation 0/90/180/270, panel w/h already swapped on the horizontal pair */
+	void cs_draw_image( ImDrawList* dl, const cs_sprite_t& sp, const float pcx, const float pcy, const float w, const float h, const int orient,
+	                    const ImU32 col )
+	{
+		const ImVec2 p1( pcx - w * 0.5f, pcy - h * 0.5f ), p2( pcx + w * 0.5f, pcy - h * 0.5f ), p3( pcx + w * 0.5f, pcy + h * 0.5f ),
+			p4( pcx - w * 0.5f, pcy + h * 0.5f );
+		const float d = static_cast< float >( s_cs_dim );
+		const ImVec2 A( sp.x / d, sp.y / d ), B( ( sp.x + sp.w ) / d, sp.y / d ), C( ( sp.x + sp.w ) / d, ( sp.y + sp.h ) / d ),
+			D( sp.x / d, ( sp.y + sp.h ) / d );
+		const ImTextureID id = static_cast< ImTextureID >( s_cs_srv );
+		switch ( orient ) {
+		case 1: dl->AddImageQuad( id, p1, p2, p3, p4, D, A, B, C, col ); break;
+		case 2: dl->AddImageQuad( id, p1, p2, p3, p4, C, D, A, B, col ); break;
+		case 3: dl->AddImageQuad( id, p1, p2, p3, p4, B, C, D, A, col ); break;
+		default: dl->AddImageQuad( id, p1, p2, p3, p4, A, B, C, D, col ); break;
+		}
+	}
+
+	ImVec2 cs_part_center( const float cx, const float cy, const float off, const int dir )
+	{
+		return ImVec2( dir == 1 ? cx + off : dir == 3 ? cx - off : cx, dir == 0 ? cy - off : dir == 2 ? cy + off : cy );
+	}
+
+	/* csgo target id timers ( C_CSPlayer::GetIDTarget, mp_playerid_delay 0.4 / mp_playerid_hold 0.2 ), tf2 targetid_pure.h */
+	struct cs_target_id_t {
+		float delay_ts = -1.f, delay_dur = 0.f, hold_ts = -1.f, hold_dur = 0.f, last = -1.f;
+		int idx = 0, old = 0;
+		bool old_enemy = false;
+
+		static float ratio( const float ts, const float dur, const float now )
+		{
+			return ( ts <= 0.f || dur <= 0.f ) ? 0.f : std::clamp( ( ts - now ) / dur, 0.f, 1.f );
+		}
+		int get( const float now ) const
+		{
+			if ( !( now > delay_ts ) )
+				return 0;
+			if ( idx )
+				return idx;
+			return ( old && !( now > hold_ts ) ) ? old : 0;
+		}
+		void update( const float now, const int hit, const bool enemy )
+		{
+			if ( now < last )
+				*this = cs_target_id_t{ };
+			last = now;
+			idx  = 0;
+			if ( !hit )
+				return;
+			if ( !get( now ) && ( !old || ( ratio( delay_ts, delay_dur, now ) == 0.f && ratio( hold_ts, hold_dur, now ) == 0.f ) ) ) {
+				delay_ts  = now + 0.4f;
+				delay_dur = 0.4f;
+			}
+			idx       = hit;
+			old       = hit;
+			old_enemy = enemy;
+			hold_ts   = now + 0.2f;
+			hold_dur  = 0.2f;
+		}
+	};
+
+	void draw_csgo( ImDrawList* dl, const n_hud::game_t& game, const float cx_in, const float cy_in )
+	{
+		const int scr_h = static_cast< int >( g_ctx.m_height );
+		if ( scr_h <= 0 )
+			return;
+
+		const bool is_static  = GET_VARIABLE( g_variables.m_csgo_crosshair_style, int ) == 1;
+		const float vel_sens  = std::max( GET_VARIABLE( g_variables.m_csgo_crosshair_vel_sens, float ), 0.f );
+		const float tau       = std::max( GET_VARIABLE( g_variables.m_csgo_crosshair_smooth, float ), 0.f );
+		const float scale_var = GET_VARIABLE( g_variables.m_csgo_crosshair_scale, float );
+		const float s         = scale_var > 0.05f ? scale_var : 1.f;
+		const bool crisp      = GET_VARIABLE( g_variables.m_csgo_crosshair_crisp, bool );
+		const bool additive   = GET_VARIABLE( g_variables.m_csgo_crosshair_additive, bool );
+		const bool pips       = GET_VARIABLE( g_variables.m_csgo_crosshair_pips, bool );
+		const float black     = GET_VARIABLE( g_variables.m_csgo_crosshair_black, float );
+		void* const crisp_tag = crisp ? reinterpret_cast< void* >( 1 ) : nullptr;
+
+		cs_state_t st{ };
+		st.valid     = game.m_local && game.m_alive;
+		st.on_ground = ( game.m_flags & 1 ) != 0; /* FL_ONGROUND */
+		st.ducking   = ( game.m_flags & 2 ) != 0; /* FL_DUCKING */
+		st.speed_2d  = game.m_speed;
+		st.vel_z     = game.m_velocity[ 2 ];
+
+		const float dt = std::clamp( ImGui::GetIO( ).DeltaTime, 0.f, 0.25f );
+
+		/* GetReticleCrosshairGap; style 1 parks on cl_fixedcrosshairgap */
+		float gap = k_cs_fixed_gap;
+		if ( !is_static ) {
+			float gap_units = 10.f;
+			if ( st.valid ) {
+				if ( !st.on_ground )
+					gap_units = 30.f;
+				else if ( st.ducking )
+					gap_units = 3.f;
+				else if ( std::sqrt( st.speed_2d * st.speed_2d + st.vel_z * st.vel_z ) > 100.f )
+					gap_units = 20.f;
+			}
+			gap_units = 10.f + ( gap_units - 10.f ) * vel_sens;
+			gap       = std::floor( scr_h * gap_units / 768.f );
+		}
+		gap += GET_VARIABLE( g_variables.m_csgo_crosshair_gap, float );
+		static float s_gap_sm = 0.f;
+		gap                   = cs_ease( s_gap_sm, gap, dt, tau );
+
+		/* GetReticleWeaponSpread */
+		float arc_off        = 0.f;
+		const bool draw_arcs = !is_static && GET_VARIABLE( g_variables.m_csgo_crosshair_arcs, bool );
+		if ( draw_arcs ) {
+			const float inacc       = st.valid ? cs_update_inaccuracy( st, dt, vel_sens ) : 0.f;
+			const float spread_dist = ( inacc + k_cs_spread ) * 320.f / std::tan( k_cs_fov * 0.5f * 3.14159265f / 180.f );
+			arc_off                 = std::floor( spread_dist * scr_h / 480.f + 0.5f ) + k_cs_arc_offset;
+			static float s_arc_sm   = 0.f;
+			arc_off                 = cs_ease( s_arc_sm, arc_off, dt, tau );
+		}
+
+		/* .crosshair translate3d( 0.5px, 0.5px, 0 ) */
+		const float cx = std::floor( cx_in ) + 0.5f;
+		const float cy = std::floor( cy_in ) + 0.5f;
+
+		/* .crosshair--enemy #c93121 on GetIDTarget() enemy */
+		const c_color col_var = GET_VARIABLE( g_variables.m_csgo_crosshair_color, c_color );
+		int r = col_var[ 0 ], g = col_var[ 1 ], b = col_var[ 2 ];
+		{
+			static cs_target_id_t s_tid{ };
+			const float now = static_cast< float >( ImGui::GetTime( ) );
+			s_tid.update( now, game.m_id_target, game.m_id_enemy );
+			const int cur = s_tid.get( now );
+			const bool enemy = cur && ( cur == s_tid.idx ? game.m_id_enemy : s_tid.old_enemy );
+			if ( enemy && GET_VARIABLE( g_variables.m_csgo_crosshair_enemy_red, bool ) ) {
+				r = 0xc9;
+				g = 0x31;
+				b = 0x21;
+			}
+		}
+		const float a_mul  = col_var[ 3 ] / 255.f;
+		const ImU32 lit    = IM_COL32( r, g, b, static_cast< int >( 255.f * a_mul + 0.5f ) );
+		const float pip_a  = a_mul * k_cs_pip_opacity;
+		const ImU32 pip    = IM_COL32( r, g, b, static_cast< int >( 255.f * pip_a + 0.5f ) );
+		const float bpip_a = cs_wash_alpha( k_cs_black_pip_wash, black );
+		const float circ_a = cs_wash_alpha( k_cs_circle_wash, black );
+		const ImU32 bpip   = IM_COL32( 0, 0, 0, static_cast< int >( bpip_a + 0.5f ) );
+		const ImU32 circ   = IM_COL32( 0, 0, 0, static_cast< int >( circ_a + 0.5f ) );
+
+		const bool tex        = cs_ensure_atlas( cs_want_n( s, crisp ) );
+		const float pip_off   = ( gap + k_cs_pip_offset ) * s;
+		const float black_off = ( gap + k_cs_black_pip_offset ) * s;
+		/* arm aspect stretches the 13 ( length ) axis, inner edge stays put */
+		const float c_asp  = std::max( GET_VARIABLE( g_variables.m_csgo_crosshair_aspect, float ), 0.01f );
+		const float pip_hm = c_asp >= 1.f ? c_asp : 1.f;
+		const float pip_vm = c_asp <= 1.f ? 1.f / c_asp : 1.f;
+		const float g_asp  = std::max( GET_VARIABLE( g_variables.m_csgo_crosshair_gap_aspect, float ), 0.01f );
+		const float gap_hm = g_asp >= 1.f ? g_asp : 1.f;
+		const float gap_vm = g_asp <= 1.f ? 1.f / g_asp : 1.f;
+		const float arc_s  = arc_off * s;
+
+		/* pips / arcs / dot = SRGBadditive; off = plain alpha so a bright pick keeps its hue */
+		const ImDrawCallback lit_cb = additive ? cs_add : cs_normal;
+		dl->AddCallback( lit_cb, crisp_tag );
+
+		if ( pips )
+			for ( int i = 0; i < 4; ++i ) {
+				const bool horiz = ( i & 1 ) != 0;
+				const float off  = pip_off * ( horiz ? gap_hm : gap_vm );
+				if ( !tex ) {
+					cs_draw_texels( dl, &k_cs_pip[ 0 ][ 0 ][ 0 ], 5, 13, cx, cy, off, i, r, g, b, pip_a, s );
+					continue;
+				}
+				const float len = 13.f * ( horiz ? pip_hm : pip_vm ) * s;
+				const ImVec2 c  = cs_part_center( cx, cy, off + ( len - 13.f * s ) * 0.5f, i );
+				cs_draw_image( dl, s_sp_pip, c.x, c.y, horiz ? len : 5.f * s, horiz ? 5.f * s : len, i, pip );
+			}
+
+		if ( draw_arcs ) {
+			const float h = k_cs_arc_size * 0.5f * s;
+			const float t = 0.5f * s;
+			dl->AddRectFilled( ImVec2( cx - h, cy - arc_s - t ), ImVec2( cx + h, cy - arc_s + t ), lit );
+			dl->AddRectFilled( ImVec2( cx - h, cy + arc_s - t ), ImVec2( cx + h, cy + arc_s + t ), lit );
+			dl->AddRectFilled( ImVec2( cx - arc_s - t, cy - h ), ImVec2( cx - arc_s + t, cy + h ), lit );
+			dl->AddRectFilled( ImVec2( cx + arc_s - t, cy - h ), ImVec2( cx + arc_s + t, cy + h ), lit );
+		}
+
+		dl->AddCallback( cs_normal, crisp_tag );
+
+		/* black pips = the arms' shadow, drop with the arms */
+		if ( pips )
+			for ( int i = 0; i < 4; ++i ) {
+				const bool horiz = ( i & 1 ) != 0;
+				const float off  = black_off * ( horiz ? gap_hm : gap_vm );
+				if ( !tex ) {
+					cs_draw_texels( dl, &k_cs_black_pip[ 0 ][ 0 ][ 0 ], 1, 7, cx, cy, off, i, 0, 0, 0, bpip_a / 255.f, s );
+					continue;
+				}
+				const ImVec2 c = cs_part_center( cx, cy, off, i );
+				cs_draw_image( dl, s_sp_black_pip, c.x, c.y, ( horiz ? 7.f : 1.f ) * s, ( horiz ? 1.f : 7.f ) * s, i, bpip );
+			}
+
+		if ( tex )
+			cs_draw_image( dl, s_sp_circle, cx, cy, 7.f * s, 7.f * s, 0, circ );
+		else
+			cs_draw_texels( dl, &k_cs_circle[ 0 ][ 0 ][ 0 ], 7, 7, cx, cy, 0.f, 0, 0, 0, 0, circ_a / 255.f, s );
+
+		/* dot = panel background-color: opaque, additive, 1px */
+		dl->AddCallback( lit_cb, crisp_tag );
+		dl->AddRectFilled( ImVec2( cx - 0.5f * s, cy - 0.5f * s ), ImVec2( cx + 0.5f * s, cy + 0.5f * s ), lit );
+		dl->AddCallback( ImDrawCallback_ResetRenderState, nullptr );
+	}
+}
+
 namespace
 {
 	std::atomic< bool > s_stock_hidden{ false };
@@ -740,7 +1297,7 @@ namespace
 /* game thread: stock "crosshair" convar off while ours is on ( botox mc_hud ), saved value back on disable / eject */
 void n_hud::crosshair_sync_stock( )
 {
-	const bool want = GET_VARIABLE( g_variables.m_custom_crosshair, bool ) && !g_ctx.m_unloading;
+	const bool want = n_hud::crosshair_owns_stock( );
 	if ( want == s_stock_hidden )
 		return;
 
@@ -787,21 +1344,38 @@ void n_hud::crosshair_release( )
 	s_srv       = nullptr;
 	s_copy      = nullptr;
 	s_add_state = nullptr;
+
+	cs_release_atlas( );
+	if ( s_cs_point )
+		s_cs_point->Release( );
+	if ( s_cs_normal )
+		s_cs_normal->Release( );
+	s_cs_point  = nullptr;
+	s_cs_normal = nullptr;
+}
+
+bool n_hud::crosshair_owns_stock( )
+{
+	return ( GET_VARIABLE( g_variables.m_custom_crosshair, bool ) || GET_VARIABLE( g_variables.m_csgo_crosshair, bool ) ) && !g_ctx.m_unloading;
 }
 
 void n_hud::crosshair_render( const game_t& game )
 {
-	if ( !GET_VARIABLE( g_variables.m_custom_crosshair, bool ) || !game.m_local || !game.m_alive || game.m_scoped )
+	const bool custom = GET_VARIABLE( g_variables.m_custom_crosshair, bool );
+	const bool csgo   = GET_VARIABLE( g_variables.m_csgo_crosshair, bool );
+	if ( ( !custom && !csgo ) || !game.m_local || !game.m_alive || game.m_scoped )
 		return;
 
 	if ( !GET_VARIABLE( g_variables.m_force_crosshair, bool ) && game.m_sniper )
 		return;
 
-	const settings_t s = read_settings( );
 	ImDrawList* const list = ImGui::GetBackgroundDrawList( );
 	const float cx = g_ctx.m_width * 0.5f;
 	const int first = list->VtxBuffer.Size;
-	draw_custom( list, s, cx, g_ctx.m_height * 0.5f, 1.f, game.m_speed );
+	if ( custom )
+		draw_custom( list, read_settings( ), cx, g_ctx.m_height * 0.5f, 1.f, game.m_speed );
+	if ( csgo )
+		draw_csgo( list, game, cx, g_ctx.m_height * 0.5f );
 
 	/* aspect changer: same x widen the stretched world got ( csgo overlay_aspect_scale ) */
 	if ( const float aspect = n_view::overlay_aspect_scale( ); std::fabs( aspect - 1.f ) >= 0.001f )

@@ -71,6 +71,21 @@ inline n_utilities::impl_t g_utilities{ };
 inline std::atomic< bool > g_image_pick_alive{ false };
 inline constexpr int k_precip_clipart = 4;
 
+/* steam datagram relay cluster codes ( SDRClient_ForceRelayCluster ) */
+struct force_region_t {
+	const char* m_name;
+	const char* m_code;
+};
+inline constexpr force_region_t k_force_regions[] = {
+	{ "amsterdam", "ams" },     { "atlanta", "atl" },      { "buenos aires", "eze" },  { "chennai", "maa2" },     { "chicago", "ord" },
+	{ "dallas", "dfw" },        { "dubai", "dxb" },        { "frankfurt", "fra" },     { "helsinki", "hel" },     { "hong kong", "hkg" },
+	{ "johannesburg", "jnb" },  { "lima", "lim" },         { "london", "lhr" },        { "los angeles", "lax" },  { "madrid", "mad" },
+	{ "mumbai", "bom2" },       { "paris", "par" },        { "santiago", "scl" },      { "sao paulo", "gru" },    { "seattle", "sea" },
+	{ "seoul", "seo" },         { "singapore", "sgp" },    { "sterling", "iad" },      { "stockholm bromma", "sto2" }, { "stockholm kista", "sto" },
+	{ "sydney", "syd" },        { "tokyo", "tyo" },        { "vienna", "vie" },        { "warsaw", "waw" },
+};
+inline constexpr int k_force_region_count = static_cast< int >( sizeof( k_force_regions ) / sizeof( k_force_regions[ 0 ] ) );
+
 namespace n_misc
 {
 	struct clantag_frame_t {
@@ -327,6 +342,7 @@ namespace n_skins
 		void init_parser( );
 
 		bool m_forcing_update = false;
+		bool m_full_update    = false;
 
 		std::vector< paint_kit_entry_t > m_parser_skins    = { };
 		std::vector< paint_kit_entry_t > m_parser_gloves   = { };

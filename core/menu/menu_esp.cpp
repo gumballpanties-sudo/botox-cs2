@@ -337,33 +337,6 @@ void esp_ui::draw_page( )
 				ImVec2( 220.f, -1.f ) );
 		}
 
-		ImGui::Checkbox( "player stencil", &GET_VARIABLE( g_variables.m_players_stencil, bool ) );
-		if ( GET_VARIABLE( g_variables.m_players_stencil, bool ) ) {
-			ImGui::OptionPopup(
-				"player stencil settings",
-				[ & ]( ) {
-					ImGui::ColorEdit4( "player visible##player stencil vis color", &GET_VARIABLE( g_variables.m_players_stencil_vis_color, c_color ), color_picker_alpha_flags );
-					ImGui::ColorEdit4( "player invisible##player stencil invis color", &GET_VARIABLE( g_variables.m_players_stencil_invis_color, c_color ), color_picker_alpha_flags );
-					ImGui::SliderFloat( "thickness##player stencil", &GET_VARIABLE( g_variables.m_players_stencil_thickness, float ), 0.5f, 8.f, "%.1f px",
-				                        ImGuiSliderFlags_AlwaysClamp );
-
-					ImGui::Checkbox( "accent wave##player stencil", &GET_VARIABLE( g_variables.m_players_stencil_wave, bool ) );
-					if ( GET_VARIABLE( g_variables.m_players_stencil_wave, bool ) ) {
-						ImGui::ColorEdit4( "wave color##player stencil wave", &GET_VARIABLE( g_variables.m_players_stencil_wave_color, c_color ), color_picker_no_alpha_flags );
-						ImGui::SliderFloat( "wave speed##player stencil wave", &GET_VARIABLE( g_variables.m_players_stencil_wave_speed, float ), 0.05f, 4.f, "%.2fx",
-					                        ImGuiSliderFlags_AlwaysClamp );
-						ImGui::SliderFloat( "wave size##player stencil wave", &GET_VARIABLE( g_variables.m_players_stencil_wave_size, float ), 0.05f, 2.f, "%.2f",
-					                        ImGuiSliderFlags_AlwaysClamp );
-						ImGui::SliderFloat( "wave strength##player stencil wave", &GET_VARIABLE( g_variables.m_players_stencil_wave_strength, float ), 0.f, 1.f, "%.2f",
-					                        ImGuiSliderFlags_AlwaysClamp );
-						ImGui::SliderFloat( "wave angle##player stencil wave", &GET_VARIABLE( g_variables.m_players_stencil_wave_angle, float ), -180.f, 180.f, "%.0f deg",
-					                        ImGuiSliderFlags_AlwaysClamp );
-						ImGui::Checkbox( "follow player##player stencil wave", &GET_VARIABLE( g_variables.m_players_stencil_wave_player, bool ) );
-					}
-				},
-				ImVec2( 220.f, -1.f ) );
-		}
-
 		ImGui::Checkbox( "internal player glow", &GET_VARIABLE( g_variables.m_inner_glow, bool ) );
 		if ( GET_VARIABLE( g_variables.m_inner_glow, bool ) ) {
 			ImGui::OptionPopup(
@@ -385,7 +358,6 @@ void esp_ui::draw_page( )
 
 		ImGui::BeginDisabled( !GET_VARIABLE( g_variables.m_players, bool ) );
 
-		ImGui::Checkbox( "lag compensated trail", &GET_VARIABLE( g_variables.m_players_backtrack_trail, bool ) );
 		ImGui::Checkbox( "player avatar", &GET_VARIABLE( g_variables.m_players_avatar, bool ) );
 		if ( GET_VARIABLE( g_variables.m_players_avatar, bool ) ) {
 			ImGui::OptionPopup(
@@ -625,25 +597,6 @@ void esp_ui::draw_page( )
 		}
 
 		ImGui::EndDisabled( );
-
-		bool two_tone_used = false, glass_used = false;
-		for ( const auto* layers :
-		      { &GET_VARIABLE( g_variables.m_chams_visible_layers, std::vector< int > ), &GET_VARIABLE( g_variables.m_chams_occluded_layers, std::vector< int > ), &GET_VARIABLE( g_variables.m_chams_backtrack_layers, std::vector< int > ), &GET_VARIABLE( g_variables.m_chams_shot_layers, std::vector< int > ), &GET_VARIABLE( g_variables.m_chams_sound_layers, std::vector< int > ),
-		        &GET_VARIABLE( g_variables.m_chams_weapon_layers, std::vector< int > ), &GET_VARIABLE( g_variables.m_chams_arms_layers, std::vector< int > ), &GET_VARIABLE( g_variables.m_chams_sleeve_layers, std::vector< int > ), &GET_VARIABLE( g_variables.m_chams_trail_layers, std::vector< int > ) } )
-			for ( const int slot : *layers ) {
-				two_tone_used |= slot == chams_material_two_tone;
-				glass_used |= slot == chams_material_glass;
-			}
-
-		if ( two_tone_used ) {
-			ImGui::SliderFloat( "two tone threshold", &GET_VARIABLE( g_variables.m_chams_two_tone_threshold, float ), 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp );
-			ImGui::SliderFloat( "two tone edge", &GET_VARIABLE( g_variables.m_chams_two_tone_edge, float ), 0.f, 0.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp );
-		}
-
-		if ( glass_used ) {
-			ImGui::SliderFloat( "glass refraction", &GET_VARIABLE( g_variables.m_chams_glass_refract, float ), 0.f, 64.f, "%.1f", ImGuiSliderFlags_AlwaysClamp );
-			ImGui::SliderFloat( "glass bump", &GET_VARIABLE( g_variables.m_chams_glass_bump, float ), 0.f, 3.f, "%.2f", ImGuiSliderFlags_AlwaysClamp );
-		}
 	}
 	menu_group_end( );
 

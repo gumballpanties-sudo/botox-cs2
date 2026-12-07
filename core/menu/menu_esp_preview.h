@@ -7,7 +7,10 @@
 #include <vector>
 
 struct ID3D11ShaderResourceView;
-namespace n_view { ID3D11ShaderResourceView* esp_preview_texture( int which ); }
+namespace n_view {
+	ID3D11ShaderResourceView* esp_preview_texture( int which );
+	void esp_preview_set_yaw( float degrees );
+}
 
 inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 {
@@ -43,9 +46,8 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		const float rounding = ImMax( style.WindowRounding - 2.f, 0.f );
 		list->AddRectFilled( body, body_end, ImGui::GetColorU32( ImGuiCol_ChildBg ) | IM_COL32_A_MASK, rounding );
 
-		static float s_yaw   = 0.f;
 		static float s_split = 0.96f;
-		static int s_drag    = 0; // 0 = none, 1 = rotate, 2 = split
+		static bool s_drag   = false; // split handle; model does not turn
 
 		// real agent from the game ( hidden panorama MapPlayerPreviewPanel ), null until its layer is live
 		ID3D11ShaderResourceView* const agent = n_view::esp_preview_texture( 0 );
@@ -57,15 +59,14 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 			const ImVec2 mouse = ImGui::GetIO( ).MousePos;
 			const bool hovered = mouse.x >= body.x && mouse.x <= body_end.x && mouse.y >= body.y && mouse.y <= body_end.y;
 			if ( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) && hovered ) {
-				s_drag = std::fabs( mouse.x - split_x ) <= 8.f ? 2 : 1;
+				s_drag = std::fabs( mouse.x - split_x ) <= 8.f;
 			} else if ( !ImGui::IsMouseDown( ImGuiMouseButton_Left ) ) {
-				s_drag = 0;
+				s_drag = false;
 			}
-			if ( s_drag == 1 && !agent )
-				s_yaw += ImGui::GetIO( ).MouseDelta.x * 0.015f;
-			else if ( s_drag == 2 )
+			if ( s_drag )
 				s_split = std::clamp( ( mouse.x - body.x ) / body_size.x, 0.04f, 0.96f );
 		}
+		n_view::esp_preview_set_yaw( 0.f );
 
 		const float cx = body.x + body_size.x * 0.5f;
 		const float cy = body.y + body_size.y * 0.5f;
@@ -80,6 +81,7 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		const ImVec2 img_max( img_min.x + agent_side, img_min.y + agent_side );
 		if ( agent ) {
 			list->PushClipRect( body, ImVec2( split_x, body_end.y ), true );
+			n_esp::draw_preview_glow( list, agent, img_min, img_max, true );
 			list->AddImage( static_cast< ImTextureID >( agent ), img_min, img_max );
 			list->PopClipRect( );
 		}
@@ -102,15 +104,18 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		// Right side of split = occluded wall preview tint
 		if ( s_split < 0.99f ) {
 			list->AddRectFilled( ImVec2( split_x, body.y ), body_end, IM_COL32( 16, 18, 26, 220 ), rounding, ImDrawFlags_RoundCornersRight );
-			if ( agent && twin ) {
+			if ( agent ) {
 				list->PushClipRect( ImVec2( split_x, body.y ), body_end, true );
-				list->AddImage( static_cast< ImTextureID >( twin ), img_min, img_max );
+				// occluded glow from the visible agent's outline: the twin may draw nothing ( occluded chams off ), same pose + camera
+				n_esp::draw_preview_glow( list, agent, img_min, img_max, false );
+				if ( twin )
+					list->AddImage( static_cast< ImTextureID >( twin ), img_min, img_max );
 				list->PopClipRect( );
 			}
 		}
 
-		// image can't turn, so 3d box / skeleton stay facing it
-		const float yaw   = agent ? 0.f : s_yaw;
+		// agent turns in game ( live bones follow ); outline turns here. agent without bones = fractions, front only
+		const float yaw   = 0.f;
 		const float cos_y = std::cos( yaw );
 		const float sin_y = std::sin( yaw );
 		auto preview_w2s  = [ & ]( const Vector3D& world, Vector2D& screen ) -> bool {
@@ -172,10 +177,7 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		player.weapon_def_idx = agent ? 40 : 7; // agent holds the ssg 08, outline = ak-47
 		player.ammo_factor    = 0.72f;
 		player.money          = 4200;
-		player.flags[ player_flag_armor ]  = true;
-		player.flags[ player_flag_helmet ] = true;
-		player.flags[ player_flag_kit ]    = true;
-		player.flags[ player_flag_scoped ] = false;
+		std::fill_n( player.flags, static_cast< int >( player_flags_max ), true ); // preview shows every flag picked in the menu
 
 		player.box.left   = cx - box_w * 0.5f;
 		player.box.top    = cy - box_h * 0.5f;
@@ -234,6 +236,7 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		// Visible pass (left of split)
 		player.visible = true;
 		std::vector< n_esp::esp_draw_cmd_t > vis_cmds;
+		n_esp::draw_preview_extras( player, bones ? &live : nullptr, preview_w2s, vis_cmds );
 		n_esp::draw_player( player, preview_w2s, vis_cmds );
 		list->PushClipRect( body, ImVec2( split_x, body_end.y ), true );
 		n_esp::render_commands( list, vis_cmds );
@@ -243,6 +246,7 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		if ( s_split < 0.99f ) {
 			player.visible = false;
 			std::vector< n_esp::esp_draw_cmd_t > invis_cmds;
+			n_esp::draw_preview_extras( player, bones ? &live : nullptr, preview_w2s, invis_cmds );
 			n_esp::draw_player( player, preview_w2s, invis_cmds );
 			list->PushClipRect( ImVec2( split_x, body.y ), body_end, true );
 			n_esp::render_commands( list, invis_cmds );

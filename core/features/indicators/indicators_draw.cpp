@@ -1833,6 +1833,8 @@ static void keybind_indicators( const snapshot_t& snap )
 
 	if ( GET_VARIABLE( g_variables.m_mv_edge_bug, bool ) && toggled( key_eb ) )
 		add_hit( label_eb, lit( label_eb ), key( g_variables.m_mv_edge_bug_key ), snap.m_predicted[ label_eb ] );
+	if ( GET_VARIABLE( g_variables.m_mv_edge_skip, bool ) && toggled( key_es ) )
+		add_hit( label_es, lit( label_es ), key( g_variables.m_mv_edge_skip_key ), true );
 	if ( GET_VARIABLE( g_variables.m_mv_pixel_surf, bool ) && toggled( key_ps ) )
 		add_hit( label_ps, lit( label_ps ), key( g_variables.m_mv_pixel_surf_key ), snap.m_predicted[ label_ps ] );
 	if ( GET_VARIABLE( g_variables.m_mv_edge_jump, bool ) && toggled( key_ej ) )
@@ -1853,6 +1855,10 @@ static void keybind_indicators( const snapshot_t& snap )
 		add( label_as, key( g_variables.m_mv_air_strafe_key ) );
 	if ( GET_VARIABLE( g_variables.m_mv_fast_ladder, bool ) && toggled( key_fl ) )
 		add( label_fl, key( g_variables.m_mv_fast_ladder_key ) );
+	if ( GET_VARIABLE( g_variables.m_mv_fireman, bool ) && toggled( key_fr ) )
+		add_hit( label_fr, lit( label_fr ), key( g_variables.m_mv_fireman_key ) );
+	if ( GET_VARIABLE( g_variables.m_mv_ladder_glide, bool ) && toggled( key_lg ) )
+		add( label_lg, key( g_variables.m_mv_ladder_glide_key ) );
 
 	float fs              = 0.f;
 	ImFont* const font    = indicator_font( GET_VARIABLE( g_variables.m_key_indicators_scale, float ), fs );

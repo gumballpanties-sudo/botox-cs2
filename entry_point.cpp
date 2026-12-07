@@ -42,7 +42,7 @@ unsigned long EntryPoint(HMODULE hModule)
     SchemaManager::Setup();
     HooksManager::Setup();
 
-    while (!GetAsyncKeyState(VK_END) && !g_ctx.m_eject_requested)
+    while (!g_ctx.m_eject_requested)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
     g_ctx.m_unloading = true;

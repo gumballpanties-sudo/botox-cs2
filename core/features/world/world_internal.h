@@ -37,6 +37,7 @@ namespace n_world
 	void precip_paint( );
 	void precip_render( ImDrawList* list );
 	void precip_reset( );
+	void precip_round_start( );
 
 	void bullets_frame( );
 	void bullets_paint( );

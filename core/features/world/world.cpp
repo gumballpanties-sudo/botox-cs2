@@ -139,8 +139,11 @@ void f_world::on_create_move( CUserCmd* ) { }
 
 void f_world::on_event( void* event, const char* name )
 {
-	if ( !g_ctx.m_unloading && event && name )
-		n_world::bullets_event( event, name );
+	if ( g_ctx.m_unloading || !event || !name )
+		return;
+	n_world::bullets_event( event, name );
+	if ( !std::strcmp( name, "round_start" ) )
+		n_world::precip_round_start( );
 }
 
 void f_world::on_level_init( const char* ) { n_world::bullets_reset( ); }

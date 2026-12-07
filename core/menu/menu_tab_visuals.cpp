@@ -36,8 +36,12 @@ void n_menu::impl_t::tab_visuals( )
 				ImGui::OptionPopup(
 					"precipitation settings##precipitation settings",
 					[ & ]( ) {
-						ImGui::Combo( "type##precipitation", &GET_VARIABLE( g_variables.m_precipitation_type, int ), "rain\0ash\0rain storm\0snow\0clipart\0" );
-						if ( GET_VARIABLE( g_variables.m_precipitation_type, int ) != k_precip_clipart )
+						ImGui::Combo( "type##precipitation", &GET_VARIABLE( g_variables.m_precipitation_type, int ),
+						              "rain\0ash\0rain storm\0snow\0clipart\0embers\0stars\0" );
+						const int precip_type = GET_VARIABLE( g_variables.m_precipitation_type, int );
+						if ( precip_type > k_precip_clipart || precip_type == k_precip_clipart - 1 )
+							ImGui::SliderFloat( "density##precipitation", &GET_VARIABLE( g_variables.m_precipitation_density, float ), 0.f, 200.f, "%.0f" );
+						if ( precip_type != k_precip_clipart )
 							return;
 						ImGui::Combo( "shape##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_shape, int ), n_particle_shape::k_names );
 						const int color_mode = GET_VARIABLE( g_variables.m_precipitation_clipart_color_mode, int );
@@ -1000,6 +1004,35 @@ void n_menu::impl_t::tab_visuals( )
 					ImVec2( 440.f, -1.f ) );
 			}
 
+			ImGui::Checkbox( "csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair, bool ) );
+
+			if ( GET_VARIABLE( g_variables.m_csgo_crosshair, bool ) ) {
+				ImGui::OptionPopup(
+					"csgo crosshair settings",
+					[ & ]( ) {
+						ImGui::Combo( "style##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_style, int ), "default\0default static\0" );
+						ImGui::ColorEdit4( "color##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_color, c_color ), color_picker_alpha_flags );
+						ImGui::SliderFloat( "gap offset##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_gap, float ), -20.f, 20.f, "%.1f" );
+						ImGui::SliderFloat( "gap aspect##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_gap_aspect, float ), 0.25f, 4.f,
+						                    "%.2f" );
+						ImGui::SliderFloat( "arm aspect##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_aspect, float ), 0.25f, 4.f,
+						                    "%.2f" );
+						ImGui::SliderFloat( "scale##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_scale, float ), 0.5f, 8.f, "%.2f" );
+						ImGui::Checkbox( "crisp##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_crisp, bool ) );
+						ImGui::Checkbox( "additive##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_additive, bool ) );
+						ImGui::SliderFloat( "black##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_black, float ), 0.f, 1.f, "%.2f" );
+						ImGui::SliderFloat( "velocity sens##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_vel_sens, float ), 0.f, 2.f,
+						                    "%.2f" );
+						ImGui::SliderFloat( "velocity smooth##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_smooth, float ), 0.f, 0.5f,
+						                    "%.2f s" );
+						if ( GET_VARIABLE( g_variables.m_csgo_crosshair_style, int ) == 0 )
+							ImGui::Checkbox( "spread lines##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_arcs, bool ) );
+						ImGui::Checkbox( "arms##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_pips, bool ) );
+						ImGui::Checkbox( "enemy red##csgo crosshair", &GET_VARIABLE( g_variables.m_csgo_crosshair_enemy_red, bool ) );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
 			ImGui::Checkbox( "custom net graph", &GET_VARIABLE( g_variables.m_net_graph, bool ) );
 
 			if ( GET_VARIABLE( g_variables.m_net_graph, bool ) ) {
@@ -1090,6 +1123,9 @@ void n_menu::impl_t::tab_visuals( )
 			}
 
 			ImGui::Checkbox( "keep killfeed", &GET_VARIABLE( g_variables.m_keep_killfeed, bool ) );
+
+			/* scaleform-hud-cs2 1:1: colour + plate alpha follow cl_hud_color / cl_hud_radar_background_alpha, no own settings */
+			ImGui::Checkbox( "scaleform hud", &GET_VARIABLE( g_variables.m_scaleform, bool ) );
 
 			ImGui::Checkbox( "chud hud", &GET_VARIABLE( g_variables.m_chud_hud, bool ) );
 

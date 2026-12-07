@@ -39,6 +39,7 @@ namespace f_indicators { BOTOX_FEATURE_MODULE_API }
 namespace f_chud { BOTOX_FEATURE_MODULE_API }
 namespace f_oldhuds { BOTOX_FEATURE_MODULE_API }
 namespace f_materials { BOTOX_FEATURE_MODULE_API }
+namespace f_sfmoi { BOTOX_FEATURE_MODULE_API }
 namespace f_view { BOTOX_FEATURE_MODULE_API }
 namespace f_extras { BOTOX_FEATURE_MODULE_API }
 

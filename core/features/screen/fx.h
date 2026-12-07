@@ -25,8 +25,6 @@ namespace n_fx
 		ID3D11Texture2D* m_back        = nullptr;
 		UINT m_width = 0, m_height = 0;
 		float m_delta = 0.f;
-		/* false = recorded into the game's command list before the panorama hud ( n_hud_point ) */
-		bool m_present = true;
 	};
 
 	struct target_t {
@@ -85,8 +83,6 @@ namespace n_fx
 
 	/* bound rtv = back buffer ( Renderer::Render binds it ). false = nothing usable this frame */
 	bool begin_frame( frame_t& frame );
-	/* game's own context + back buffer view ( hud point, any thread ): passes record into that context */
-	bool begin_frame( frame_t& frame, ID3D11DeviceContext* context, ID3D11RenderTargetView* rtv );
 	void end_frame( frame_t& frame );
 
 	/* context every draw / grab below records into: the frame's, immediate outside a frame */
@@ -140,21 +136,6 @@ namespace n_bloom
 	void preload( );
 	void run( n_fx::frame_t& frame );
 	void release( );
-}
-
-/* hud_point.cpp */
-namespace n_hud_point
-{
-	void setup( );
-	void shutdown( );
-	/* render thread, every Present, lock held */
-	void on_present( n_fx::frame_t* frame );
-	/* chain already recorded before the hud this frame: Present must not run it again */
-	bool ran( );
-	/* our own d3d calls on this thread from now: context hooks pass them through */
-	void own_calls( bool on );
-	/* game thread, after the original OverrideView */
-	void on_override_view( const float origin[ 3 ] );
 }
 
 namespace n_screen_blur

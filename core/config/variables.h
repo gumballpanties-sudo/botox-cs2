@@ -379,17 +379,39 @@ namespace n_variables
 
 		ADD_VARIABLE( bool, m_aimbot_enable, false );
 		ADD_VARIABLE( key_bind_t, m_aimbot_key, key_bind_t( 0, 1 ) );
+		ADD_VARIABLE( bool, m_aimbot_on_key, false );
 		ADD_VARIABLE( bool, m_aimbot_silent, false );
+		ADD_VARIABLE( float, m_aimbot_silent_step, 15.f );
+		ADD_VARIABLE( bool, m_aimbot_no_switch, false );
+		ADD_VARIABLE( float, m_aimbot_switch_delay, 0.25f );
+		ADD_VARIABLE( bool, m_aimbot_scope_fov_scale, false );
+		ADD_VARIABLE( int, m_aimbot_weapon_settings, 0 );
+		/* general class: fov / smooth keep their old names so old cfgs load */
 		ADD_VARIABLE( float, m_aimbot_fov, 5.f );
 		ADD_VARIABLE( float, m_aimbot_smooth, 1.f );
-		ADD_VARIABLE( bool, m_aimbot_rcs, true );
-		ADD_VARIABLE( float, m_aimbot_rcs_scale, 2.f );
-		ADD_VARIABLE( int, m_aimbot_hitbox, 0 );
+		ADD_VARIABLE( float, m_aimbot_general_rcs, 100.f );
+		ADD_VARIABLE_VECTOR( bool, 7, m_aimbot_hitboxes, true );
+		ADD_VARIABLE( bool, m_aimbot_lethal_body, false );
+		/* per class, aim_config order in aimbot.cpp: pistol, heavy pistol, rifle, smg, sniper, scout, heavy */
+		ADD_VARIABLE_VECTOR( bool, 7, m_aimbot_class_override, false );
+		ADD_VARIABLE_VECTOR( float, 7, m_aimbot_class_fov, 5.f );
+		ADD_VARIABLE_VECTOR( float, 7, m_aimbot_class_smooth, 5.f );
+		ADD_VARIABLE_VECTOR( float, 7, m_aimbot_class_rcs, 100.f );
+		ADD_VARIABLE_VECTOR( bool, 49, m_aimbot_class_hitboxes, true );
+		ADD_VARIABLE_VECTOR( bool, 7, m_aimbot_class_lethal_body, false );
+		ADD_VARIABLE( float, m_aimbot_hitchance, 0.f );
+		ADD_VARIABLE_VECTOR( float, 7, m_aimbot_class_hitchance, 0.f );
+		ADD_VARIABLE( int, m_aimbot_rcs_start, 1 );
+		ADD_VARIABLE( float, m_aimbot_rcs_pitch, 100.f );
+		ADD_VARIABLE( float, m_aimbot_rcs_yaw, 100.f );
+		ADD_VARIABLE( bool, m_aimbot_rcs_only_with_aimbot, true );
 		ADD_VARIABLE( bool, m_aimbot_autoshoot, false );
 		ADD_VARIABLE( bool, m_aimbot_autoscope, false );
 		ADD_VARIABLE( bool, m_aimbot_nospread, false );
 		ADD_VARIABLE( bool, m_aimbot_teammates, false );
 		ADD_VARIABLE( bool, m_aimbot_vis_check, true );
+		ADD_VARIABLE( bool, m_aimbot_autowall, false );
+		ADD_VARIABLE( int, m_aimbot_min_damage, 1 );
 		ADD_VARIABLE( bool, m_aimbot_draw_fov, false );
 		ADD_VARIABLE( c_color, m_aimbot_fov_color, c_color( 255, 255, 255, 160 ) );
 
@@ -397,6 +419,17 @@ namespace n_variables
 		ADD_VARIABLE( key_bind_t, m_triggerbot_key, key_bind_t( 0, 1 ) );
 		ADD_VARIABLE( int, m_triggerbot_delay_ms, 0 );
 		ADD_VARIABLE( bool, m_triggerbot_teammates, false );
+
+		ADD_VARIABLE( bool, m_grenade_aim, false );
+		ADD_VARIABLE( key_bind_t, m_grenade_aim_key, key_bind_t( 0, 1 ) );
+		ADD_VARIABLE_VECTOR( bool, 5, m_grenade_aim_types, true );
+		ADD_VARIABLE( float, m_grenade_aim_fov, 30.f );
+		ADD_VARIABLE( int, m_grenade_aim_arc, 0 );
+		ADD_VARIABLE( bool, m_grenade_aim_bounce, false );
+		ADD_VARIABLE( bool, m_grenade_aim_silent, true );
+		ADD_VARIABLE( bool, m_grenade_aim_auto_throw, false );
+		ADD_VARIABLE( bool, m_grenade_aim_draw, true );
+		ADD_VARIABLE( c_color, m_grenade_aim_color, c_color( 255, 200, 60, 255 ) );
 
 		ADD_VARIABLE( bool, m_players, false );
 		ADD_VARIABLE( key_bind_t, m_players_key, key_bind_t( 0, 0 ) );
@@ -487,25 +520,13 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_glow_pulse, false );
 		ADD_VARIABLE( float, m_glow_pulse_speed, 1.f );
 		ADD_VARIABLE( float, m_glow_pulse_min, 35.f );
-		ADD_VARIABLE( bool, m_players_stencil, false );
-		ADD_VARIABLE( c_color, m_players_stencil_vis_color, c_color( 255, 255, 255, 255 ) );
-		ADD_VARIABLE( c_color, m_players_stencil_invis_color, c_color( 114, 155, 221, 255 ) );
-		ADD_VARIABLE( float, m_players_stencil_thickness, 1.5f );
-		ADD_VARIABLE( bool, m_players_stencil_wave, false );
-		ADD_VARIABLE( c_color, m_players_stencil_wave_color, c_color( 255, 255, 255, 255 ) );
-		ADD_VARIABLE( float, m_players_stencil_wave_speed, 0.5f );
-		ADD_VARIABLE( float, m_players_stencil_wave_size, 0.35f );
-		ADD_VARIABLE( float, m_players_stencil_wave_strength, 0.8f );
-		ADD_VARIABLE( bool, m_players_stencil_wave_player, true );
-		ADD_VARIABLE( float, m_players_stencil_wave_angle, 0.f );
 		ADD_VARIABLE( bool, m_inner_glow, false );
 		ADD_VARIABLE( c_color, m_inner_glow_vis_color, c_color( 255, 255, 255, 200 ) );
 		ADD_VARIABLE( c_color, m_inner_glow_invis_color, c_color( 114, 155, 221, 200 ) );
 		ADD_VARIABLE( float, m_inner_glow_size, 12.f );
 		ADD_VARIABLE( float, m_inner_glow_intensity, 1.5f );
 		ADD_VARIABLE( bool, m_inner_glow_bones, true );
-		ADD_VARIABLE( float, m_inner_glow_bone_width, 50.f );
-		ADD_VARIABLE( bool, m_players_backtrack_trail, false );
+		ADD_VARIABLE( float, m_inner_glow_bone_width, 100.f );
 		ADD_VARIABLE( bool, m_players_preview, false );
 		ADD_VARIABLE( bool, m_players_avatar, false );
 		ADD_VARIABLE( float, m_players_avatar_size, 14.f );
@@ -655,6 +676,7 @@ namespace n_variables
 		ADD_VARIABLE( float, m_precipitation_clipart_wind_yaw, 0.f );
 		ADD_VARIABLE( float, m_precipitation_clipart_radius, 900.f );
 		ADD_VARIABLE( float, m_precipitation_clipart_ground_time, 3.f );
+		ADD_VARIABLE( float, m_precipitation_density, 80.f );
 		ADD_VARIABLE( bool, m_fog, false );
 		ADD_VARIABLE( float, m_fog_start, 0.f );
 		ADD_VARIABLE( float, m_fog_end, 0.f );
@@ -800,6 +822,9 @@ namespace n_variables
 		ADD_VARIABLE( float, m_third_person_offset_side, 0.f );
 		ADD_VARIABLE( float, m_third_person_offset_up, 0.f );
 
+		ADD_VARIABLE( bool, m_force_region, false );
+		ADD_VARIABLE( int, m_force_region_index, 7 );
+
 		ADD_VARIABLE( bool, m_aspect_ratio_enable, false );
 		ADD_VARIABLE( float, m_aspect_ratio, 1.777778f );
 		ADD_VARIABLE( bool, m_aspect_ratio_hud, false );
@@ -878,6 +903,7 @@ namespace n_variables
 		ADD_VARIABLE( float, m_bloom_saturation, 2.f );
 		ADD_VARIABLE( float, m_bloom_aspect, 0.f );
 
+
 		/* visuals - viewmodel. offset + roll go in override_view, which runs after CalcViewModelView. fov must not:
 		   fovViewmodel is written after OverrideView, so draw_view_models writes it. no master toggle, each row gates itself */
 		ADD_VARIABLE( bool, m_viewmodel_offset_enable, false );
@@ -949,8 +975,11 @@ namespace n_variables
 		ADD_VARIABLE( key_bind_t, m_mv_air_duck_key, key_bind_t( 0, 0 ) );
 		ADD_VARIABLE( bool, m_mv_auto_duck, false );
 		ADD_VARIABLE( key_bind_t, m_mv_auto_duck_key, key_bind_t( 0, 0 ) );
+		ADD_VARIABLE( int, m_mv_auto_duck_ticks, 6 );
 		ADD_VARIABLE( bool, m_mv_no_ladder_regrab, false );
 		ADD_VARIABLE( bool, m_mv_no_ladder_regrab_ignore_held, true );
+		ADD_VARIABLE( bool, m_mv_ladder_glide, false );
+		ADD_VARIABLE( key_bind_t, m_mv_ladder_glide_key, key_bind_t( 0, 0 ) );
 		ADD_VARIABLE( bool, m_mv_snap_tap, false );
 		ADD_VARIABLE( bool, m_mv_null_strafes, false );
 		ADD_VARIABLE( bool, m_mv_legit_strafe, false );
@@ -972,6 +1001,7 @@ namespace n_variables
 		ADD_VARIABLE( int, m_mv_edge_bug_paths, 3 );
 		ADD_VARIABLE( bool, m_mv_edge_bug_steer_keep_stance, false );
 		ADD_VARIABLE( float, m_mv_edge_bug_search_effort, 1.f );
+		ADD_VARIABLE( bool, m_mv_edge_bug_search_rising, false );
 		ADD_VARIABLE( bool, m_mv_edge_bug_duck_timing, true );
 		ADD_VARIABLE( bool, m_mv_edge_bug_full_window, true );
 		ADD_VARIABLE( bool, m_mv_edge_bug_lip_refine, true );
@@ -997,32 +1027,32 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_edge_bug_flash, true );
 		ADD_VARIABLE( c_color, m_mv_edge_bug_flash_color, c_color( 145, 60, 255, 105 ) );
 		ADD_VARIABLE( int, m_mv_edge_bug_flash_duration, 280 );
-		ADD_VARIABLE( int, m_mv_prediction_ticks, 64 );
+		/* botox csgo edge skip ( csgo m_edge_skip_* names, same defaults ) */
+		ADD_VARIABLE( bool, m_mv_edge_skip, false );
+		ADD_VARIABLE( key_bind_t, m_mv_edge_skip_key, key_bind_t( 0, 1 ) );
+		ADD_VARIABLE( bool, m_mv_edge_skip_use_eb, true );
+		ADD_VARIABLE( float, m_mv_edge_skip_predict_time, 0.35f );
+		ADD_VARIABLE( float, m_mv_edge_skip_max_angle, 180.f );
+		ADD_VARIABLE( int, m_mv_edge_skip_search_amount, 2 );
+		ADD_VARIABLE( bool, m_mv_edge_skip_mouse_lock, false );
+		ADD_VARIABLE( int, m_mv_edge_skip_mouse_lock_type, 1 );
+		ADD_VARIABLE( float, m_mv_edge_skip_mouse_lock_strength, 100.f );
+		ADD_VARIABLE( int, m_mv_edge_skip_sound, 0 );
+		ADD_VARIABLE( std::string, m_mv_edge_skip_sound_file, "" );
+		ADD_VARIABLE( float, m_mv_edge_skip_sound_volume, 1.f );
+		ADD_VARIABLE( bool, m_mv_edge_skip_visualize, false );
 
 		ADD_VARIABLE( bool, m_mv_pixel_surf, false );
 		ADD_VARIABLE( key_bind_t, m_mv_pixel_surf_key, key_bind_t( 0, 1 ) );
-		ADD_VARIABLE( bool, m_mv_pixel_surf_chat_log, false );
-		ADD_VARIABLE( c_color, m_mv_pixel_surf_chat_color, c_color( 120, 170, 255, 255 ) );
 		ADD_VARIABLE( int, m_mv_pixel_surf_sound, 0 );
 		ADD_VARIABLE( std::string, m_mv_pixel_surf_sound_file, "" );
 		ADD_VARIABLE( float, m_mv_pixel_surf_sound_volume, 1.f );
-		ADD_VARIABLE( bool, m_mv_pixel_surf_strafe_to_edge, true );
-		ADD_VARIABLE( bool, m_mv_pixel_surf_always_strafe, false );
 		ADD_VARIABLE( bool, m_mv_pixel_surf_speed_boost, false );
-		ADD_VARIABLE( bool, m_mv_pixel_surf_look_ahead, false );
-		ADD_VARIABLE( float, m_mv_pixel_surf_search_angle, 45.f );
-		ADD_VARIABLE( bool, m_mv_pixel_surf_hit_point, false );
-		ADD_VARIABLE( c_color, m_mv_pixel_surf_hit_point_color, c_color( 120, 170, 255, 255 ) );
-		ADD_VARIABLE( int, m_mv_pixel_surf_search_steps, 8 );
-		ADD_VARIABLE( float, m_mv_pixel_surf_cpu_ms, 4.f );
-		ADD_VARIABLE( int, m_mv_pixel_surf_trace_allowance, 1200 );
 
 		ADD_VARIABLE( bool, m_mv_texture_bug, false );
 		ADD_VARIABLE( key_bind_t, m_mv_texture_bug_key, key_bind_t( 0, 1 ) );
 		ADD_VARIABLE( float, m_mv_texture_bug_search_ms, 7.9f );
 		ADD_VARIABLE( bool, m_mv_texture_bug_auto_crouch, true );
-		ADD_VARIABLE( bool, m_mv_texture_bug_chat_log, false );
-		ADD_VARIABLE( c_color, m_mv_texture_bug_chat_color, c_color( 120, 170, 255, 255 ) );
 		ADD_VARIABLE( int, m_mv_texture_bug_sound, 0 );
 		ADD_VARIABLE( std::string, m_mv_texture_bug_sound_file, "" );
 		ADD_VARIABLE( float, m_mv_texture_bug_sound_volume, 1.f );
@@ -1033,8 +1063,6 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_rise_bug_simple, false );
 		ADD_VARIABLE( int, m_mv_rise_bug_distance, 500 );
 		ADD_VARIABLE( int, m_mv_rise_bug_min_length, 0 );
-		ADD_VARIABLE( bool, m_mv_rise_bug_chat_log, false );
-		ADD_VARIABLE( c_color, m_mv_rise_bug_chat_color, c_color( 120, 170, 255, 255 ) );
 
 		ADD_VARIABLE( bool, m_mv_head_surf, false );
 		ADD_VARIABLE( key_bind_t, m_mv_head_surf_key, key_bind_t( 0, 1 ) );
@@ -1042,8 +1070,6 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_head_surf_lines, true );
 		ADD_VARIABLE( bool, m_mv_head_surf_simple, false );
 		ADD_VARIABLE( int, m_mv_head_surf_distance, 500 );
-		ADD_VARIABLE( bool, m_mv_head_surf_chat_log, false );
-		ADD_VARIABLE( c_color, m_mv_head_surf_chat_color, c_color( 120, 170, 255, 255 ) );
 		ADD_VARIABLE( bool, m_mv_head_surf_reverse_brake, false );
 		ADD_VARIABLE( int, m_mv_head_surf_sound, 0 );
 		ADD_VARIABLE( std::string, m_mv_head_surf_sound_file, "" );
@@ -1399,7 +1425,16 @@ namespace n_variables
 		ADD_VARIABLE( int, m_spectators_airplane_title_case, 0 );
 		ADD_VARIABLE( bool, m_spectators_bhopcheat_mode, false );
 		ADD_VARIABLE( bool, m_scaleform, false );
+		/* m_scaleform_* below unused since the 12-06 scaleform-hud-cs2 port ( kept so config indexes stay put ) */
 		ADD_VARIABLE( int, m_scaleform_style, 0 );
+		ADD_VARIABLE_VECTOR( bool, 10, m_scaleform_hud_elements, true );
+		ADD_VARIABLE_VECTOR( bool, 6, m_scaleform_other_elements, false );
+		ADD_VARIABLE_VECTOR( bool, 4, m_scaleform_removals, false );
+		ADD_VARIABLE( int, m_scaleform_win_panel_style, 0 );
+		ADD_VARIABLE( float, m_scaleform_bg_opacity, 1.f );
+		ADD_VARIABLE( bool, m_scaleform_rarity_names, true );
+		ADD_VARIABLE( bool, m_scaleform_kf_hide_assist, false );
+		ADD_VARIABLE( bool, m_scaleform_kf_clear_round, false );
 		ADD_VARIABLE( bool, m_chud_hud, false );
 		ADD_VARIABLE( c_color, m_chud_hud_color, c_color( 255, 255, 255, 255 ) );
 		ADD_VARIABLE( c_color, m_chud_hud_bg, c_color( 0, 0, 0, 217 ) );
@@ -1724,6 +1759,22 @@ namespace n_variables
 		ADD_VARIABLE( c_color, m_custom_crosshair_dot_color, c_color( 0, 255, 0, 255 ) );
 		ADD_VARIABLE( float, m_custom_crosshair_rotation, 0.f );
 
+		ADD_VARIABLE( bool, m_csgo_crosshair, false );
+		ADD_VARIABLE( int, m_csgo_crosshair_style, 0 );
+		ADD_VARIABLE( c_color, m_csgo_crosshair_color, c_color( 130, 177, 22, 255 ) );
+		ADD_VARIABLE( float, m_csgo_crosshair_gap, 0.f );
+		ADD_VARIABLE( float, m_csgo_crosshair_gap_aspect, 1.f );
+		ADD_VARIABLE( float, m_csgo_crosshair_aspect, 1.f );
+		ADD_VARIABLE( float, m_csgo_crosshair_scale, 1.f );
+		ADD_VARIABLE( bool, m_csgo_crosshair_crisp, true );
+		ADD_VARIABLE( bool, m_csgo_crosshair_additive, true );
+		ADD_VARIABLE( float, m_csgo_crosshair_black, 1.f );
+		ADD_VARIABLE( float, m_csgo_crosshair_vel_sens, 1.f );
+		ADD_VARIABLE( float, m_csgo_crosshair_smooth, 0.f );
+		ADD_VARIABLE( bool, m_csgo_crosshair_arcs, true );
+		ADD_VARIABLE( bool, m_csgo_crosshair_pips, true );
+		ADD_VARIABLE( bool, m_csgo_crosshair_enemy_red, true );
+
 		ADD_VARIABLE( bool, m_force_crosshair, false );
 
 		ADD_VARIABLE( bool, m_panorama_crosshair_color, false );
@@ -1795,6 +1846,9 @@ namespace n_variables
 		ADD_VARIABLE_VECTOR( bool, e_font_flags::font_flag_max, m_indicator_font_flags, false );
 		ADD_VARIABLE( font_setting_t, m_indicator_font_settings, font_setting_t( "Verdanab", 29 ) );
 
+		ADD_VARIABLE_VECTOR( bool, e_font_flags::font_flag_max, m_esp_font_flags, false );
+		ADD_VARIABLE( font_setting_t, m_esp_font_settings, font_setting_t( "Verdanab", 11 ) );
+
 		ADD_VARIABLE_VECTOR( bool, e_font_flags::font_flag_max, m_net_graph_font_flags, false );
 		ADD_VARIABLE( font_setting_t, m_net_graph_font_settings, font_setting_t( "lucon", 14 ) );
 
@@ -1806,6 +1860,7 @@ namespace n_variables
 		// appended, not beside the head surf block: inserting shifts every later index (stale obj trap)
 		ADD_VARIABLE( bool, m_mv_head_surf_advanced, false );
 		ADD_VARIABLE( float, m_mv_head_surf_advanced_ms, 9.f );
+		ADD_VARIABLE( bool, m_mv_net_buffer, true );
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

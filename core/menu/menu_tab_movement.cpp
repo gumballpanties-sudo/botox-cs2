@@ -127,6 +127,7 @@ void n_menu::impl_t::tab_movement( )
 					[ & ]( ) {
 						ImGui::Label( "auto duck keybind" );
 						ImGui::Keybind( "auto duck key", &GET_VARIABLE( g_variables.m_mv_auto_duck_key, key_bind_t ) );
+						ImGui::SliderInt( "ticks##mvautoduck", &GET_VARIABLE( g_variables.m_mv_auto_duck_ticks, int ), 1, 32, "%d", ImGuiSliderFlags_AlwaysClamp );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
@@ -136,6 +137,17 @@ void n_menu::impl_t::tab_movement( )
 				ImGui::OptionPopup(
 					"no ladder regrab settings",
 					[ & ]( ) { ImGui::Checkbox( "ignore held keys##mvnlrheld", &GET_VARIABLE( g_variables.m_mv_no_ladder_regrab_ignore_held, bool ) ); },
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "ladder glide", &GET_VARIABLE( g_variables.m_mv_ladder_glide, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_ladder_glide, bool ) ) {
+				ImGui::OptionPopup(
+					"ladder glide settings",
+					[ & ]( ) {
+						ImGui::Label( "ladder glide keybind" );
+						ImGui::Keybind( "ladder glide key", &GET_VARIABLE( g_variables.m_mv_ladder_glide_key, key_bind_t ) );
+					},
 					ImVec2( 220.f, -1.f ) );
 			}
 
@@ -197,6 +209,8 @@ void n_menu::impl_t::tab_movement( )
 					[ & ]( ) { ImGui::Checkbox( "on land##mvqsland", &GET_VARIABLE( g_variables.m_mv_quick_stop_on_land, bool ) ); },
 					ImVec2( 220.f, -1.f ) );
 			}
+
+			ImGui::Checkbox( "high ping buffer", &GET_VARIABLE( g_variables.m_mv_net_buffer, bool ) );
 		}
 		menu_group_end( );
 
@@ -237,8 +251,10 @@ void n_menu::impl_t::tab_movement( )
 						ImGui::Checkbox( "duck timing##ebducktiming", &GET_VARIABLE( g_variables.m_mv_edge_bug_duck_timing, bool ) );
 						if ( GET_VARIABLE( g_variables.m_mv_edge_bug_duck_timing, bool ) )
 							ImGui::Checkbox( "full window##ebfullwin", &GET_VARIABLE( g_variables.m_mv_edge_bug_full_window, bool ) );
-						/* sim budget per search: 1x = csgo cost, higher = more finds + more cpu per tick near lips */
+						/* sim budget per search: 1x = csgo cost ( 0.3 tick ), 3x = 0.9 tick: more finds, fewer fps while falling with the key */
 						ImGui::SliderFloat( "search effort##ebeffort", &GET_VARIABLE( g_variables.m_mv_edge_bug_search_effort, float ), 0.25f, 3.f, "%.2fx" );
+						/* search from takeoff, not only once falling: more cmds searched per jump, eb may own the keys from the jump on */
+						ImGui::Checkbox( "search while rising##ebrising", &GET_VARIABLE( g_variables.m_mv_edge_bug_search_rising, bool ) );
 
 						ImGui::Checkbox( "mouse steer##ebsteer", &GET_VARIABLE( g_variables.m_mv_edge_bug_mouse_steer, bool ) );
 						if ( GET_VARIABLE( g_variables.m_mv_edge_bug_mouse_steer, bool ) ) {
@@ -300,6 +316,40 @@ void n_menu::impl_t::tab_movement( )
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
+
+			/* edge skip: walk off / bug on a lip, strafe back + air duck onto it. own key, never while holding duck */
+			ImGui::Checkbox( "edge skip", &GET_VARIABLE( g_variables.m_mv_edge_skip, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_edge_skip, bool ) ) {
+				ImGui::OptionPopup(
+					"edge skip settings",
+					[ & ]( ) {
+						ImGui::Label( "edge skip keybind" );
+						ImGui::Keybind( "edge skip key", &GET_VARIABLE( g_variables.m_mv_edge_skip_key, key_bind_t ) );
+						ImGui::Checkbox( "use edgebug settings##esuseeb", &GET_VARIABLE( g_variables.m_mv_edge_skip_use_eb, bool ) );
+						if ( GET_VARIABLE( g_variables.m_mv_edge_skip_use_eb, bool ) )
+							return;
+						ImGui::SliderFloat( "predict time##esptime", &GET_VARIABLE( g_variables.m_mv_edge_skip_predict_time, float ), 0.02f, 2.f, "%.2f s" );
+						ImGui::SliderFloat( "max path bend##esbend", &GET_VARIABLE( g_variables.m_mv_edge_skip_max_angle, float ), 0.f, 180.f, "%.0f deg" );
+						ImGui::SliderInt( "search amount##essearch", &GET_VARIABLE( g_variables.m_mv_edge_skip_search_amount, int ), 1, 4 );
+
+						ImGui::Checkbox( "lock mouse on find##eslock", &GET_VARIABLE( g_variables.m_mv_edge_skip_mouse_lock, bool ) );
+						if ( GET_VARIABLE( g_variables.m_mv_edge_skip_mouse_lock, bool ) ) {
+							ImGui::Combo( "lock type##eslocktype", &GET_VARIABLE( g_variables.m_mv_edge_skip_mouse_lock_type, int ), "smooth\0full\0" );
+							ImGui::SliderFloat( "lock strength##eslockstr", &GET_VARIABLE( g_variables.m_mv_edge_skip_mouse_lock_strength, float ), 0.f,
+							                    100.f, "%.0f%%" );
+						}
+
+						ImGui::Combo( "detection sound##essound", &GET_VARIABLE( g_variables.m_mv_edge_skip_sound, int ),
+						              "none\0arena switch\0button\0money\0beep\0custom\0" );
+						if ( GET_VARIABLE( g_variables.m_mv_edge_skip_sound, int ) == 5 )
+							sound_file_combo( "sound file##essndpath", GET_VARIABLE( g_variables.m_mv_edge_skip_sound_file, std::string ) );
+						if ( GET_VARIABLE( g_variables.m_mv_edge_skip_sound, int ) > 0 )
+							ImGui::SliderFloat( "sound volume##essndvol", &GET_VARIABLE( g_variables.m_mv_edge_skip_sound_volume, float ), 0.f, 2.f, "%.2f" );
+
+						ImGui::Checkbox( "visualize##esviz", &GET_VARIABLE( g_variables.m_mv_edge_skip_visualize, bool ) );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
 		}
 		menu_group_end( );
 
@@ -313,19 +363,7 @@ void n_menu::impl_t::tab_movement( )
 					[ & ]( ) {
 						ImGui::Label( "pixel surf keybind" );
 						ImGui::Keybind( "pixel surf key", &GET_VARIABLE( g_variables.m_mv_pixel_surf_key, key_bind_t ) );
-						ImGui::Checkbox( "strafe assist##mvpsstrafe", &GET_VARIABLE( g_variables.m_mv_pixel_surf_strafe_to_edge, bool ) );
-						if ( GET_VARIABLE( g_variables.m_mv_pixel_surf_strafe_to_edge, bool ) )
-							ImGui::Checkbox( "always strafe##mvpsalways", &GET_VARIABLE( g_variables.m_mv_pixel_surf_always_strafe, bool ) );
 						ImGui::Checkbox( "speed boost##mvpsboost", &GET_VARIABLE( g_variables.m_mv_pixel_surf_speed_boost, bool ) );
-						ImGui::Checkbox( "look ahead##mvpsahead", &GET_VARIABLE( g_variables.m_mv_pixel_surf_look_ahead, bool ) );
-						ImGui::SliderFloat( "search angle##mvpsangle", &GET_VARIABLE( g_variables.m_mv_pixel_surf_search_angle, float ), 0.f, 180.f, "%.0f deg" );
-						ImGui::Checkbox( "hit point##mvpshit", &GET_VARIABLE( g_variables.m_mv_pixel_surf_hit_point, bool ) );
-						if ( GET_VARIABLE( g_variables.m_mv_pixel_surf_hit_point, bool ) )
-							ImGui::ColorEdit4( "hit point color##mvpshitcol", &GET_VARIABLE( g_variables.m_mv_pixel_surf_hit_point_color, c_color ),
-								color_picker_alpha_flags );
-						ImGui::SliderInt( "search steps##mvpssteps", &GET_VARIABLE( g_variables.m_mv_pixel_surf_search_steps, int ), 1, 128 );
-						ImGui::SliderFloat( "cpu per command##mvpscpu", &GET_VARIABLE( g_variables.m_mv_pixel_surf_cpu_ms, float ), 0.2f, 8.f, "%.1f ms" );
-						ImGui::SliderInt( "movement trace allowance##mvpstrace", &GET_VARIABLE( g_variables.m_mv_pixel_surf_trace_allowance, int ), 64, 4096 );
 						ImGui::Combo( "detection sound##pssound", &GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ),
 						              "none\0arena switch\0button\0money\0beep\0custom\0" );
 						if ( GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ) == 5 )
@@ -914,9 +952,9 @@ void n_menu::impl_t::tab_movement( )
 					                      g_ctx.m_height );
 
 						/* only lamps of live features; config indices stay e_keybind_indicators */
-						static const std::vector< const char* > key_names = { "edgebug", "pixelsurf", "edgejump", "longjump", "minijump", "jumpbug",
-						                                                      "texturebug", "headsurf", "air strafe", "fast ladder" };
-						static const std::vector< int > key_map = { key_eb, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_hs, key_st, key_fl };
+						static const std::vector< const char* > key_names = { "edgebug", "edge skip", "pixelsurf", "edgejump", "longjump", "minijump", "jumpbug",
+						                                                      "texturebug", "headsurf", "air strafe", "fast ladder", "fireman", "ladder glide" };
+						static const std::vector< int > key_map = { key_eb, key_es, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_hs, key_st, key_fl, key_fr, key_lg };
 						auto& key_items = GET_VARIABLE( g_variables.m_key_indicators, std::vector< bool > );
 						std::vector< bool > key_shown;
 						for ( const int index : key_map )
@@ -941,8 +979,8 @@ void n_menu::impl_t::tab_movement( )
 							name_width += 8.f;
 
 							for ( int i = 0; i < label_max && i < static_cast< int >( labels.size( ) ); i++ ) {
-								if ( i != label_eb && i != label_ps && i != label_ej && i != label_lj && i != label_mj && i != label_jb && i != label_tb &&
-								     i != label_hs && i != label_as && i != label_fl )
+								if ( i != label_eb && i != label_es && i != label_ps && i != label_ej && i != label_lj && i != label_mj && i != label_jb && i != label_tb &&
+								     i != label_hs && i != label_as && i != label_fl && i != label_fr && i != label_lg )
 									continue;
 								ImGui::PushID( i );
 								ImGui::SetCursorPosY( ImGui::GetCursorPosY( ) - 7.f - ( i > 0 ? ImGui::GetStyle( ).ItemSpacing.y : 0.f ) );

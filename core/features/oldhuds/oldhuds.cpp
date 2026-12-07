@@ -1150,7 +1150,7 @@ void n_oldhuds::stock_hud( bool want )
 	}
 	if ( g_stock.m_cross_owned ) {
 		/* f_hud custom crosshair holds the convar itself */
-		if ( g_stock.m_cross_saved && !( GET_VARIABLE( g_variables.m_custom_crosshair, bool ) && !g_ctx.m_unloading ) )
+		if ( g_stock.m_cross_saved && !( ( GET_VARIABLE( g_variables.m_custom_crosshair, bool ) || GET_VARIABLE( g_variables.m_csgo_crosshair, bool ) ) && !g_ctx.m_unloading ) )
 			n_misc_impl::exec_now( "crosshair 1" );
 		g_stock.m_cross_owned = false;
 	}

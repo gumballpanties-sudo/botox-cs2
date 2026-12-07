@@ -69,19 +69,19 @@ namespace
 
 		draw_list->Flags = flags;
 	}
+}
 
-	int hitgroup_bone( const int hitgroup )
-	{
-		switch ( hitgroup ) {
-		case HITGROUP_HEAD: return BONE_HEAD_0;
-		case HITGROUP_NECK: return BONE_NECK_0;
-		case HITGROUP_STOMACH: return BONE_SPINE_1;
-		case HITGROUP_LEFTARM: return BONE_ARM_UPPER_L;
-		case HITGROUP_RIGHTARM: return BONE_ARM_UPPER_R;
-		case HITGROUP_LEFTLEG: return BONE_LEG_UPPER_L;
-		case HITGROUP_RIGHTLEG: return BONE_LEG_UPPER_R;
-		default: return BONE_SPINE_2;
-		}
+int n_hud::hitgroup_bone( const int hitgroup )
+{
+	switch ( hitgroup ) {
+	case HITGROUP_HEAD: return BONE_HEAD_0;
+	case HITGROUP_NECK: return BONE_NECK_0;
+	case HITGROUP_STOMACH: return BONE_SPINE_1;
+	case HITGROUP_LEFTARM: return BONE_ARM_UPPER_L;
+	case HITGROUP_RIGHTARM: return BONE_ARM_UPPER_R;
+	case HITGROUP_LEFTLEG: return BONE_LEG_UPPER_L;
+	case HITGROUP_RIGHTLEG: return BONE_LEG_UPPER_R;
+	default: return BONE_SPINE_2;
 	}
 }
 

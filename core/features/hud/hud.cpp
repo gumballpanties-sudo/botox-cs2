@@ -186,6 +186,19 @@ namespace
 		game.m_velocity[ 2 ]    = velocity.z;
 		game.m_speed            = std::sqrt( velocity.x * velocity.x + velocity.y * velocity.y );
 		game.m_sniper           = game.m_alive && is_sniper( local_pawn );
+		game.m_flags            = local_pawn->GetFlags( );
+
+		/* FindOffsetIn: GetOffset inserts on a miss; class moved Base -> Pawn across builds */
+		static const std::uint32_t id_off = [ ] {
+			const std::uint32_t o = SchemaManager::FindOffsetIn( "C_CSPlayerPawn", "m_iIDEntIndex" );
+			return o ? o : SchemaManager::FindOffsetIn( "C_CSPlayerPawnBase", "m_iIDEntIndex" );
+		}( );
+		const int id = id_off ? *reinterpret_cast< const int* >( reinterpret_cast< std::uintptr_t >( local_pawn ) + id_off ) : 0;
+		if ( id > 0 ) {
+			game.m_id_target = id;
+			C_BaseEntity* target = EntitySystem::GetEntityByIndex( id );
+			game.m_id_enemy = target && target->IsEntityPlayer( ) && target->IsEntityAlive( ) && target->GetTeamNum( ) != local_pawn->GetTeamNum( );
+		}
 
 		for ( int i = 1; i <= 64; ++i ) {
 			C_BaseEntity* entity = EntitySystem::GetEntityByIndex( i );

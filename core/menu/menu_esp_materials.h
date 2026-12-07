@@ -3,12 +3,12 @@
 
 namespace esp_ui
 {
+	/* order = chams.cpp e_chams_mat_style + 1 */
 	inline constexpr const char* material_names[] = {
-		"original", "flat", "shaded", "wireframe", "glow", "metallic", "pearlescent", "ambient", "gold", "damascus", "crystal", "wet",
-		"lsd", "two tone", "fresnel", "lava", "pearl", "bubble", "neon", "network", "soap", "aurora", "aquarium", "sky", "grid", "glass"
+		"original", "wireframe", "liquid", "metallic", "matte", "flat", "bloom", "outlines", "glow", "electric", "distortion", "hologram", "pearl",
+		"shaded", "pearlescent", "ambient", "gold", "damascus", "crystal", "wet", "fresnel", "lava",
+		"bubble", "neon", "network", "soap", "aurora", "aquarium", "sky", "grid", "latex", "xray"
 	};
-	inline constexpr int chams_material_two_tone = 13;
-	inline constexpr int chams_material_glass    = 25;
 
 	inline bool has_layers( const std::vector< int >& slots )
 	{
@@ -46,13 +46,8 @@ namespace esp_ui
 			ImGui::SetItemAllowOverlap( );
 			if ( selected ) {
 				const ImVec2 next_position = ImGui::GetCursorPos( );
-				const bool two_tone = material == chams_material_two_tone;
 				ImGui::SameLine( );
-				ImGui::ColorEdit4( "##chams color", &colors[ slot ], color_picker_alpha_flags, two_tone ? 1 : 0 );
-				if ( two_tone ) {
-					ImGui::SameLine( );
-					ImGui::ColorEdit4( "##chams dark color", &darks[ slot ], color_picker_alpha_flags, 0 );
-				}
+				ImGui::ColorEdit4( "##chams color", &colors[ slot ], color_picker_alpha_flags, 0 );
 				ImGui::SetCursorPos( next_position );
 			}
 			ImGui::PopID( );

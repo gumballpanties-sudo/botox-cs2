@@ -21,8 +21,9 @@
 
 namespace MovementInternal
 {
-	extern bool JumpBugActive, EdgeBugActive, PixelSurfActive, HeadSurfActive;
-	extern std::uint32_t BhopPressCommand;
+	extern bool JumpBugActive, EdgeBugActive, PixelSurfActive, HeadSurfActive, TextureBugActive, EdgeSkipActive;
+	extern int EdgeSkipFired;
+	extern std::uint32_t BhopPressCommand, EdgeBugSoundCommand, EdgeSkipSoundCommand;
 }
 
 namespace
@@ -327,7 +328,8 @@ namespace
 		bool m_ps_now = false, m_tb_now = false, m_as_now = false, m_ladder_now = false;
 		float m_eb_at = -1.f, m_wc_at = -1.f;
 		int m_fired_eb = 0, m_fired_ps = 0, m_fired_jb = 0, m_fired_tb = 0, m_fired_as = 0, m_fired_wc = 0, m_fired_fr = 0;
-		bool m_eb_plan = false, m_ps_plan = false, m_jb_plan = false, m_hs_plan = false;
+		bool m_eb_plan = false, m_ps_plan = false, m_jb_plan = false, m_hs_plan = false, m_es_plan = false;
+		int m_surf_tick = -1000, m_eb_plan_tick = -1000; /* last cmd hs / ps / tb, eb owned the move */
 		surf_sound_t m_ps_sound{ }, m_tb_sound{ };
 
 		int m_units_trick_tick = INT_MIN;
@@ -503,13 +505,14 @@ namespace
 			const bool landed_walk = ground && move == MOVETYPE_WALK;
 			if ( d.m_cand_tick && tick == d.m_cand_tick + 1 ) {
 				const bool dirty = GET_VARIABLE( g_variables.m_mv_edge_bug_dirty_detections, bool ) && air;
-				const bool hopped = air && BotoxEb::confirmed_landing_hop(
+				const bool hopped = air && EdgeBugLogic::confirmed_landing_hop(
 				    MovementInternal::BhopPressCommand == d.m_prev_cmd, vz, d.m_cand_vz, g );
-				if ( !tb_face && ( landed_walk || hopped || ( air && vz < d.m_cand_vz - g * 1.5f ) || dirty ) )
+				const bool surf = EdgeBugLogic::surf_catch_veto( tick, d.m_surf_tick, d.m_eb_plan_tick );
+				if ( !tb_face && !surf && ( landed_walk || hopped || ( air && vz < d.m_cand_vz - g * 1.5f ) || dirty ) )
 					phys_bug_tick = d.m_cand_tick - 1;
 				else
-					n_indicators::dbg( "EBC: cand lost air=%d gnd=%d tb=%d vz=%.2f cand_vz=%.2f tick=%d", air ? 1 : 0, landed_walk ? 1 : 0, tb_face ? 1 : 0, vz,
-					                   d.m_cand_vz, tick );
+					n_indicators::dbg( "EBC: cand lost air=%d gnd=%d tb=%d surf=%d vz=%.2f cand_vz=%.2f tick=%d", air ? 1 : 0, landed_walk ? 1 : 0, tb_face ? 1 : 0,
+					                   surf ? 1 : 0, vz, d.m_cand_vz, tick );
 			}
 			d.m_cand_tick = 0;
 
@@ -538,7 +541,14 @@ namespace
 					              GET_VARIABLE( g_variables.m_mv_edge_bug_sound, int ), GET_VARIABLE( g_variables.m_detection_stack_eb, bool ) ? 1 : 0, tick );
 				n_view::healthshot( 1 );
 				print_eb( d.m_chain );
-				Movement::PlayTrickSound( Movement::trick_sound_eb );
+				/* csgo: an edge skip that just rang owns the sound */
+				const std::uint32_t es_rang = MovementInternal::EdgeSkipSoundCommand;
+				if ( es_rang && std::abs( tick - static_cast< int >( es_rang ) ) <= 2 )
+					n_indicators::dbg( "EBC: sound skipped, es rang tick=%d es=%u", tick, es_rang );
+				else {
+					MovementInternal::EdgeBugSoundCommand = static_cast< std::uint32_t >( tick );
+					Movement::PlayTrickSound( Movement::trick_sound_eb );
+				}
 				d.m_last_bug_tick = phys_bug_tick;
 			}
 		}
@@ -619,9 +629,21 @@ namespace
 		int m_take_off_velocity  = 0;
 		float m_take_off_stamina = 0.f;
 		float m_take_off_until   = 0.f;
+		float m_last_vz          = 0.f;
 		unsigned m_seq           = 0;
 	};
 	speed_track_t s_speed{ };
+
+	/* bhop lands + jumps in one tick: paint never sees ground, so in-air jump impulse counts too */
+	constexpr bool took_off( const bool on_ground, const bool last_on_ground, const float vz, const float last_vz )
+	{
+		return !on_ground && ( last_on_ground || ( vz > 200.f && vz - last_vz > 200.f ) );
+	}
+	static_assert( took_off( false, true, 0.f, 0.f ) );
+	static_assert( took_off( false, false, 290.f, -300.f ) );
+	static_assert( !took_off( false, false, 280.f, 286.f ) );
+	static_assert( !took_off( true, false, 290.f, -300.f ) );
+	static_assert( !took_off( false, false, -50.f, -300.f ) );
 }
 
 float n_indicators::real_now( )
@@ -699,7 +721,7 @@ void f_indicators::on_paint( )
 	snap.m_velocity_modifier = velocity_modifier_of( pawn );
 
 	speed_track_t& s = s_speed;
-	if ( s.m_last_on_ground && !snap.m_on_ground ) {
+	if ( took_off( snap.m_on_ground, s.m_last_on_ground, velocity.z, s.m_last_vz ) ) {
 		s.m_take_off_velocity = snap.m_velocity;
 		s.m_take_off_stamina  = snap.m_stamina;
 		s.m_take_off_until    = now + 2.f;
@@ -716,6 +738,7 @@ void f_indicators::on_paint( )
 		s.m_tick_prev     = snap.m_tick;
 	}
 	s.m_last_on_ground = snap.m_on_ground;
+	s.m_last_vz        = velocity.z;
 
 	const det_t& d  = s_det;
 	snap.m_has_cmd  = snap.m_alive && d.m_cmd_time >= 0.f && now - d.m_cmd_time < 0.5f;
@@ -726,6 +749,7 @@ void f_indicators::on_paint( )
 	const auto pulse        = [ & ]( const float at ) { return at >= 0.f && now - at < k_pulse; };
 	/* csgo: lit only while an eb is queued; EdgeBugActive = the lock holds for a due cmd still ahead, so predicted while lit */
 	snap.m_success[ label_eb ]    = d.m_eb_plan;
+	snap.m_success[ label_es ]    = d.m_es_plan;
 	snap.m_predicted[ label_eb ]  = d.m_eb_plan && !pulse( d.m_eb_at );
 	snap.m_success[ label_ps ]    = d.m_ps_plan || d.m_ps_now;
 	snap.m_predicted[ label_ps ]  = !d.m_ps_now;
@@ -741,6 +765,7 @@ void f_indicators::on_paint( )
 
 	std::fill( std::begin( snap.m_fired ), std::end( snap.m_fired ), -1 );
 	snap.m_fired[ label_eb ]   = d.m_fired_eb;
+	snap.m_fired[ label_es ]   = MovementInternal::EdgeSkipFired;
 	snap.m_fired[ label_ps ]   = d.m_fired_ps;
 	snap.m_fired[ label_ast ]  = d.m_fired_ps;
 	snap.m_fired[ label_tung ] = d.m_fired_ps;
@@ -801,9 +826,14 @@ void f_indicators::on_create_move( CUserCmd* cmd )
 	s_det.m_mouse_dx = cmd->Base( ) ? cmd->Base( )->MouseDX : 0;
 	s_det.m_cmd_time = n_indicators::real_now( );
 	s_det.m_eb_plan  = MovementInternal::EdgeBugActive;
+	s_det.m_es_plan  = MovementInternal::EdgeSkipActive;
 	s_det.m_ps_plan  = MovementInternal::PixelSurfActive;
 	s_det.m_jb_plan  = MovementInternal::JumpBugActive;
 	s_det.m_hs_plan  = MovementInternal::HeadSurfActive;
+	if ( s_det.m_eb_plan )
+		s_det.m_eb_plan_tick = static_cast< int >( cmd->CommandNumber );
+	if ( s_det.m_ps_plan || s_det.m_hs_plan || MovementInternal::TextureBugActive )
+		s_det.m_surf_tick = static_cast< int >( cmd->CommandNumber );
 
 	run_detections( cmd, pawn );
 }

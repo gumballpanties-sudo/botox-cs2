@@ -27,4 +27,21 @@ public:
 	static inline PredictedState Pre, Post;
 	static inline uint32_t PostCommand = 0; // Post = end of this cmd's tick = start of the next one's
 
+	// after Run, every CreateMove pass: the server command queue on high ping and the "[prediction] net:" log
+	// workMs: this pass's time in our CreateMove before the call
+	static void NetTick(CUserCmd* pCmd, double workMs);
+	// level shutdown / eject: the queue length the user had
+	static void NetRestore();
+
+	// bullet origin the server computes for this cmd's shot (game shoot position history at the cmd's player time); falls back
+	// to the drawn eye. Game thread, after oCreateMove.
+	static Vector3D ShootPosition(CUserCmd* pCmd);
+
+private:
+	static inline bool PostNodeValid = false;
+	static inline Vector3D PostNode; // node m_vecOrigin after the engine predicted PostCommand
+	static inline uint32_t Corrections = 0;
+	static inline float MaxCorrection = 0.f, MaxVelocityCorrection = 0.f;
+	static inline uint32_t ShootCalls = 0, ShootMisses = 0;
+	static inline float MaxShootDiff = 0.f; // game shoot position vs the drawn eye
 };

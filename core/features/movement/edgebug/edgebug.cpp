@@ -1,10 +1,12 @@
-// botox csgo edgebug (style 0, hacks\movement\edgebug.cpp) on cs2. Search, variants, bands, duck sweeps, lip refine, full window,
-// path bend, ebanat shapes, mouse steer paths, replay, mouse lock and visualize are csgo's. cs2 side: every sim tick is the game's
+// edgebug (style 0) on cs2. Search, variants, bands, duck sweeps, lip refine, full window,
+// path bend, ebanat shapes, mouse steer paths, replay, mouse lock and visualize. Every sim tick is the game's
 // own movement (RunCommandTrial from the cmd's start), a tick's input is keys + a silent move yaw in subtick steps (keys are
-// -1 / 0 / 1 on cs2, so csgo's 450 moves become keys in the wish frame), runs restart from tick 0 (no csgo snapshots).
+// -1 / 0 / 1 on cs2, so 450 moves become keys in the wish frame), runs restart from tick 0 (no snapshots).
 
-#include "../solace_plan.h"
-#include "../mori_shared/command.h"
+#include "../shared/trick_plan.h"
+#include "../movement.h"
+#include "../shared/physics/command.h"
+#include "../../practice/practice.h"
 #include "../../../config/variables.h"
 #include "eb_logic.h"
 
@@ -19,14 +21,14 @@
 #undef min
 #undef max
 
-using namespace BotoxEb;
+using namespace EdgeBugLogic;
 
 namespace
 {
-	namespace shared = mori::movement::shared;
+	namespace shared = movement::shared;
 	using Clock      = std::chrono::steady_clock;
 
-	constexpr int k_max_ticks           = 128;   // 2 s @64: predict time slider top, csgo 256 @128
+	constexpr int k_max_ticks           = 128;   // 2 s @64: predict time slider top
 	constexpr int k_plan_max            = 8;
 	constexpr std::uint64_t k_owned     = 0x61e; // jump duck forward back left right
 	constexpr std::uint32_t k_on_ground = 1, k_ducking = 2;
@@ -43,7 +45,7 @@ namespace
 	const Offsets& offsets( )
 	{
 		static const Offsets o = [ ] {
-			using SolacePort::Field;
+			using TrickCore::Field;
 			Offsets v;
 			v.services  = Field( "C_BasePlayerPawn", "m_pMovementServices" );
 			v.velocity  = Field( "C_BaseEntity", "m_vecAbsVelocity" );
@@ -83,12 +85,12 @@ namespace
 		if ( !o.valid || !pawn || !host.services || !RunCommandTrial::PredictedOrigin( host.pawn, origin ) )
 			return false;
 		s.origin    = Vector3D( origin[ 0 ], origin[ 1 ], origin[ 2 ] );
-		s.velocity  = SolacePort::Read< Vector3D >( pawn, o.velocity, Vector3D( NAN, NAN, NAN ) );
-		s.flags     = SolacePort::Read< std::uint32_t >( pawn, o.flags, 0 );
-		s.move_type = SolacePort::Read< std::uint8_t >( pawn, o.move_type, 0 );
-		s.impulses  = SolacePort::Read< Vector3D >( host.services, o.impulses, Vector3D( NAN, NAN, NAN ) );
-		s.held      = SolacePort::Read< std::uint64_t >( host.services, o.buttons + 8, 0 );
-		return SolacePort::Finite( s.origin ) && SolacePort::Finite( s.velocity ) && SolacePort::Finite( s.impulses );
+		s.velocity  = TrickCore::Read< Vector3D >( pawn, o.velocity, Vector3D( NAN, NAN, NAN ) );
+		s.flags     = TrickCore::Read< std::uint32_t >( pawn, o.flags, 0 );
+		s.move_type = TrickCore::Read< std::uint8_t >( pawn, o.move_type, 0 );
+		s.impulses  = TrickCore::Read< Vector3D >( host.services, o.impulses, Vector3D( NAN, NAN, NAN ) );
+		s.held      = TrickCore::Read< std::uint64_t >( host.services, o.buttons + 8, 0 );
+		return TrickCore::Finite( s.origin ) && TrickCore::Finite( s.velocity ) && TrickCore::Finite( s.impulses );
 	}
 
 	// the player at the start of this cmd's tick + the cmds the game has not predicted yet (every trial replays them first)
@@ -96,7 +98,7 @@ namespace
 	{
 		host.controller = Globals::LocalPlayerController;
 		host.pawn       = Globals::LocalPlayerPawn;
-		host.services   = host.pawn ? SolacePort::Read< std::uintptr_t >( reinterpret_cast< std::uintptr_t >( host.pawn ), offsets( ).services, 0 ) : 0;
+		host.services   = host.pawn ? TrickCore::Read< std::uintptr_t >( reinterpret_cast< std::uintptr_t >( host.pawn ), offsets( ).services, 0 ) : 0;
 		if ( !cmd || !host.controller || !host.pawn || !host.services || !offsets( ).valid || !RunCommandTrial::Ready( ) )
 			return false;
 		bool read = false;
@@ -105,11 +107,11 @@ namespace
 		return RunCommandTrial::Unpredicted( host.controller, host.pawn, cmd, host.before );
 	}
 
-	// ---- one tick of input: csgo's cmd ( view, move, buttons ) as cs2 keys in a wish frame ----
+	// ---- one tick of input: a cmd ( view, move, buttons ) as cs2 keys in a wish frame ----
 
 	struct SimCmd
 	{
-		float view = 0.f;     // csgo m_view_point.y: the strafe reads it, never sent
+		float view = 0.f;     // the strafe reads it, never sent
 		float move_yaw = 0.f; // frame the keys push in (silent: subtick yaw steps)
 		int fwd = 0, left = 0;
 		bool duck = false;
@@ -125,7 +127,7 @@ namespace
 		int count = 0;
 	};
 
-	// Mori edgebug command.h make_tape (non-guided), the duty release kept: keys from what the last tick left held, one analog
+	// make_tape (non-guided), the duty release kept: keys from what the last tick left held, one analog
 	// step at 0 with the move yaw as a yaw delta off the camera, an explicit closing yaw at 1 (PerfectSilent)
 	Tape make_tape( const SimCmd& c, const State& s, float camera_yaw )
 	{
@@ -179,7 +181,7 @@ namespace
 		return out;
 	}
 
-	// Mori publish_command: the game's own non-movement steps stay, ours go in, the first yaw step rebased on the cmd's yaw now
+	// publish: the game's own non-movement steps stay, ours go in, the first yaw step rebased on the cmd's yaw now
 	bool publish( CUserCmd& cmd, const Tape& tape )
 	{
 		auto* base = cmd.CSGOUserCmd.BaseUserCmd;
@@ -248,22 +250,22 @@ namespace
 		return true;
 	}
 
-	// mori_ps release_input: the first cmd after ours walks the keys back to yours from what ours left held
+	// release_input: the first cmd after ours walks the keys back to yours from what ours left held
 	void release_input( CUserCmd* cmd )
 	{
 		const auto& o = offsets( );
 		if ( !cmd || !cmd->CSGOUserCmd.BaseUserCmd || !host.services || !o.valid )
 			return;
-		const auto forward = SolacePort::Field( "CPlayer_MovementServices", "m_flCmdForwardMove" );
-		const auto left    = SolacePort::Field( "CPlayer_MovementServices", "m_flCmdLeftMove" );
+		const auto forward = TrickCore::Field( "CPlayer_MovementServices", "m_flCmdForwardMove" );
+		const auto left    = TrickCore::Field( "CPlayer_MovementServices", "m_flCmdLeftMove" );
 		if ( !forward || !left || !host.controller || !host.pawn || !RunCommandTrial::Ready( ) )
 			return;
 		// the keys / move the last cmd left, at THIS cmd's start ( services lag while cmds are unpredicted )
 		shared::physics::State_t state;
 		const bool read = RunCommandTrial::CommandStart( host.controller, host.pawn, cmd, [ & ] {
-			state.cmdMove = { SolacePort::Read< float >( host.services, forward, 0.f ), SolacePort::Read< float >( host.services, left, 0.f ), 0.f };
+			state.cmdMove = { TrickCore::Read< float >( host.services, forward, 0.f ), TrickCore::Read< float >( host.services, left, 0.f ), 0.f };
 			for ( int i = 0; i < 3; i++ )
-				state.buttons[ i ] = SolacePort::Read< std::uint64_t >( host.services, o.buttons + 8 + 8 * i, 0 );
+				state.buttons[ i ] = TrickCore::Read< std::uint64_t >( host.services, o.buttons + 8 + 8 * i, 0 );
 		} );
 		if ( !read )
 			return;
@@ -284,11 +286,11 @@ namespace
 		}
 	}
 
-	// ---- traces ( csgo eb_make_hull / eb_first_reach_tick / IsNearEdge / eb_steep_ring / eb_on_slant / FindEdgeTarget ) ----
+	// ---- traces ----
 
 	bool trace( const char* why, const Vector3D& a, const Vector3D& b, const Vector3D& mins, const Vector3D& maxs, CGameTrace& tr )
 	{
-		return SolacePort::TraceHull( why, a, b, mins, maxs, tr ) && std::isfinite( tr.Fraction );
+		return TrickCore::TraceHull( why, a, b, mins, maxs, tr ) && std::isfinite( tr.Fraction );
 	}
 
 	bool ray( const char* why, const Vector3D& a, const Vector3D& b, CGameTrace& tr )
@@ -306,8 +308,8 @@ namespace
 	Hull make_hull( const State& root, float gravity, float grow = 32.f )
 	{
 		Hull h;
-		SolacePort::PlayerHull( reinterpret_cast< std::uintptr_t >( host.pawn ), host.services, h.mins, h.maxs );
-		if ( !SolacePort::Finite( h.mins ) || !SolacePort::Finite( h.maxs ) )
+		TrickCore::PlayerHull( reinterpret_cast< std::uintptr_t >( host.pawn ), host.services, h.mins, h.maxs );
+		if ( !TrickCore::Finite( h.mins ) || !TrickCore::Finite( h.maxs ) )
 			return h;
 		h.mins.x -= grow;
 		h.mins.y -= grow;
@@ -340,10 +342,10 @@ namespace
 			CGameTrace tr{ };
 			if ( !trace( "eb reach", prev, p, hull.mins, maxs, tr ) )
 				return 0; // no verdict: search
-			if ( solid_retry && seg == 1 && hull.grow > 0.f && SolacePort::StartSolid( tr ) ) {
+			if ( solid_retry && seg == 1 && hull.grow > 0.f && TrickCore::StartSolid( tr ) ) {
 				// lip just under your feet beside you ( hits from 11 up ) = strafe can catch it: keep reach 0
 				CGameTrace lip{ };
-				if ( trace( "eb reach lip", Vector3D( origin.x, origin.y, origin.z + 11.f ), origin, hull.mins, hull.maxs, lip ) && !SolacePort::StartSolid( lip ) &&
+				if ( trace( "eb reach lip", Vector3D( origin.x, origin.y, origin.z + 11.f ), origin, hull.mins, hull.maxs, lip ) && !TrickCore::StartSolid( lip ) &&
 				     lip.Fraction < 1.f )
 					return 0;
 				*solid_retry = true;
@@ -355,7 +357,7 @@ namespace
 				real.grow = 0.f;
 				return first_reach_tick( real, origin, vel, window_ticks, nullptr, segs );
 			}
-			if ( tr.Fraction < 1.f || SolacePort::StartSolid( tr ) ) {
+			if ( tr.Fraction < 1.f || TrickCore::StartSolid( tr ) ) {
 				const float hit_time = t0 + ( t - t0 ) * tr.Fraction;
 				return std::clamp( static_cast< int >( hit_time / k_ipt ), 0, window_ticks - 1 );
 			}
@@ -366,7 +368,7 @@ namespace
 
 	bool near_edge( const State& s )
 	{
-		const float speed = SolacePort::Length2D( s.velocity );
+		const float speed = TrickCore::Length2D( s.velocity );
 		if ( speed < 1.f )
 			return false;
 		const Vector3D dir( s.velocity.x / speed, s.velocity.y / speed, 0.f );
@@ -395,14 +397,14 @@ namespace
 	bool on_slant( const State& s )
 	{
 		Vector3D mins, maxs;
-		SolacePort::PlayerHull( reinterpret_cast< std::uintptr_t >( host.pawn ), host.services, mins, maxs );
+		TrickCore::PlayerHull( reinterpret_cast< std::uintptr_t >( host.pawn ), host.services, mins, maxs );
 		CGameTrace tr{ };
 		if ( !trace( "eb slant", s.origin, Vector3D( s.origin.x, s.origin.y, s.origin.z - 2.f ), mins, maxs, tr ) )
 			return false;
-		return !SolacePort::StartSolid( tr ) && tr.Fraction < 1.f && tr.Normal.z > 0.f && tr.Normal.z < 0.7f;
+		return !TrickCore::StartSolid( tr ) && tr.Fraction < 1.f && tr.Normal.z > 0.f && tr.Normal.z < 0.7f;
 	}
 
-	// ---- settings ( csgo GET_VARIABLE names, cs2 m_mv_ prefix ) ----
+	// ---- settings ----
 
 	struct Settings
 	{
@@ -412,10 +414,10 @@ namespace
 		bool type_duck = true, type_stand = true;
 		int paths = 3, refine_steps = 7;
 		float predict_time = 0.35f, max_angle = 180.f, effort = 1.f;
+		bool rising = false;
 		bool lock = false;
 		int lock_type = 1;
 		float lock_strength = 100.f;
-		bool visualize = false;
 	};
 
 	Settings read_settings( )
@@ -433,6 +435,7 @@ namespace
 		s.paths         = std::clamp( GET_VARIABLE( g_variables.m_mv_edge_bug_paths, int ), 1, k_plan_max );
 		s.keep_stance   = GET_VARIABLE( g_variables.m_mv_edge_bug_steer_keep_stance, bool );
 		s.effort        = std::clamp( GET_VARIABLE( g_variables.m_mv_edge_bug_search_effort, float ), 0.25f, 3.f );
+		s.rising        = GET_VARIABLE( g_variables.m_mv_edge_bug_search_rising, bool );
 		s.duck_timing   = GET_VARIABLE( g_variables.m_mv_edge_bug_duck_timing, bool );
 		s.full_window   = GET_VARIABLE( g_variables.m_mv_edge_bug_full_window, bool );
 		s.lip_refine    = GET_VARIABLE( g_variables.m_mv_edge_bug_lip_refine, bool );
@@ -443,11 +446,10 @@ namespace
 		s.lock          = GET_VARIABLE( g_variables.m_mv_edge_bug_mouse_lock, bool );
 		s.lock_type     = GET_VARIABLE( g_variables.m_mv_edge_bug_mouse_lock_type, int );
 		s.lock_strength = std::clamp( GET_VARIABLE( g_variables.m_mv_edge_bug_mouse_lock_strength, float ), 0.f, 100.f );
-		s.visualize     = GET_VARIABLE( g_variables.m_mv_edge_bug_visualize, bool );
 		return s;
 	}
 
-	// ---- edgebug state ( csgo impl_t ) ----
+	// ---- edgebug state ----
 
 	struct Plan
 	{
@@ -462,7 +464,6 @@ namespace
 	{
 		bool found = false;
 		int prediction_ticks = 0, replay_hits = 0;
-		std::uint32_t found_cmd = 0;
 		bool ducked = false;
 		std::array< SimCmd, k_max_ticks + 1 > predicted{ };
 		std::array< SimCmd, k_max_ticks + 1 > run_cmds{ };
@@ -479,7 +480,7 @@ namespace
 		bool course_valid = false;
 		int last_variant = 0, last_fam = 0, last_st = 3, last_bug_duck = -1;
 		float last_bend = 0.f;
-		// view yaw the last cmd went out with: hand turn = this cmd's raw yaw minus it ( csgo raw mouse x )
+		// view yaw the last cmd went out with: hand turn = this cmd's raw yaw minus it
 		bool have_yaw = false;
 		float last_yaw = 0.f;
 		bool lock_on = false;
@@ -491,12 +492,89 @@ namespace
 		int resume_jobs = 0;          // later-pass jobs the last search got through before its budget ran out
 		std::uint32_t resume_cmd = 0;
 		int base_rot = 0;             // pass 0 slot the last search's budget cut at
+		Clock::time_point search_end{ };
 		bool key_on = false;
 		int n_vz = 0, n_air = 0, n_run = 0, n_hit = 0;
 		ULONGLONG next_report = 0;
 	} eb;
 
-	// visualize: CreateMove writes, paint reads ( csgo m_viz_* )
+	// ---- edge skip state ----
+
+	constexpr int k_es_max_sims = 2048;
+	// the twin keeps duck held up to this many ticks past its press until it lands ( a cs2 duck may finish over several
+	// ticks ). Lands on the press tick = no extra hold
+	constexpr int k_es_duck_hold = 8;
+
+	struct EsSettings
+	{
+		bool on = false, key = false, use_eb = true;
+		float predict_time = 0.35f, max_angle = 180.f;
+		int depth = 2;
+		bool lock = false;
+		int lock_type = 1;
+		float lock_strength = 100.f;
+		int sound = 0;
+	};
+
+	// knob( eb var, own var ): "use edgebug settings" reads the eb ones
+	EsSettings read_es_settings( )
+	{
+		EsSettings s;
+		s.on     = GET_VARIABLE( g_variables.m_mv_edge_skip, bool );
+		s.key    = s.on && n_practice::bind_active( GET_VARIABLE( g_variables.m_mv_edge_skip_key, key_bind_t ) );
+		s.use_eb = GET_VARIABLE( g_variables.m_mv_edge_skip_use_eb, bool );
+		const auto knob = [ & ]( std::uint32_t eb_var, std::uint32_t own ) { return s.use_eb ? eb_var : own; };
+		s.predict_time  = std::clamp( GET_VARIABLE( knob( g_variables.m_mv_edge_bug_predict_time, g_variables.m_mv_edge_skip_predict_time ), float ), 0.02f, 2.f );
+		s.max_angle     = std::clamp( GET_VARIABLE( knob( g_variables.m_mv_edge_bug_autostrafe_max_angle, g_variables.m_mv_edge_skip_max_angle ), float ), 0.f, 180.f );
+		// eb knob: the eb has no search amount ( dropped 12-03 ) = 2
+		s.depth         = s.use_eb ? 2 : std::clamp( GET_VARIABLE( g_variables.m_mv_edge_skip_search_amount, int ), 1, 4 );
+		s.lock          = GET_VARIABLE( knob( g_variables.m_mv_edge_bug_mouse_lock, g_variables.m_mv_edge_skip_mouse_lock ), bool );
+		s.lock_type     = GET_VARIABLE( knob( g_variables.m_mv_edge_bug_mouse_lock_type, g_variables.m_mv_edge_skip_mouse_lock_type ), int );
+		s.lock_strength = std::clamp( GET_VARIABLE( knob( g_variables.m_mv_edge_bug_mouse_lock_strength, g_variables.m_mv_edge_skip_mouse_lock_strength ), float ), 0.f, 100.f );
+		s.sound         = GET_VARIABLE( knob( g_variables.m_mv_edge_bug_sound, g_variables.m_mv_edge_skip_sound ), int );
+		return s;
+	}
+
+	bool es_visualize( )
+	{
+		return GET_VARIABLE( GET_VARIABLE( g_variables.m_mv_edge_skip_use_eb, bool ) ? g_variables.m_mv_edge_bug_visualize : g_variables.m_mv_edge_skip_visualize, bool );
+	}
+
+	struct Es
+	{
+		// pre ( every cmd ): z of the last walk tick, its cmd, which way the velocity turns
+		bool had_ground = false;
+		std::uint32_t ground_cmd = 0;
+		float ground_z = 0.f;
+		bool yaw_valid = false, turn_left = false;
+		float prev_yaw = 0.f;
+		// the plan: plan[ 0..last ] flown one a cmd, last = the tick it lands on
+		std::array< SimCmd, k_max_ticks + 1 > plan{ };
+		std::array< SimCmd, k_max_ticks + 1 > twin{ };
+		bool active = false;
+		std::uint32_t active_cmd = 0;
+		int hit = 0, last = 0;
+		float plan_ground_z = 0.f;
+		Vector3D land_pos;
+		bool key_on = false;
+		int n_eb = 0, n_vz = 0, n_duck = 0, n_run = 0;
+		ULONGLONG next_report = 0;
+	} es;
+
+	// user 12-06: edge skip will search this cmd = the eb gets half the clock left, es the rest ( total stays the cmd cap )
+	bool es_wants_clock = false;
+
+	void es_reset( const bool forget = false )
+	{
+		es.active = false;
+		es.hit    = 0;
+		if ( forget ) {
+			es.had_ground = false;
+			es.yaw_valid  = false;
+		}
+	}
+
+	// visualize: CreateMove writes, paint reads
 	struct Viz
 	{
 		std::array< Vector3D, k_max_ticks + 2 > path{ };
@@ -509,6 +587,7 @@ namespace
 		std::uint32_t base = 0, alt_base = 0;
 		int hits = 0;
 		bool found = false;
+		bool es = false; // the path is an edge skip's ( its own visualize knob )
 	};
 	std::mutex viz_mutex;
 	Viz viz;
@@ -526,8 +605,8 @@ namespace
 	void publish_viz( )
 	{
 		std::lock_guard lock( viz_mutex );
-		viz.found = eb.found;
-		viz.hits  = eb.replay_hits;
+		viz.found = viz.es ? es.active : eb.found;
+		viz.hits  = viz.es ? es.hit : eb.replay_hits;
 	}
 
 	float lock_progress( )
@@ -537,11 +616,11 @@ namespace
 
 	struct Turn
 	{
-		float hand = 0.f; // raw turn this cmd ( csgo raw mouse x )
+		float hand = 0.f; // raw turn this cmd
 		float view = 0.f; // turn the view really made ( after the lock )
 	};
 
-	// csgo override_mouse_input lock ( style 0 ): this cmd's hand turn scaled. cs2 has no mouse hook, so the cmd's yaw, the
+	// mouse lock ( style 0 ): this cmd's hand turn scaled. cs2 has no mouse hook, so the cmd's yaw, the
 	// input history and the view are set to the scaled turn (what you see = what goes out)
 	Turn apply_lock( CUserCmd* cmd, const Settings& set )
 	{
@@ -554,15 +633,25 @@ namespace
 			eb.last_yaw = raw;
 		}
 		const float hand = std::remainder( raw - eb.last_yaw, 360.f );
-		const bool lock  = eb.found && set.lock;
+		// an edge skip flying its plan locks with its own knobs
+		const EsSettings es_set = read_es_settings( );
+		const bool es_lock      = es.active && es_set.lock;
+		const bool lock         = ( eb.found && set.lock ) || es_lock;
+		static bool lock_es     = false; // who the lock log names when it lets go
+		if ( lock )
+			lock_es = es_lock;
 		if ( lock != eb.lock_on ) {
 			eb.lock_on = lock;
-			MESSAGE_INFO( "[eb] lock %s type=%d str=%.0f at=%d/%d", lock ? "on" : "off", set.lock_type, set.lock_strength, eb.replay_hits, eb.prediction_ticks );
+			if ( lock_es ) {
+				MESSAGE_INFO( "[es] lock %s type=%d str=%.0f at=%d/%d", lock ? "on" : "off", es_set.lock_type, es_set.lock_strength, es.hit, es.last );
+			} else {
+				MESSAGE_INFO( "[eb] lock %s type=%d str=%.0f at=%d/%d", lock ? "on" : "off", set.lock_type, set.lock_strength, eb.replay_hits, eb.prediction_ticks );
+			}
 		}
 		float out = raw;
 		if ( lock && hand != 0.f ) {
-			const float strength = set.lock_strength / 100.f;
-			const float factor   = 1.f - strength * ( set.lock_type == 0 ? lock_progress( ) : 1.f );
+			const float factor = 1.f - ( es_lock ? es_lock_amount( es_set.lock_strength / 100.f, es_set.lock_type, es.hit, es.last )
+			                                     : set.lock_strength / 100.f * ( set.lock_type == 0 ? lock_progress( ) : 1.f ) );
 			out                  = std::remainder( eb.last_yaw + hand * factor, 360.f );
 			const float delta    = std::remainder( out - raw, 360.f );
 			base->SetBits( BASE_BITS_VIEWANGLES );
@@ -596,7 +685,7 @@ namespace
 		bool cannot_fit( double worst ) const { return used_us( ) + worst > limit_us; }
 	};
 
-	// csgo EdgeBugPostPredict after prediction, style 0
+	// after prediction, style 0
 	void search_and_replay( CUserCmd* cmd, const PreState& pre, const Settings& set, const Turn& turn )
 	{
 		State root;
@@ -618,7 +707,7 @@ namespace
 		const int mode       = set.mode;
 		const bool steer     = set.steer;
 		const bool to_edge   = set.to_edge, autostrafe = to_edge;
-		// view delta the search carries forward: steer = the hand turn ( csgo raw mouse, clamped ), else the view's own turn
+		// view delta the search carries forward: steer = the hand turn ( raw mouse, clamped ), else the view's own turn
 		const float delta = steer && turn.hand != 0.f ? std::clamp( turn.hand, -30.f, 30.f ) : turn.view;
 
 		int search_count = mode == 1 ? 4 : 6;
@@ -639,7 +728,7 @@ namespace
 			drop_plan( "unduck" );
 
 		// held plan vs the world first: spent ( its bug tick is behind ) or off its path = dropped and searched again THIS cmd
-		// ( csgo lost the cmd: a second eb right after the first had to wait a tick )
+		// ( not searching again = a second eb right after the first waits a tick )
 		if ( eb.found ) {
 			const bool spent = eb.replay_hits > eb.prediction_ticks;
 			const float dist = spent ? 0.f : ( root.origin - eb.predicted[ eb.replay_hits ].origin ).Length( );
@@ -660,7 +749,7 @@ namespace
 			eb.steer_since_plan += delta;
 		const bool replan = eb.found && eb.prediction_ticks - eb.replay_hits >= 2 && steer && std::fabs( eb.steer_since_plan ) >= 1.f;
 		// near its bug tick the held plan's rest is run again natively from where you really are: still an eb = re-aligned on
-		// this sim, gone = full search this cmd ( csgo trusted the plan to the end, a drifted one just missed )
+		// this sim, gone = full search this cmd ( a plan trusted to the end misses once it drifted )
 		const bool verify = eb.found && !replan && eb.prediction_ticks - eb.replay_hits <= 8;
 
 		if ( !eb.found || replan || verify ) do {
@@ -670,7 +759,7 @@ namespace
 					MESSAGE_INFO( "[eb] gates vz=%d air=%d run=%d hit=%d", eb.n_vz, eb.n_air, eb.n_run, eb.n_hit );
 				eb.n_vz = eb.n_air = eb.n_run = eb.n_hit = 0;
 			}
-			if ( root.velocity.z >= ( mode >= 1 ? -4.f : -10.f ) ) {
+			if ( !set.rising && root.velocity.z >= ( mode >= 1 ? -4.f : -10.f ) ) {
 				eb.n_vz++;
 				break;
 			}
@@ -689,16 +778,16 @@ namespace
 			bool verified        = false;
 			const auto enough    = [ & ] { return verified || eb.plan_count >= want_paths; };
 
-			if ( const float sp = SolacePort::Length2D( root.velocity ); sp > 30.f ) {
+			if ( const float sp = TrickCore::Length2D( root.velocity ); sp > 30.f ) {
 				eb.course_yaw   = std::atan2( root.velocity.y, root.velocity.x ) * k_rad2deg;
 				eb.course_valid = true;
 			} else
 				eb.course_valid = false;
 
-			// lip target ( csgo FindEdgeTarget ): 9 lanes across the path near first contact, the boundary nearest the path
+			// lip target: 9 lanes across the path near first contact, the boundary nearest the path
 			eb.edge_target_valid = false;
 			if ( to_edge ) [ & ] {
-				const float speed = SolacePort::Length2D( root.velocity );
+				const float speed = TrickCore::Length2D( root.velocity );
 				if ( speed < 30.f )
 					return;
 				const int probe_tick = std::clamp( reach_tick >= 0 ? reach_tick + 1 : max_ticks / 3, 1, std::max( 1, max_ticks ) );
@@ -754,7 +843,10 @@ namespace
 			const BudgetAsk ask       = budget_ask( mode, near_geometry, set.effort, run_ticks );
 			const int MAX_PREDICTIONS = ask.max_sims;
 			Budget budget;
-			const double cmd_left = 0.3 * 1000000.0 * k_ipt - std::chrono::duration< double, std::micro >( Clock::now( ) - MovementInternal::CmdClockStart ).count( );
+			const bool catch_up   = MovementInternal::CmdClockStart - eb.search_end < std::chrono::milliseconds( 2 );
+			const double cmd_left = ( cmd_cap_share( set.effort, catch_up ) * 1000000.0 * k_ipt -
+			                          std::chrono::duration< double, std::micro >( Clock::now( ) - MovementInternal::CmdClockStart ).count( ) ) *
+			                        ( es_wants_clock ? 0.5 : 1.0 );
 			budget.limit_us       = std::max( 0.0, std::min( ask.share * 1000000.0 * k_ipt, cmd_left ) );
 			double worst_run_us = 0.0;
 			bool run_cut        = false; // the last run ended on the budget, no verdict
@@ -794,7 +886,7 @@ namespace
 				break;
 			}
 
-			// one pass ( csgo run_variant ). duck_at = press held from this tick ( -1 = variant's own ), undo_at = released and left
+			// one pass. duck_at = press held from this tick ( -1 = variant's own ), undo_at = released and left
 			// released, bend = first |bend| ticks pushed across the velocity ( + right ), fraction = last tick's duty
 			auto run_variant = [ & ]( const int v, const int duck_at, const int undo_at = -1, const float bend = 0.f ) {
 				const double run_started = budget.used_us( );
@@ -814,11 +906,10 @@ namespace
 				float pending_vz  = 0.f;
 				float pending_before_vz = 0.f;
 				bool pending_duck = false;
-				bool run_found    = false;
+				bool fell         = false;
 				State cur         = root;
 
 				const auto latch = [ & ]( const int tick_index, const Vector3D& end_pos, const float end_vz, const bool duck ) {
-					run_found = true;
 					if ( lock_stance && eb.run_cmds[ 0 ].duck != held_duck )
 						return;
 					for ( int p = 0; p < eb.plan_count; p++ )
@@ -838,7 +929,7 @@ namespace
 				};
 				const auto commit = [ & ]( float wish ) {
 					c.move_yaw = commit_yaw( wish, c.fwd, c.left, std::atan2( cur.velocity.y, cur.velocity.x ) * k_rad2deg, eb.course_yaw, eb.course_valid,
-					                         set.max_angle, SolacePort::Length2D( cur.velocity ) );
+					                         set.max_angle, TrickCore::Length2D( cur.velocity ) );
 				};
 				const auto auto_strafe_tick = [ & ]( const bool duck ) {
 					c.duck            = duck;
@@ -853,7 +944,7 @@ namespace
 						return;
 					}
 					c.duck            = duck;
-					const float speed = SolacePort::Length2D( cur.velocity );
+					const float speed = TrickCore::Length2D( cur.velocity );
 					if ( speed < 1.f ) {
 						c.fwd = c.left = 0;
 						return;
@@ -862,7 +953,7 @@ namespace
 					const Vector3D to( eb.edge_target.x - cur.origin.x, eb.edge_target.y - cur.origin.y, 0.f );
 					const float along = to.x * dir.x + to.y * dir.y;
 					const Vector3D lat( to.x - dir.x * along, to.y - dir.y * along, 0.f );
-					if ( SolacePort::Length2D( lat ) < 1.f ) {
+					if ( TrickCore::Length2D( lat ) < 1.f ) {
 						auto_strafe_tick( duck );
 						return;
 					}
@@ -905,7 +996,7 @@ namespace
 				const auto top = [ & ]( const int i ) -> bool {
 					if ( !( i < run_ticks || ( pending >= 0 && i < max_ticks ) ) || i >= k_max_ticks )
 						return false;
-					if ( const bool grounded = ( cur.flags & k_on_ground ) != 0; grounded || cur.velocity.z > 0.f ) {
+					if ( const bool grounded = ( cur.flags & k_on_ground ) != 0; run_over( grounded, cur.velocity.z, fell ) ) {
 						if ( grounded ) {
 							contact_tick = i;
 							contact_z    = cur.origin.z;
@@ -968,7 +1059,7 @@ namespace
 					}
 					// square to velocity: +30 u/s lateral a tick; fractional last tick = keys held that part of it
 					if ( i < static_cast< int >( std::ceil( std::fabs( bend ) ) ) ) {
-						if ( SolacePort::Length2D( cur.velocity ) > 1.f ) {
+						if ( TrickCore::Length2D( cur.velocity ) > 1.f ) {
 							const float frac = std::min( 1.f, std::fabs( bend ) - static_cast< float >( i ) );
 							c.fwd            = 1;
 							c.left           = 0;
@@ -1020,7 +1111,7 @@ namespace
 					ctx.on_ground   = ( s.flags & k_on_ground ) != 0;
 					ctx.mode        = mode;
 					bool bug_tick = edgebug_check( ctx, [ & ] { return near_edge( s ); }, [ & ] { return steep_ring( s ); }, [ & ] { return on_slant( s ); } );
-					if ( bug_tick && !physical_bug( ctx.vz0, ctx.vz, grav_tick, SolacePort::Length2D( search_vel_backup ), SolacePort::Length2D( s.velocity ) ) ) {
+					if ( bug_tick && !physical_bug( ctx.vz0, ctx.vz, grav_tick, TrickCore::Length2D( search_vel_backup ), TrickCore::Length2D( s.velocity ) ) ) {
 						bug_tick = false;
 						fake_rej++;
 					}
@@ -1084,12 +1175,12 @@ namespace
 				verified = eb.plan_count > 0;
 				if ( !verified ) {
 					MESSAGE_INFO( "[eb] drop why=verify at %d/%d", eb.replay_hits, eb.prediction_ticks );
-					eb.found       = false; // like spent: the csgo duck hold stays
+					eb.found       = false; // like spent: the duck hold stays
 					eb.replay_hits = 0;
 				}
 			}
 
-			// WORK CARRY: no csgo snapshots, so a cut search costs whole runs. A search the budget cut with no plan leaves how
+			// WORK CARRY: no snapshots, so a cut search costs whole runs. A search the budget cut with no plan leaves how
 			// many later-pass jobs ( press / release / wide / bend / shape ) it got through: the next cmd of the same fall skips
 			// those and spends its budget on the ones not tried yet ( wraps when nothing is left )
 			int skip_jobs = !verify && eb.resume_cmd + 1 == cmd->CommandNumber ? eb.resume_jobs : 0;
@@ -1329,7 +1420,6 @@ namespace
 				std::copy_n( pl.cmds.begin( ), pl.ticks + 1, eb.predicted.begin( ) );
 				eb.found            = true;
 				eb.prediction_ticks = pl.ticks;
-				eb.found_cmd        = cmd->CommandNumber;
 				eb.replay_hits      = 0;
 				eb.follow_end       = pl.end_pos;
 				eb.follow_vz        = pl.end_vz;
@@ -1359,6 +1449,7 @@ namespace
 					viz.sel      = sel;
 					viz.base     = cmd->CommandNumber;
 					viz.alt_base = cmd->CommandNumber;
+					viz.es       = false;
 				}
 				if ( !verified )
 					eb.n_hit++;
@@ -1366,13 +1457,15 @@ namespace
 			// ver = held plan re-run natively ( 1 still an eb, re-aligned ), skip / jobs = carried / new later-pass jobs
 			// win = slider window, run = trimmed window, reach = first hull contact, edge = lip found, sims = spent / ceiling,
 			// us = spent / share, fam = picked plan's family ( 0 base 1 press 2 release 3 bend 4 ebanat 5 refine 6 / 7 wide )
+			eb.search_end = Clock::now( );
+			// cu = cmd came back to back with the last search ( base 0.3 tick cap, not the effort one )
 			MESSAGE_INFO( "[eb] ver=%d skip=%d jobs=%d mode=%d win=%d run=%d reach=%d edge=%d vars=%d base=%d sw=%d rel=%d sims=%d/%d cut=%d us=%.0f/%.0f con=%d vz=%.2f found=%d "
-			              "var=%d at=%d pth=%d/%d bd=%d bnd=%.2f ebv=%d rf=%d wd=%d fam=%d st=%d srej=%d bst=%d rs=%d frej=%d rot=%d",
+			              "var=%d at=%d pth=%d/%d bd=%d bnd=%.2f ebv=%d rf=%d wd=%d fam=%d st=%d srej=%d bst=%d rs=%d frej=%d rot=%d cu=%d esh=%d",
 			              verify ? ( verified ? 1 : 0 ) : -1, skip_jobs, jobs_run, mode, max_ticks, run_ticks, reach_tick, eb.edge_target_valid ? 1 : 0, search_count, base_runs, sweep_runs, release_runs,
 			              total_predictions, MAX_PREDICTIONS, tail_cut_ticks, budget.used_us( ), budget.limit_us, best_contact, root.velocity.z,
 			              eb.found ? 1 : 0, eb.last_variant, eb.found ? eb.prediction_ticks : -1, eb.plan_count, want_paths, bend_runs, eb.last_bend, eb_runs,
 			              refine_runs, wide_runs, eb.last_fam, ( allow_duck ? 1 : 0 ) | ( allow_stand ? 2 : 0 ), stance_rej,
-			              eb.found ? eb.last_bug_duck : -1, reach_solid ? 1 : 0, fake_rej, base_rot );
+			              eb.found ? eb.last_bug_duck : -1, reach_solid ? 1 : 0, fake_rej, base_rot, catch_up ? 1 : 0, es_wants_clock ? 1 : 0 );
 		} while ( false );
 
 		// the held ( checked above ) or new plan's cmd for this tick
@@ -1384,7 +1477,7 @@ namespace
 			eb.replay_hits++;
 			return;
 		}
-		// csgo m_ducked: after a ducked plan the duck stays held until the fall passes 40 u/s ( jump released in the air )
+		// after a ducked plan the duck stays held until the fall passes 40 u/s ( jump released in the air )
 		if ( eb.ducked ) {
 			SimCmd c;
 			c.view = c.move_yaw = camera;
@@ -1395,28 +1488,503 @@ namespace
 			eb.write_tape       = make_tape( c, root, camera );
 		}
 	}
+
+	// ==== edge skip on the eb's trial. apply ( no forward, side 450 in the yaw
+	// frame t.yaw ) = keys in a silent move yaw; snapshots = runs from tick 0 again ====
+
+	bool es_catch_up = false; // this cmd came back to back with the last search ( EdgeBug sets it before any search runs )
+
+	struct EsSearch
+	{
+		CUserCmd* cmd = nullptr;
+		State root;
+		float camera = 0.f, friction = 1.f, max_speed = 250.f, aa = 12.f, wish = 30.f;
+		Budget budget;
+		int sims = 0, max_ticks = 0;
+		float course_yaw = 0.f, max_bend = 180.f;
+		int bends = 0, bugs = 0, chains = 0, cands = 0, twins = 0, runs = 0, found_bug = -1;
+		bool cut = false, fault = false;
+		bool out( ) const { return sims >= k_es_max_sims || budget.expired( ); }
+	};
+
+	// strafe tick: no forward, side 450 toward the turn ( neg = left ), frame = velocity yaw -+ the perfect angle
+	SimCmd es_strafe( const EsSearch& x, const State& cur, const bool neg )
+	{
+		SimCmd t;
+		t.view              = x.camera;
+		const float ang     = es_perfect_angle( TrickCore::Length2D( cur.velocity ), x.aa, x.wish, x.friction, x.max_speed, k_ipt );
+		const float vel_yaw = std::atan2( cur.velocity.y, cur.velocity.x ) * k_rad2deg;
+		t.move_yaw          = neg ? vel_yaw - ang : vel_yaw + ang;
+		t.left              = neg ? 1 : -1;
+		return t;
+	}
+
+	SimCmd es_coast( const EsSearch& x )
+	{
+		SimCmd t;
+		t.view = t.move_yaw = x.camera;
+		return t;
+	}
+
+	bool es_bent_now( EsSearch& x, const State& s )
+	{
+		if ( !es_bent( std::atan2( s.velocity.y, s.velocity.x ) * k_rad2deg, x.course_yaw, TrickCore::Length2D( s.velocity ), x.max_bend ) )
+			return false;
+		x.bends++;
+		return true;
+	}
+
+	bool es_slope_under( const Vector3D& at, const bool ducked )
+	{
+		CGameTrace tr{ };
+		return trace( "es slope", at, Vector3D( at.x, at.y, at.z - 2.f ), Vector3D( -16.f, -16.f, 0.f ), Vector3D( 16.f, 16.f, ducked ? 54.f : 72.f ), tr ) &&
+		       tr.Fraction < 1.f && tr.Normal.z > 0.f && tr.Normal.z < 0.7f;
+	}
+
+	// one trial from the cmd's start. in( i, cur ) = tick i's input ( nullptr = the run ends before it ), after( i, s ) = the state
+	// after tick i ( true = over ). false = cut by the budget / unreadable: no verdict
+	template < class In, class After >
+	bool es_trial( EsSearch& x, In&& in, After&& after )
+	{
+		State cur = x.root;
+		bool cut  = false;
+		const auto next = [ & ]( const int i ) -> bool {
+			if ( i >= k_max_ticks )
+				return false;
+			SimCmd* c = in( i, static_cast< const State& >( cur ) );
+			if ( !c )
+				return false;
+			if ( x.out( ) ) {
+				cut = true;
+				return false;
+			}
+			c->origin = cur.origin;
+			x.sims++;
+			return publish( *x.cmd, make_tape( *c, cur, x.camera ) );
+		};
+		x.runs++;
+		if ( next( 0 ) )
+			RunCommandTrial::Run( host.controller, host.pawn, x.cmd, host.before, k_max_ticks, [ & ]( int tick ) -> bool {
+				State s;
+				if ( !read_state( s ) ) {
+					x.fault = true;
+					return true;
+				}
+				if ( after( tick - 1, static_cast< const State& >( s ) ) )
+					return true;
+				cur = s;
+				return !next( tick );
+			} );
+		x.cut = x.cut || cut;
+		return !cut && !x.fault;
+	}
+
+	// grab: ticks before prefix replay the plan, then a full strafe to one side ( turn side first ) every tick. A tick a duck
+	// could land from ( may_land ) is a candidate; its twin presses duck there ( held till it lands, k_es_duck_hold ). On the lip = plan
+	bool es_grab( EsSearch& x, const int prefix, const float ground_z, const bool first_neg, const int window )
+	{
+		const int last = std::min( prefix + window, k_max_ticks ) - 1;
+		if ( prefix < 0 || last < prefix )
+			return false;
+		// necessary, never sufficient: duck hull grown by the tick's travel, swept from the +9 start down past the catch band.
+		// empty = no floor. start solid ( wall in the box ) = can't tell, sim it
+		const auto may_land = [ & ]( const State& s ) {
+			if ( !es_band_reachable( s.origin.z, s.velocity.z, ground_z, k_ipt ) )
+				return false;
+			const float top = s.origin.z + 9.f + std::max( s.velocity.z, 0.f ) * k_ipt;
+			const float r   = ( TrickCore::Length2D( s.velocity ) + 30.f ) * k_ipt + 1.f;
+			CGameTrace tr{ };
+			if ( !trace( "es may land", Vector3D( s.origin.x, s.origin.y, top + 1.f ), Vector3D( s.origin.x, s.origin.y, ground_z - 4.5f ),
+			             Vector3D( -16.f - r, -16.f - r, 0.f ), Vector3D( 16.f + r, 16.f + r, 54.f ), tr ) )
+				return true;
+			return TrickCore::StartSolid( tr ) || tr.Fraction < 1.f;
+		};
+		for ( int pass = 0; pass < 2; pass++ ) {
+			const bool neg = ( pass == 0 ) == first_neg;
+			x.chains++;
+			constexpr int k_max_cand = 60;
+			int cand[ k_max_cand ];
+			int n_cand = 0, pending = -1, strafe_end = prefix - 1;
+			const bool ok = es_trial(
+				x,
+				[ & ]( const int i, const State& cur ) -> SimCmd* {
+					if ( i < prefix )
+						return &es.plan[ i ];
+					if ( i > last )
+						return nullptr;
+					es.plan[ i ] = es_strafe( x, cur, neg );
+					pending      = may_land( cur ) ? i : -1;
+					strafe_end   = i;
+					return &es.plan[ i ];
+				},
+				[ & ]( const int i, const State& s ) -> bool {
+					if ( i < prefix )
+						return false;
+					// landed without the duck: never taken on this tick
+					if ( ( s.flags & k_on_ground ) || s.move_type != MovementInternal::MOVETYPE_WALK || es_bent_now( x, s ) )
+						return true;
+					if ( pending == i && n_cand < k_max_cand )
+						cand[ n_cand++ ] = i;
+					return es_below_lip( s.origin.z, s.velocity.z, ground_z );
+				} );
+			if ( !ok )
+				return false;
+			x.cands += n_cand;
+			for ( int c = 0; c < n_cand; c++ ) {
+				const int k   = cand[ c ];
+				bool landed   = false;
+				int land_tick = -1;
+				Vector3D land;
+				const bool twin_ok = es_trial(
+					x,
+					[ & ]( const int i, const State& ) -> SimCmd* {
+						if ( i < k )
+							return &es.plan[ i ];
+						if ( i > k + k_es_duck_hold )
+							return nullptr;
+						es.twin[ i ]      = i <= strafe_end ? es.plan[ i ] : es_coast( x );
+						es.twin[ i ].duck = true;
+						return &es.twin[ i ];
+					},
+					[ & ]( const int i, const State& s ) -> bool {
+						if ( i < k )
+							return false;
+						if ( s.flags & k_on_ground ) {
+							landed    = true;
+							land_tick = i;
+							land      = s.origin;
+							return true;
+						}
+						return s.move_type != MovementInternal::MOVETYPE_WALK || es_below_lip( s.origin.z, s.velocity.z, ground_z );
+					} );
+				x.twins++;
+				if ( !twin_ok )
+					return false;
+				if ( landed && es_on_lip( land.z, ground_z ) ) {
+					std::copy( es.twin.begin( ) + k, es.twin.begin( ) + land_tick + 1, es.plan.begin( ) + k );
+					es.last          = land_tick;
+					es.plan_ground_z = ground_z;
+					es.land_pos      = land;
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	// family: per side ( turn side first ) strafe n = 0..4 ticks, then no input, never duck. First tick vz rises airborne = bug
+	// ( unless a steep slope sits under both ends ), then ledge grab onto its end z. A rise always ends the run
+	bool es_family( EsSearch& x, const bool first_neg )
+	{
+		for ( int side = 0; side < 2; side++ ) {
+			const bool neg = ( side == 0 ) == first_neg;
+			// n = 0 never strafes: same run on both sides, once
+			for ( int n = side == 0 ? 0 : 1; n <= 4; n++ ) {
+				if ( x.out( ) )
+					return false;
+				float prev_vz     = x.root.velocity.z;
+				Vector3D prev_end = x.root.origin;
+				bool prev_ducked  = ( x.root.flags & k_ducking ) != 0;
+				int bug_at        = -1;
+				float bug_z       = 0.f;
+				const bool ok     = es_trial(
+					x,
+					[ & ]( const int i, const State& cur ) -> SimCmd* {
+						if ( i >= x.max_ticks )
+							return nullptr;
+						es.plan[ i ] = i < n ? es_strafe( x, cur, neg ) : es_coast( x );
+						return &es.plan[ i ];
+					},
+					[ & ]( const int i, const State& s ) -> bool {
+						if ( ( s.flags & k_on_ground ) || s.move_type != MovementInternal::MOVETYPE_WALK || es_bent_now( x, s ) )
+							return true;
+						const bool ducked = ( s.flags & k_ducking ) != 0;
+						if ( s.velocity.z > prev_vz ) {
+							if ( !es_slope_under( s.origin, ducked ) || !es_slope_under( prev_end, prev_ducked ) ) {
+								x.bugs++;
+								bug_at = i;
+								bug_z  = s.origin.z;
+							}
+							return true;
+						}
+						prev_vz     = s.velocity.z;
+						prev_end    = s.origin;
+						prev_ducked = ducked;
+						return false;
+					} );
+				if ( !ok )
+					return false;
+				if ( bug_at >= 0 && bug_at + 1 < x.max_ticks && es_grab( x, bug_at + 1, bug_z, true, x.max_ticks - ( bug_at + 1 ) ) ) {
+					x.found_bug = bug_at;
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	// pre, every cmd: z of the last walk tick, which way the velocity turns
+	void es_track( const PreState& pre, const bool alive, const std::uint8_t move_type, const std::uint32_t command )
+	{
+		if ( !alive ) {
+			es.had_ground = false;
+			es.yaw_valid  = false;
+			return;
+		}
+		if ( pre.OnGround && move_type == MovementInternal::MOVETYPE_WALK ) {
+			es.ground_z   = pre.Origin.z;
+			es.had_ground = true;
+			es.ground_cmd = command;
+		}
+		const float yaw = std::atan2( pre.Velocity.y, pre.Velocity.x ) * k_rad2deg;
+		es.turn_left    = es.yaw_valid && std::remainder( yaw - es.prev_yaw, 360.f ) > 0.f;
+		es.prev_yaw     = yaw;
+		es.yaw_valid    = true;
+	}
+
+	// reach test: duck-grown hull along the window's ballistic arc ( 3 chords ) hits something. no verdict = search
+	bool es_reach( const Vector3D& origin, const Vector3D& vel, const bool ducked, const float grav, const int max_ticks )
+	{
+		const float window = static_cast< float >( max_ticks ) * k_ipt;
+		const float grow   = 2.f + 30.f * 4.f * window;
+		const float seg_t  = window / 3.f;
+		const Vector3D mins( -16.f - grow, -16.f - grow, ducked ? -10.f : -1.f );
+		const Vector3D maxs( 16.f + grow, 16.f + grow, 72.f + grav * seg_t * seg_t * 0.125f );
+		Vector3D prev = origin;
+		for ( int seg = 1; seg <= 3; seg++ ) {
+			const float ts = seg_t * static_cast< float >( seg );
+			const Vector3D p( origin.x + vel.x * ts, origin.y + vel.y * ts, origin.z + vel.z * ts - 0.5f * grav * ts * ts );
+			CGameTrace tr{ };
+			if ( !trace( "es reach", prev, p, mins, maxs, tr ) || TrickCore::StartSolid( tr ) || tr.Fraction < 1.f )
+				return true;
+			prev = p;
+		}
+		return false;
+	}
+
+	int es_window( const EsSettings& set )
+	{
+		return std::clamp( static_cast< int >( std::round( set.predict_time / k_ipt ) ), 2, k_max_ticks );
+	}
+
+	// search: walked off ( 1..6 cmds after a walk tick ) = grab back onto that ground, else something in reach = bug family
+	bool es_search( CUserCmd* cmd, const PreState& pre, const State& root, const EsSettings& set, const float camera )
+	{
+		EsSearch x;
+		x.cmd       = cmd;
+		x.root      = root;
+		x.camera    = camera;
+		x.friction  = pre.SurfaceFriction;
+		x.max_speed = pre.MaxSpeed;
+		x.aa        = MovementInternal::ConVarFloat( "sv_airaccelerate", 12.f );
+		x.wish      = MovementInternal::ConVarFloat( "sv_air_max_wishspeed", 30.f );
+		x.max_ticks = es_window( set );
+		const int air       = static_cast< int >( cmd->CommandNumber - es.ground_cmd );
+		const bool walk_off = es_walk_off( es.had_ground, air );
+
+		// 0.15 x depth of a 128 tick, inside the cmd clock every search shares ( the eb's, same cap ). catch up = read before
+		// the eb searched this cmd ( its search_end is this cmd's by now )
+		const double cmd_left = cmd_cap_share( GET_VARIABLE( g_variables.m_mv_edge_bug_search_effort, float ), es_catch_up ) * 1000000.0 * k_ipt -
+		                        std::chrono::duration< double, std::micro >( Clock::now( ) - MovementInternal::CmdClockStart ).count( );
+		x.budget.limit_us = std::max( 0.0, std::min( 0.15 * static_cast< double >( set.depth ) * 1000000.0 / 128.0, cmd_left ) );
+
+		x.course_yaw = std::atan2( root.velocity.y, root.velocity.x ) * k_rad2deg;
+		x.max_bend   = TrickCore::Length2D( root.velocity ) > 1.f ? set.max_angle : 180.f;
+
+		// trial publishes mark the cmd as rebuilt: put the mark back with the input
+		const std::uint32_t rebuilt = MovementInternal::MoveRebuiltCommand;
+		shared::CommandBackup backup( *cmd, &eb.fault );
+		if ( backup.count < 0 ) {
+			MESSAGE_INFO( "[es] cmd has too many sub-tick steps, no search" );
+			return false;
+		}
+
+		int src = 0;
+		if ( walk_off && es_grab( x, 0, es.ground_z, es.turn_left, x.max_ticks ) )
+			src = 1;
+
+		bool reach = false;
+		if ( !src ) {
+			reach = es_reach( root.origin, root.velocity, ( root.flags & k_ducking ) != 0, pre.Gravity * pre.GravityScale, x.max_ticks );
+			if ( reach && es_family( x, es.turn_left ) )
+				src = 2;
+		}
+
+		const bool restored = backup.restore( );
+		eb.fault            = eb.fault || !restored;
+		MovementInternal::MoveRebuiltCommand = rebuilt;
+		if ( x.runs )
+			eb.search_end = Clock::now( );
+
+		// src 1 walk off 2 bug family, runs = trials, cand = duck ticks found, twins = tried, cut = budget ended it, at = landing tick
+		if ( walk_off || reach )
+			MESSAGE_INFO( "[es] src=%d wo=%d air=%d gz=%.2f z=%.2f vz=%.2f turn=%d win=%d reach=%d runs=%d chains=%d bugs=%d cand=%d twins=%d sims=%d cut=%d "
+			              "us=%.0f/%.0f bug=%d at=%d bend=%d/%.0f depth=%d eb=%d",
+			              src, walk_off ? 1 : 0, air, es.ground_z, root.origin.z, root.velocity.z, es.turn_left ? 1 : 0, x.max_ticks, reach ? 1 : 0, x.runs,
+			              x.chains, x.bugs, x.cands, x.twins, x.sims, x.cut ? 1 : 0, x.budget.used_us( ), x.budget.limit_us, x.found_bug, src ? es.last : -1,
+			              x.bends, x.max_bend, set.depth, set.use_eb ? 1 : 0 );
+		if ( x.fault )
+			MESSAGE_INFO( "[es] trial state unreadable" );
+		if ( !src || !restored )
+			return false;
+
+		es.active     = true;
+		es.active_cmd = cmd->CommandNumber;
+		es.hit        = 0;
+		{
+			std::lock_guard lock( viz_mutex );
+			viz.count = 0;
+			for ( int i = 0; i <= es.last; i++ )
+				viz.path[ viz.count++ ] = es.plan[ i ].origin;
+			viz.path[ viz.count++ ] = es.land_pos;
+			viz.pad                 = es.land_pos;
+			viz.alts                = 0;
+			viz.sel                 = -1;
+			viz.base                = cmd->CommandNumber;
+			viz.alt_base            = cmd->CommandNumber;
+			viz.es                  = true;
+		}
+		return true;
+	}
+
+	// landed: on the lip it aimed at = an edge skip ( sound unless the eb's rang since the plan was found )
+	void es_landed( const std::uint32_t command, const float z, const EsSettings& set )
+	{
+		const bool on_lip              = es_on_lip( z, es.plan_ground_z );
+		const std::uint32_t eb_sound   = MovementInternal::EdgeBugSoundCommand;
+		const bool eb_rang             = eb_sound && eb_sound >= es.active_cmd;
+		if ( on_lip )
+			++MovementInternal::EdgeSkipFired;
+		MESSAGE_INFO( "[es] landed hit=%d last=%d gz=%.2f z=%.2f lip=%d eb_rang=%d", es.hit - 1, es.last, es.plan_ground_z, z, on_lip ? 1 : 0, eb_rang ? 1 : 0 );
+		if ( on_lip && !eb_rang && set.sound > 0 ) {
+			MovementInternal::EdgeSkipSoundCommand = command;
+			Movement::PlayTrickSound( set.use_eb ? Movement::trick_sound_eb : Movement::trick_sound_es );
+		}
+	}
+
+	// post with a plan: landed = over, spent / off its path = dropped ( searched again this cmd ), else this tick's cmd
+	bool es_fly( CUserCmd* cmd, const EsSettings& set, const float camera )
+	{
+		State root;
+		if ( !capture_root( cmd, root ) ) {
+			MESSAGE_INFO( "[es] drop why=native at %d/%d", es.hit, es.last );
+			es_reset( );
+			return false;
+		}
+		if ( root.flags & k_on_ground ) {
+			es_landed( cmd->CommandNumber, root.origin.z, set );
+			es_reset( );
+			return false;
+		}
+		if ( es.hit > es.last ) {
+			MESSAGE_INFO( "[es] missed spent=%d z=%.2f gz=%.2f", es.last, root.origin.z, es.plan_ground_z );
+			es_reset( );
+			return false;
+		}
+		if ( const float dist = ( root.origin - es.plan[ es.hit ].origin ).Length( ); dist > 1.f ) {
+			MESSAGE_INFO( "[es] drop at %d/%d dist=%.3f", es.hit, es.last, dist );
+			es_reset( );
+			return false;
+		}
+		eb.write_cmd  = cmd->CommandNumber;
+		eb.write_tape = make_tape( es.plan[ es.hit ], root, camera );
+		es.hit++;
+		return true;
+	}
+
+	// post without a plan: searched when no eb plan was held at the cmd's start, falling, duck not held
+	bool es_try( CUserCmd* cmd, const PreState& pre, const EsSettings& set, const float camera, const bool eb_latched )
+	{
+		if ( const ULONGLONG now = GetTickCount64( ); now >= es.next_report ) {
+			es.next_report = now + 1000;
+			if ( es.n_eb || es.n_vz || es.n_duck || es.n_run )
+				MESSAGE_INFO( "[es] gates eb=%d vz=%d duck=%d run=%d", es.n_eb, es.n_vz, es.n_duck, es.n_run );
+			es.n_eb = es.n_vz = es.n_duck = es.n_run = 0;
+		}
+		if ( pre.OnGround )
+			return false;
+		if ( eb_latched ) {
+			es.n_eb++;
+			return false;
+		}
+		if ( pre.Buttons & IN_DUCK ) {
+			es.n_duck++;
+			return false;
+		}
+		State root;
+		if ( !capture_root( cmd, root ) || ( root.flags & k_on_ground ) )
+			return false;
+		if ( root.velocity.z > 0.f ) {
+			es.n_vz++;
+			return false;
+		}
+		es.n_run++;
+		if ( !es_search( cmd, pre, root, set, camera ) )
+			return false;
+		eb.write_cmd  = cmd->CommandNumber;
+		eb.write_tape = make_tape( es.plan[ 0 ], root, camera );
+		es.hit        = 1;
+		return true;
+	}
 }
 
 namespace MovementInternal
 {
+	bool EdgeSkipActive               = false;
+	int EdgeSkipFired                 = 0;
+	uint32_t EdgeBugSoundCommand      = 0;
+	uint32_t EdgeSkipSoundCommand     = 0;
+
 	void EdgeBug( CUserCmd* pCommand, const PreState& pre )
 	{
-		EdgeBugActive = false;
+		EdgeBugActive  = false;
+		EdgeSkipActive = false;
 		C_CSPlayerPawn* pawn = Globals::LocalPlayerPawn;
-		const std::uint8_t move_type = pawn ? SolacePort::Read< std::uint8_t >( reinterpret_cast< std::uintptr_t >( pawn ), offsets( ).move_type, 0 ) : 0;
+		const std::uint8_t move_type = pawn ? TrickCore::Read< std::uint8_t >( reinterpret_cast< std::uintptr_t >( pawn ), offsets( ).move_type, 0 ) : 0;
 		const Settings set           = read_settings( );
 		const bool key               = Variables::Misc::EdgeBug && Variables::Misc::EdgeBugKey.IsActive( );
 
 		if ( !pCommand || !pCommand->CSGOUserCmd.BaseUserCmd )
 			return;
+		const bool alive               = pawn && pawn->IsEntityAlive( );
+		const bool walk                = alive && move_type == MovementInternal::MOVETYPE_WALK;
 		const std::uint32_t last_write = eb.write_cmd;
 		eb.write_cmd                   = 0;
-		const Turn turn                = apply_lock( pCommand, set );
+		// latched: the eb held a plan at the cmd's start ( edge skip never searches then )
+		const bool eb_latched = eb.found;
+		es_catch_up           = MovementInternal::CmdClockStart - eb.search_end < std::chrono::milliseconds( 2 );
+		es_track( pre, alive, move_type, pCommand->CommandNumber );
+		const EsSettings es_set = read_es_settings( );
+		if ( es_set.key != es.key_on ) {
+			es.key_on = es_set.key;
+			MESSAGE_INFO( "[es] key %s", es_set.key ? "on" : "off" );
+		}
+		// edge skip off its gates ( key, alive, walking, no pixelsurf ride ) = reset before the lock reads it; a held
+		// plan flies before the eb ( es post overwrites the eb's cmd )
+		// RunHeld = last cmd's rise / head surf / texturebug ( air stuck ) ride: es reset on air stuck / bind owning the cmd
+		const bool es_on = !eb.fault && es_set.key && walk && !PixelSurfActive && !RunHeld;
+		if ( !es_on )
+			es_reset( !alive );
+		// a cmd skipped in between ( ladder, menu, chain off ) = stale plan, dropped before the lock reads it ( reset off walk )
+		if ( es.active && pCommand->CommandNumber != es.active_cmd + static_cast< std::uint32_t >( es.hit ) ) {
+			MESSAGE_INFO( "[es] drop why=gap at %d/%d cmd=%u", es.hit, es.last, pCommand->CommandNumber );
+			es_reset( );
+		}
+		const Turn turn = apply_lock( pCommand, set );
 		// log 12-05: 55 / 144 ebs had no search line near them: key off or something else, this says which
 		if ( key != eb.key_on ) {
 			eb.key_on = key;
 			MESSAGE_INFO( "[eb] key %s", key ? "on" : "off" );
 		}
+		auto* base         = pCommand->CSGOUserCmd.BaseUserCmd;
+		const float camera = base->ViewAngles ? base->ViewAngles->Angle.y : pre.ViewAngles.y;
+
+		const bool es_owns = es_on && es.active && es_fly( pCommand, es_set, camera );
+		// es_try's gates + es_search's walk off / reach, off the tick start ( vz / reach: networked origin + velocity stand in for the
+		// trial root, near the apex they may disagree by a tick )
+		es_wants_clock = es_on && !es_owns && !es.active && !eb_latched && !pre.OnGround && !( pre.Buttons & IN_DUCK ) && pre.Velocity.z <= 0.f &&
+		                 ( es_walk_off( es.had_ground, static_cast< int >( pCommand->CommandNumber - es.ground_cmd ) ) ||
+		                   es_reach( pre.Origin, pre.Velocity, ( pre.Flags & k_ducking ) != 0, pre.Gravity * pre.GravityScale, es_window( es_set ) ) );
 
 		if ( eb.fault ) {
 			static bool told = false;
@@ -1424,26 +1992,40 @@ namespace MovementInternal
 				told = true;
 				MESSAGE_ERROR( "[eb] input rollback failed, edgebug off until reload" );
 			}
-		} else if ( !key )
+		} else if ( es_owns )
+			drop_plan( "es" );
+		else if ( !key )
 			drop_plan( "key" );
-		else if ( !pawn || !pawn->IsEntityAlive( ) || move_type != MovementInternal::MOVETYPE_WALK )
+		else if ( !walk )
 			drop_plan( "move" );
 		else
 			search_and_replay( pCommand, pre, set, turn );
+
+		// edge skip post after the eb's; a find takes the cmd from the eb's plan
+		if ( es_on && !es_owns && !eb.fault && es_try( pCommand, pre, es_set, camera, eb_latched ) )
+			drop_plan( "es" );
 
 		if ( eb.write_cmd != pCommand->CommandNumber )
 			eb.write_cmd = 0;
 		const bool ours = eb.write_cmd != 0;
 		if ( !ours && eb.owned && last_write + 1 == pCommand->CommandNumber )
 			release_input( pCommand );
-		eb.owned      = ours;
-		EdgeBugActive = eb.found;
+		eb.owned       = ours;
+		EdgeBugActive  = eb.found;
+		EdgeSkipActive = es.active;
 		publish_viz( );
 	}
 
 	// pixelsurf owns this command
-	void EdgeBugFeedback( uint32_t, const PreState& )
+	void EdgeBugFeedback( uint32_t command, const PreState& pre )
 	{
+		C_CSPlayerPawn* pawn         = Globals::LocalPlayerPawn;
+		const std::uint8_t move_type = pawn ? TrickCore::Read< std::uint8_t >( reinterpret_cast< std::uintptr_t >( pawn ), offsets( ).move_type, 0 ) : 0;
+		es_track( pre, pawn && pawn->IsEntityAlive( ), move_type, command );
+		if ( es.active )
+			MESSAGE_INFO( "[es] drop why=ps at %d/%d", es.hit, es.last );
+		es_reset( );
+		EdgeSkipActive = false;
 		drop_plan( "ps" );
 		eb.write_cmd = 0;
 		eb.owned     = false;
@@ -1466,7 +2048,7 @@ namespace MovementInternal
 		return eb.write_cmd && eb.write_cmd == command;
 	}
 
-	// csgo impl_t::render + draw_plan: paths eased toward the plan each frame, the followed one from the player, others faded
+	// render: paths eased toward the plan each frame, the followed one from the player, others faded
 	void DrawEdgeBug( )
 	{
 		struct Disp
@@ -1487,7 +2069,7 @@ namespace MovementInternal
 		const auto now   = Clock::now( );
 		const float dt   = std::clamp( std::chrono::duration< float >( now - last ).count( ), 0.f, 0.1f );
 		last             = now;
-		const bool on    = GET_VARIABLE( g_variables.m_mv_edge_bug_visualize, bool ) && v.found && v.count >= 2;
+		const bool on    = ( v.es ? es_visualize( ) : GET_VARIABLE( g_variables.m_mv_edge_bug_visualize, bool ) ) && v.found && v.count >= 2;
 		const float k    = 1.f - std::exp( -18.f * dt );
 		const auto cur   = v.base + static_cast< std::uint32_t >( v.hits );
 
@@ -1565,7 +2147,7 @@ namespace MovementInternal
 				for ( int i = 0; i < pts; i++ ) {
 					CGameTrace tr{ };
 					hit[ i ] = ray( "eb pad", Vector3D( pad[ i ].x, pad[ i ].y, p.z + 18.f ), Vector3D( pad[ i ].x, pad[ i ].y, p.z - 18.f ), tr ) &&
-					           tr.Fraction < 1.f && !SolacePort::StartSolid( tr );
+					           tr.Fraction < 1.f && !TrickCore::StartSolid( tr );
 					if ( hit[ i ] ) {
 						pad[ i ].z = tr.End.z + 0.5f;
 						if ( first < 0 )
@@ -1579,7 +2161,7 @@ namespace MovementInternal
 				}
 			}
 			if ( fill_mode != 0 ) {
-				// one convex fan without AA fringe ( csgo: AA per triangle = bright spokes )
+				// one convex fan without AA fringe ( AA per triangle = bright spokes )
 				Vector2D s[ k_max_pts ];
 				bool all_on_screen = true;
 				for ( int i = 0; i < pts && all_on_screen; i++ )

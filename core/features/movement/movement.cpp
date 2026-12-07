@@ -1,23 +1,12 @@
 #include "movement_internal.h"
-#include "velocity_movement.h"
-#include "mori_fr/options.h"
+#include "shared/feature_api.h"
+#include "fireman/options.h"
 #include "../../config/variables.h"
+#include "../practice/practice.h"
 
 namespace MovementInternal
 {
-	// solace defines these in autostop.cpp / no_land.cpp (not ported)
 	uint64_t OwnMoveKeys = 0;
-	bool NoLandActive = false;
-}
-
-bool Movement::JumpsThisTick(uint32_t commandNumber)
-{
-	return JumpCommand == commandNumber;
-}
-
-bool Movement::LandsThisTick(uint32_t commandNumber)
-{
-	return LandCheckCommand == commandNumber && LandsInTick;
 }
 
 void Movement::RunPost(CUserCmd* pCommand)
@@ -35,12 +24,12 @@ void Movement::RunPost(CUserCmd* pCommand)
 	// the risebug / head surf / texturebug / pixelsurf recode / fireman has the movement (RunLast writes it)
 	if (RiseBugActive || HeadSurfActive || TextureBugActive || PixelRecodeActive || FiremanActive || EdgeAssistMoves(pCommand->CommandNumber))
 	{
-		if (PortActive && Record.StepCount)
+		if (TricksActive && Record.StepCount)
 			SortSubtickSteps(pCommand);
 		return;
 	}
 
-	if (!PortActive)
+	if (!TricksActive)
 		return;
 
 	if (Replaying)
@@ -61,12 +50,8 @@ void Movement::RunLast(CUserCmd* pCommand)
 	if (!pCommand || !pCommand->CSGOUserCmd.BaseUserCmd)
 		return;
 
-	// edgebug / pixelsurf hold the movement (none, or into the wall) for the yaw the cmd goes out with, the tick in one piece
-	if (HoldMovement(pCommand))
-		return;
-
 	// the edgebug's / risebug's / head surf's command exactly as its trial ran it
-	if (!UI::Toggled && (WriteEdgeAssist(pCommand) || WritePixelSurfSolace(pCommand) || WriteRiseBug(pCommand) || WriteHeadSurf(pCommand) || WriteTextureBug(pCommand) || WriteFireman(pCommand)))
+	if (!UI::Toggled && (WriteEdgeAssist(pCommand) || WritePixelSurfRide(pCommand) || WriteRiseBug(pCommand) || WriteHeadSurf(pCommand) || WriteTextureBug(pCommand) || WriteFireman(pCommand)))
 		return;
 
 	if (!UI::Toggled)
@@ -79,7 +64,7 @@ void Movement::RunLast(CUserCmd* pCommand)
 
 void Movement::Run(CUserCmd* pCommand)
 {
-	PortActive = false;
+	TricksActive = false;
 	Replaying = false;
 	MoveRebuiltCommand = 0;
 	CmdClockStart = std::chrono::steady_clock::now();
@@ -90,7 +75,7 @@ void Movement::Run(CUserCmd* pCommand)
 	// your keys before any of ours (the quick stop leaves an axis you hold alone)
 	OwnMoveKeys = pCommand->ButtonState.Value & MOVE_KEYS;
 
-	// before anything moves the services: the start of this cmd's tick, for OverrideMove / TurnMove on every pass
+	// before anything moves the services: the start of this cmd's tick, for TickStartMove on every pass
 	if (Globals::LocalPlayerPawn)
 		CaptureTickStart(pCommand);
 
@@ -112,31 +97,7 @@ void Movement::Run(CUserCmd* pCommand)
 		return;
 	}
 
-	// A landing inside this cmd's tick, on its first pass (the later ones see this cmd's movement already done): the tick's
-	// shot is fired after the movement, with the ground's inaccuracy (and the punch of a hard landing), not the air's the
-	// nospread planned with (an SSG shot of 2026-10-22: planned 0.352, fired 0.205 and 1.28 deg lower, missed).
-	if (LandCheckCommand != pCommand->CommandNumber)
-	{
-		LandCheckCommand = pCommand->CommandNumber;
-		LandsInTick = false;
-
-		// Two ticks of the fall are traced: the drawn origin trails where the tick starts by up to one (the bhop's one-tick
-		// trace missed 28 landings in 4 minutes, "standing with jump held"; an AWP shot on one fired 1.89 deg lower)
-		PreState before;
-		if (!state.OnGround && !state.OnLadder && BuildPreState(state, before) && before.Velocity.z <= 0.f)
-		{
-			const float gravity = before.Gravity * before.GravityScale;
-			const float seconds = TICK_INTERVAL * 2.f;
-			Vector3D end = before.Origin + before.Velocity * seconds;
-			end.z -= 0.5f * gravity * seconds * seconds + 2.f;
-
-			CGameTrace trace{};
-			if (TimedTraceHull("landing check", before.Origin, end, before.Mins, before.Maxs, &trace) && trace.Fraction < 1.f && !trace.AllSolid)
-				LandsInTick = trace.Normal.z >= ConVarFloat("sv_standable_normal", 0.7f);
-		}
-	}
-
-	if (!PortWanted())
+	if (!TricksWanted())
 	{
 		Record.Valid = false;
 		Plan.Valid = false;
@@ -144,7 +105,7 @@ void Movement::Run(CUserCmd* pCommand)
 		HeadSurfActive = false;
 		TextureBugActive = false;
 		PixelRecodeActive = false;
-		NoLandActive = false;
+		EdgeSkipActive = false;
 		ResetFireman();
 		return;
 	}
@@ -154,7 +115,7 @@ void Movement::Run(CUserCmd* pCommand)
 	// a later pass over a command that was already decided
 	if (Record.Valid && Record.Command == pCommand->CommandNumber && now - Record.Time < 1000)
 	{
-		PortActive = true;
+		TricksActive = true;
 		Replaying = true;
 		ReplayRecord(pCommand);
 		return;
@@ -175,7 +136,7 @@ void Movement::Run(CUserCmd* pCommand)
 
 	pre.ViewAngles = viewAngles;
 
-	// the drawn origin trails the tick start by up to one tick (solace's note above); the last cmd's prediction ends exactly there
+	// the drawn origin trails the tick start by up to one tick; the last cmd's prediction ends exactly there
 	if (Prediction::Post.Valid && Prediction::PostCommand + 1 == pCommand->CommandNumber && (Prediction::Post.Origin - pre.Origin).Length() < 64.f)
 	{
 		static ULONGLONG lastOriginLog = 0;
@@ -201,27 +162,29 @@ void Movement::Run(CUserCmd* pCommand)
 	Record.Command = pCommand->CommandNumber;
 	Record.Time = now;
 
-	PortActive = true;
+	TricksActive = true;
 	RunHeld = RiseBugActive || HeadSurfActive || TextureBugActive;
 	EdgeBugActive = false;
+	EdgeSkipActive = false;
 	PixelSurfActive = false;
 	TextureBugActive = false;
 	PixelRecodeActive = false;
-	Hold.Valid = false;
 
-	// botox csgo fireman (user 12-05): passive, only while no move key is held; a key stands it down, mid-ride too. Binds never
+	// fireman (user 12-05): passive, only while no move key is held; a key stands it down, mid-ride too. Binds never
 	// outrank it (an always-on edge jump bind made it yield forever); ej / lj / jb run when it does not own the cmd
 	const bool userSteering = (Pre.Buttons & MOVE_KEYS) != 0 || std::fabsf(Pre.BaseForward) > 0.1f || std::fabsf(Pre.BaseLeft) > 0.1f;
-	const bool frHeld = MoriFr::Enabled && VelocityKey(g_variables.m_mv_fireman_key) && !userSteering;
-	const bool frSide = MoriFr::Enabled && VelocityKey(g_variables.m_mv_fireman_side_key);
+	// user 12-06: style "always" ran it every cmd without move keys (widget hides the style) -> always = hold
+	const key_bind_t& frKey = GET_VARIABLE(g_variables.m_mv_fireman_key, key_bind_t);
+	const bool frBind = frKey.m_key_style != 0 ? BindActive(g_variables.m_mv_fireman_key) : n_practice::key_down(frKey.m_key) && !n_practice::keys_blocked();
+	const bool frHeld = FiremanVars::Enabled && frBind && !userSteering;
+	const bool frSide = FiremanVars::Enabled && BindActive(g_variables.m_mv_fireman_side_key);
 
 	// on a ladder only the ladder pieces; risebug / head surf end their rides there themselves
 	if (state.OnLadder)
 	{
 		HeadSurfActive = false;
-		NoLandActive = false;
 
-		// Mori: only the fireman writes in ladder movement while it owns it
+		// only the fireman writes in ladder movement while it owns it
 		Fireman(pCommand, frHeld, frSide, nullptr);
 		if (FiremanActive)
 		{
@@ -232,23 +195,22 @@ void Movement::Run(CUserCmd* pCommand)
 
 		RiseBug(pCommand, Pre);
 		HeadSurf(pCommand, Pre);
-		EdgeJump(pCommand, Pre);
+		if (!LadderGlideOff(pCommand, Pre))
+			EdgeJump(pCommand, Pre);
 		LadderRegrab(pCommand, Pre);
 		if (Record.StepCount)
 			SortSubtickSteps(pCommand);
 		return;
 	}
 
-	TrackFall(pCommand->CommandNumber, Pre);
 	SlowWalk(pCommand, Pre);
 
-	// Mori's order (CMovement.cpp run): pixelsurf, edgebug, texturebug, risebug / head surf, then jumps / bhop / strafe. The
+	// order: pixelsurf, edgebug, texturebug, risebug / head surf, then jumps / bhop / strafe. The
 	// first that owns the cmd ends the chain; risebug / head surf end their own runs when one before them owns it.
 	HeadSurfActive = false;
-	NoLandActive = false;
 
-	// solace's pixelsurf (Steer, then its own search); Mori's PixelSurfRecode is out of the chain (user 12-03)
-	PixelSurfSolace(pCommand, Pre);
+	// pixelsurf (Steer, then its own search)
+	PixelSurfRide(pCommand, Pre);
 	if (PixelRecodeActive)
 		EdgeBugFeedback(pCommand->CommandNumber, Pre);
 	else
@@ -284,6 +246,7 @@ void Movement::Run(CUserCmd* pCommand)
 	LongJump(pCommand, Pre);
 	MiniJump(pCommand, Pre);
 	LegitStrafe(pCommand, Pre);
+	LadderGlide(pCommand, Pre);
 
 	if (Record.StepCount)
 		SortSubtickSteps(pCommand);
@@ -298,7 +261,5 @@ void Movement::Paint()
 
 	DrawRiseBug();
 	DrawHeadSurf();
-	DrawTextureBug();
 	DrawEdgeBug();
-	DrawMoriPixelSurf();
 }

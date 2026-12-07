@@ -529,6 +529,7 @@ namespace
 		void* m_our_attrs = nullptr;
 		int m_frames      = 0;
 		int m_drift_left  = k_drift_bursts;
+		bool m_dirty      = false;
 		bool m_log        = false;
 		bool m_log_children = false;
 		std::uint32_t m_hud = k_no_handle; // hud weapon last applied to: it spawns after the world weapon, often after our apply frames
@@ -1075,7 +1076,7 @@ namespace
 	float g_last_spawn         = 0.f;
 	std::atomic< bool > g_restore_done{ false };
 
-	void restore_all( std::uint8_t* pawn )
+	void restore_items( std::uint8_t* pawn )
 	{
 		for ( auto& [ handle, st ] : g_items ) {
 			auto* weapon = by_handle( handle );
@@ -1083,6 +1084,11 @@ namespace
 				restore_item( weapon, pawn ? hud_weapon_of( pawn, handle ) : nullptr, st );
 		}
 		g_items.clear( );
+	}
+
+	void restore_all( std::uint8_t* pawn )
+	{
+		restore_items( pawn );
 
 		if ( pawn ) {
 			restore_gloves( pawn );
@@ -1144,7 +1150,8 @@ namespace
 
 			const std::uint16_t want_def = want.m_def ? want.m_def : st.m_backup.m_def;
 			const bool drift = field< std::uint16_t >( item, o.def_index ) != want_def || field< std::uint64_t >( item, o.item_id ) != ( k_faux_id | handle ) ||
-			                   field< std::int32_t >( weapon, o.fb_paint ) != want.m_kit || !field< bool >( item, o.initialized );
+			                   field< std::int32_t >( weapon, o.fb_paint ) != want.m_kit || !field< bool >( item, o.initialized ) ||
+			                   ( st.m_our_attrs && attr_vector_of( item )->m_memory != st.m_our_attrs );
 
 			if ( force || !( want == st.m_applied ) ) {
 				if ( !( want == st.m_applied ) )
@@ -1152,40 +1159,50 @@ namespace
 					              want.m_wear, want.m_stattrak );
 				st.m_frames      = k_reapply_frames;
 				st.m_drift_left  = k_drift_bursts;
+				st.m_dirty       = true;
 				st.m_log         = true;
 				st.m_log_children = true;
 			} else if ( drift && st.m_frames <= 0 && st.m_drift_left > 0 ) {
 				st.m_frames = k_reapply_frames;
+				st.m_dirty  = true;
 				st.m_drift_left--;
 			}
 
-			if ( st.m_frames <= 0 ) {
-				auto* hud = hud_weapon_of( pawn, handle );
-				if ( hud && handle_of( hud ) != st.m_hud && safe_to_modify( hud ) ) {
-					st.m_hud = handle_of( hud );
-					MESSAGE_INFO( "[f_skins] hud weapon %u appeared for weapon %u, applying", st.m_hud & 0x7FFF, handle & 0x7FFF );
-					seh( [ & ] { with_soc( item, [ & ] { apply_hud( hud, want, st.m_mesh ); } ); } );
-				} else if ( hud && ( want.m_kit > 0 || want.m_model ) ) {
-					// weapon switch resets the hud mesh group ( velocity re-sets it on every switch )
-					const auto state = model_state_of( hud );
-					if ( state && field< std::uint64_t >( state, o.mesh_mask ) != st.m_mesh )
-						seh( [ & ] { set_mesh_mask( hud, st.m_mesh ); } );
-				}
+			// each regen restarts the composite build: apply once, then within the window only when the game reset our fields
+			const bool window = st.m_frames > 0;
+			if ( window )
+				st.m_frames--;
 
-				if ( st.m_log_children ) {
-					st.m_log_children = false;
-					log_children( "weapon", weapon );
-					log_children( "hud weapon", hud );
-				}
+			if ( st.m_dirty || ( window && drift ) ) {
+				if ( !st.m_dirty )
+					MESSAGE_INFO( "[f_skins] weapon %u drifted inside window, reapplying", handle & 0x7FFF );
+				st.m_dirty = false;
+
+				if ( want.m_model )
+					precache( want.m_model );
+
+				apply_item( weapon, hud_weapon_of( pawn, handle ), st, want );
+				st.m_applied = want;
 				continue;
 			}
-			st.m_frames--;
 
-			if ( want.m_model )
-				precache( want.m_model );
+			auto* hud = hud_weapon_of( pawn, handle );
+			if ( hud && handle_of( hud ) != st.m_hud && safe_to_modify( hud ) ) {
+				st.m_hud = handle_of( hud );
+				MESSAGE_INFO( "[f_skins] hud weapon %u appeared for weapon %u, applying", st.m_hud & 0x7FFF, handle & 0x7FFF );
+				seh( [ & ] { with_soc( item, [ & ] { apply_hud( hud, want, st.m_mesh ); } ); } );
+			} else if ( hud && ( want.m_kit > 0 || want.m_model ) ) {
+				// weapon switch resets the hud mesh group ( velocity re-sets it on every switch )
+				const auto state = model_state_of( hud );
+				if ( state && field< std::uint64_t >( state, o.mesh_mask ) != st.m_mesh )
+					seh( [ & ] { set_mesh_mask( hud, st.m_mesh ); } );
+			}
 
-			apply_item( weapon, hud_weapon_of( pawn, handle ), st, want );
-			st.m_applied = want;
+			if ( st.m_log_children && !window ) {
+				st.m_log_children = false;
+				log_children( "weapon", weapon );
+				log_children( "hud weapon", hud );
+			}
 		}
 
 		for ( auto it = g_items.begin( ); it != g_items.end( ); ) {
@@ -1239,6 +1256,16 @@ namespace
 			g_account_id = static_cast< std::uint32_t >( field< std::uint64_t >( controller, o.steam_id ) );
 
 		const float spawn               = field< float >( pawn, o.spawn_time );
+
+		// update button: back to stock this tick, fresh backup + apply next tick ( same path as drop / pick up )
+		if ( g_skins.m_full_update && safe_to_modify( pawn ) ) {
+			g_skins.m_full_update = false;
+			MESSAGE_INFO( "[f_skins] full update: %d items + gloves to stock, reapply next tick", static_cast< int >( g_items.size( ) ) );
+			restore_items( pawn );
+			restore_gloves( pawn );
+			g_skins.m_forcing_update = true;
+			return;
+		}
 
 		bool force = g_skins.m_forcing_update;
 		g_skins.m_forcing_update = false;

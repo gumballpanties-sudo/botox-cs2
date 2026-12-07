@@ -347,7 +347,7 @@ namespace
 	/* `crosshair 0` while the mc crosshair draws. custom crosshair ( f_hud ) owns the same convar: it holds it then, we stand down */
 	void crosshair_hold( const bool want )
 	{
-		const bool custom = GET_VARIABLE( g_variables.m_custom_crosshair, bool ) && !ejecting( );
+		const bool custom = ( GET_VARIABLE( g_variables.m_custom_crosshair, bool ) || GET_VARIABLE( g_variables.m_csgo_crosshair, bool ) ) && !ejecting( );
 		const bool hide   = want && !custom;
 		if ( hide == g_crosshair_hidden )
 			return;

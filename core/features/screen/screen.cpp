@@ -5,20 +5,18 @@
 
 void f_screen::setup( )
 {
-	n_hud_point::setup( );
 	/* heavy shaders compile off thread now, never on the frame a pass turns on */
 	n_bloom::preload( );
 	n_color_correction::preload( );
 	n_screen_blur::preload( );
 }
 
-/* unload thread, Present / the hud point can be mid pass: the lock waits it out, g_dead stops the next one */
+/* unload thread, Present can be mid pass: the lock waits it out, g_dead stops the next one */
 void f_screen::shutdown( )
 {
 	std::lock_guard lock( n_fx::g_lock );
 	n_fx::g_dead = true;
 
-	n_hud_point::shutdown( );
 	n_color_correction::release( );
 	n_bloom::release( );
 	n_screen_blur::release( );
@@ -33,9 +31,6 @@ void f_screen::on_override_view( CViewSetup* setup )
 		return;
 
 	n_fx::mark_in_game( );
-
-	const float origin[ 3 ] = { setup->Origin.x, setup->Origin.y, setup->Origin.z };
-	n_hud_point::on_override_view( origin );
 }
 
 void f_screen::on_paint( ) { }
@@ -51,7 +46,7 @@ void n_fx::run_chain( frame_t& frame )
 	gpu_mark( "color" );
 }
 
-/* render thread, inside the imgui frame before RenderDrawData. chain here only when the hud point did not record it */
+/* render thread, inside the imgui frame before RenderDrawData */
 void f_screen::on_render( ImDrawList* )
 {
 	std::lock_guard lock( n_fx::g_lock );
@@ -60,21 +55,14 @@ void f_screen::on_render( ImDrawList* )
 
 	n_fx::gpu_present( );
 
-	n_hud_point::own_calls( true );
-	{
-		const n_fx::state_guard_t guard( n_fx::context( ) );
+	const n_fx::state_guard_t guard( n_fx::context( ) );
 
-		n_fx::frame_t frame{ };
-		const bool have = n_fx::begin_frame( frame );
-		n_hud_point::on_present( have ? &frame : nullptr );
-
-		if ( have && n_fx::in_game( ) && !n_hud_point::ran( ) )
-			n_fx::run_chain( frame );
-
-		if ( have )
-			n_fx::end_frame( frame );
-	}
-	n_hud_point::own_calls( false );
+	n_fx::frame_t frame{ };
+	if ( !n_fx::begin_frame( frame ) )
+		return;
+	if ( n_fx::in_game( ) )
+		n_fx::run_chain( frame );
+	n_fx::end_frame( frame );
 }
 
 void f_screen::on_create_move( CUserCmd* ) { }

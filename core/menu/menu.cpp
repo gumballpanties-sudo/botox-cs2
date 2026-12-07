@@ -794,7 +794,7 @@ void n_menu::impl_t::on_end_scene( )
 		static const menu_tab_t tabs[ ] = {
 			{ "aimbot", { "main" } },
 			{ "visuals", { "esp", "world", "screen", "images" } }, { "movement", { "main", "indicators", "recorder" } },
-			{ "misc", { "main", "player list", "cvars", "servers" } },   { "inventory", { "weapons", "player" } }, { "fonts", { "indicators", "chud hud", "default hud", "net graph" } },
+			{ "misc", { "main", "player list", "cvars", "servers" } },   { "inventory", { "weapons", "player" } }, { "fonts", { "indicators", "esp", "chud hud", "default hud", "net graph" } },
 			{ "settings", { "main", "lua" } },
 		};
 
@@ -1074,7 +1074,7 @@ void n_menu::impl_t::search_page( )
 	/* skipped: recorder, points, player list, cvars, servers, lua = lists + previews, not rows */
 	static const search_tab_t tabs[ ] = {
 		{ "aimbot", 0, { 0 } }, { "visuals", 1, { 0, 1, 2 } }, { "movement", 2, { 0, 1 } }, { "misc", 3, { 0 } },
-		{ "inventory", 4, { 0, 1 } }, { "fonts", 5, { 0, 1, 2, 3 } }, { "settings", 6, { 0 } },
+		{ "inventory", 4, { 0, 1 } }, { "fonts", 5, { 0, 1, 2, 3, 4 } }, { "settings", 6, { 0 } },
 	};
 
 	constexpr int tab_count = static_cast< int >( IM_ARRAYSIZE( tabs ) );

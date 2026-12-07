@@ -38,6 +38,10 @@ namespace n_hud
 		std::string m_local_name{ };
 		float m_velocity[ 3 ]{ };
 		float m_speed = 0.f;
+		int m_flags   = 0;
+		/* m_iIDEntIndex: 0 = none; enemy = alive enemy player pawn */
+		int m_id_target = 0;
+		bool m_id_enemy = false;
 		std::vector< spectator_t > m_spectators{ };
 	};
 
@@ -95,6 +99,7 @@ namespace n_hud
 	double now_seconds( );
 
 	/* hitmarker.cpp */
+	int hitgroup_bone( int hitgroup );
 	void hit_on_hurt( C_BaseEntity* victim, int damage, int hitgroup );
 	void hit_paint( frame_t& frame );
 	void hit_render( );
@@ -113,6 +118,8 @@ namespace n_hud
 	void crosshair_shutdown( );
 	void crosshair_sync_stock( );
 	void crosshair_release( );
+	/* custom or csgo crosshair on: f_hud holds the stock "crosshair" convar */
+	bool crosshair_owns_stock( );
 	void crosshair_render( const game_t& game );
 
 	/* boot_screen.cpp */

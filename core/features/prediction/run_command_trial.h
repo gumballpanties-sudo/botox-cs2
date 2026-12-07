@@ -59,4 +59,7 @@ namespace RunCommandTrial
 	// debug ( eb camera bob 12-04 ): z of the node's abs / local / wrapped / rendered origin, the bytes at m_name + 4 / + 5 and
 	// the pawn's m_nInterpolationLatchDirtyFlags
 	bool DebugNode(C_CSPlayerPawn* pPawn, float z[4], uint8_t bytes[3]);
+
+	// the scene node's m_vecOrigin as prediction left it (never the drawn / interpolated one)
+	bool NodeOrigin(C_CSPlayerPawn* pPawn, float out[3]);
 }

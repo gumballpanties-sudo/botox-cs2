@@ -1,0 +1,803 @@
+#include "head_lips.h"
+
+using namespace TrickCore;
+using namespace PhysicsMesh;
+
+namespace
+{
+	using namespace HeadLips;
+
+	constexpr float STAND_TOP = 72.f;
+	constexpr float DUCK_TOP = 54.f;
+	constexpr float HALF_WIDTH = 16.f;
+
+	constexpr float COLLECT_FLAT = 512.f;       // how far along a wall its lips are read
+	constexpr float COLLECT_UP = 320.f;
+	constexpr float RECOLLECT = 256.f;          // moved this far: read again
+	constexpr float TEST_REACH = 300.f;         // lips farther away than this are tried later
+	constexpr float SCAN_REACH = 256.f;
+	constexpr float DRAW_ABOVE = 260.f;         // over the head
+	constexpr size_t MAX_LIPS = 256;            // of one wall
+	constexpr size_t MAX_WALLS = 96;
+	constexpr ULONGLONG WALL_LIFE = 6000;       // ms without seeing it
+	constexpr int SAMPLES = 60;                 // traces of one try of a piece
+	constexpr double TEST_BUDGET_MS = 0.5;      // a command
+
+	struct Wall
+	{
+		uintptr_t Mesh = 0;
+		Vector3D Normal;
+		double Face = 0.0;
+		Vector3D Centre;                        // where it was read from
+		ULONGLONG Seen = 0;
+		std::vector<Lip> Lips;
+	};
+
+	struct Line
+	{
+		Vector3D From;
+		Vector3D To;
+		bool Ducked = false;                    // only with the duck held
+	};
+
+	struct Pending
+	{
+		float Distance = 0.f;
+		int Wall = 0;
+		int Lip = 0;
+		int Piece = 0;
+		bool Ducked = false;
+	};
+
+	std::vector<Wall> Walls;
+	uint32_t WallsVersion = 1;                  // another one: the indices of the queue are stale
+	std::vector<Pending> Queue;                 // the nearest last
+	uint32_t QueueVersion = 0;
+	ULONGLONG QueueTime = 0;
+	uint32_t ScanStep = 0;
+	float GroundZ = 0.f;                        // and the feet
+	Vector3D GroundAt;
+	float HeadZ = 0.f;                          // the head where the player last stood
+	bool HaveGround = false;
+	ULONGLONG LogTime = 0;
+	ULONGLONG LinesTime = 0;
+	size_t LoggedCarrying = 0;
+
+	SRWLOCK LinesLock = SRWLOCK_INIT;
+	std::vector<Line> Drawn;
+
+	// how far the lines go (the slider)
+	float Distance()
+	{
+		return static_cast<float>(std::clamp(Variables::Misc::HeadSurfDistance, 100, 2000));
+	}
+
+	// the level lower edges of one triangle of the wall
+	void AddLips(Wall& wall, const Vector3D corners[3])
+	{
+		Vector3D normal = Cross(Sub(corners[1], corners[0]), Sub(corners[2], corners[0]));
+		const float size = Length(normal);
+		if (size < 0.001f)
+			return;
+
+		normal = Vector3D(normal.x / size, normal.y / size, normal.z / size);
+		if (Dot(normal, wall.Normal) < 0.999f)
+			return;
+
+		for (int i = 0; i < 3; ++i)
+			if (std::fabs(static_cast<double>(wall.Normal.x) * corners[i].x + static_cast<double>(wall.Normal.y) * corners[i].y - wall.Face) > 0.05)
+				return;
+
+		for (int i = 0; i < 3 && wall.Lips.size() < MAX_LIPS; ++i)
+		{
+			const Vector3D& a = corners[i];
+			const Vector3D& b = corners[(i + 1) % 3];
+			const Vector3D& third = corners[(i + 2) % 3];
+			if (std::fabs(a.z - b.z) > 0.02f || !(third.z > a.z + 0.05f))
+				continue;
+
+			Vector3D dir = Sub(b, a);
+			dir.z = 0.f;
+			const float length = Length(dir);
+			if (length < PIECE)
+				continue;
+
+			Lip lip;
+			lip.A = a;
+			lip.B = b;
+			lip.Dir = Vector3D(dir.x / length, dir.y / length, 0.f);
+			lip.Normal = wall.Normal;
+			lip.Length = length;
+			lip.Pieces = std::clamp(static_cast<int>(std::ceil(length / PIECE)), 1, 512);
+			lip.Standing.assign(lip.Pieces, Untested);
+			lip.Ducked.assign(lip.Pieces, Untested);
+			wall.Lips.push_back(lip);
+		}
+	}
+
+	void Collect(Wall& wall)
+	{
+		wall.Lips.clear();
+
+		const Vector3D along(-wall.Normal.y, wall.Normal.x, 0.f);
+		const double off = wall.Face - (static_cast<double>(wall.Normal.x) * wall.Centre.x + static_cast<double>(wall.Normal.y) * wall.Centre.y);
+		const Vector3D middle = Add(wall.Centre, wall.Normal, static_cast<float>(off));
+		const float flat = (std::max)(COLLECT_FLAT, Distance() + 160.f);
+		const Vector3D lowest(middle.x - std::fabs(along.x) * flat - 0.2f, middle.y - std::fabs(along.y) * flat - 0.2f, middle.z - COLLECT_UP);
+		const Vector3D highest(middle.x + std::fabs(along.x) * flat + 0.2f, middle.y + std::fabs(along.y) * flat + 0.2f, middle.z + COLLECT_UP);
+
+		ForTriangles(wall.Mesh, lowest, highest, [&](int, const Vector3D corners[3]) -> bool
+			{
+				AddLips(wall, corners);
+				return wall.Lips.size() < MAX_LIPS;
+			});
+        head_continuation::stitch(wall.Lips);
+	}
+
+	// ---- the tries ----
+
+	double Milliseconds()
+	{
+		LARGE_INTEGER now, frequency;
+		QueryPerformanceCounter(&now);
+		QueryPerformanceFrequency(&frequency);
+		return static_cast<double>(now.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart);
+	}
+
+	float Part(float value)
+	{
+		return value - std::floor(value);
+	}
+
+	// where along the lip the part of the hull is that touches the wall, from the hull's middle (a wall on the axes: the middle of
+	// the side, else a corner)
+	float ContactAlong(const Lip& lip)
+	{
+		if (std::fabs(lip.Normal.x) < 0.001f || std::fabs(lip.Normal.y) < 0.001f)
+			return 0.f;
+		return (lip.Normal.x > 0.f ? -HALF_WIDTH : HALF_WIDTH) * lip.Dir.x + (lip.Normal.y > 0.f ? -HALF_WIDTH : HALF_WIDTH) * lip.Dir.y;
+	}
+
+	// the hull's middle with its contact in front of a place of the edge
+	Vector3D Beside(const Lip& lip, float at, float gap)
+	{
+		const float support = (std::fabs(lip.Normal.x) + std::fabs(lip.Normal.y)) * HALF_WIDTH;
+		return Add(Add(lip.A, lip.Dir, at - ContactAlong(lip)), lip.Normal, support + gap);
+	}
+
+	// The hull's top just over the edge, moved under it and through the face, with many depths: whether the plane comes back as
+	// the edge's (it points into the wall then) hangs on the last bits, about one in ten gives it where the lip holds.
+	uint8_t TryPiece(const Lip& lip, int piece, bool ducked, int samples)
+	{
+		const float top = ducked ? DUCK_TOP : STAND_TOP;
+		const Vector3D mins(-HALF_WIDTH, -HALF_WIDTH, 0.f);
+		const Vector3D maxs(HALF_WIDTH, HALF_WIDTH, top);
+		const float at = (std::min)((static_cast<float>(piece) + 0.5f) * PIECE, lip.Length - 0.5f);
+
+		// another face a hair in front of this one: the hull never comes within its 1/32
+		{
+			Vector3D from = Beside(lip, at, 0.25f), to = Beside(lip, at, -0.25f);
+			from.z = to.z = lip.A.z - top + 0.05f;
+			CGameTrace trace{};
+			TraceHull("head surf lip try", from, to, mins, maxs, trace);
+			if (!StartSolid(trace) && trace.Fraction < 1.f && 0.25f - 0.5f * trace.Fraction - 0.03125f > 0.0025f && 0.25f - 0.5f * trace.Fraction < 0.2f)
+				return No;
+		}
+
+		for (int i = 0; i < samples; ++i)
+		{
+			// how far the top is over the edge, and the approaches the move meets the face with after the edge's plane
+			const float gap = 0.0274f + 0.003f * Part(static_cast<float>(i) * 0.7548777f);
+			const float inside = 0.02f + 0.14f * Part(static_cast<float>(i) * 0.4142136f);
+			const float longest = 0.1953125f / inside;
+			const float shortest = (std::max)(longest - 0.031f / gap, 1.001f);
+			const float factor = shortest + (longest * 0.997f - shortest) * Part(static_cast<float>(i) * 0.6180340f);
+
+			Vector3D start = Beside(lip, at + static_cast<float>(i % 5) - 2.f, gap);
+			start.z = lip.A.z - top + inside;
+			Vector3D end = Add(start, lip.Dir, (i & 1) ? 2.5f : -2.5f);
+			end = Add(end, lip.Normal, -gap * factor);
+			end.z -= 0.1953125f;
+
+			CGameTrace trace{};
+			TraceHull("head surf lip try", start, end, mins, maxs, trace);
+			if (StartSolid(trace))
+				return Blocked;
+
+			if (trace.Fraction < 1.f && Dot(trace.Normal, lip.Normal) < -0.5f)
+				return Carries;
+		}
+
+		return No;
+	}
+
+	void BuildQueue(const Vector3D& origin)
+	{
+		Queue.clear();
+		QueueVersion = WallsVersion;
+		QueueTime = GetTickCount64();
+
+		for (size_t w = 0; w < Walls.size(); ++w)
+		{
+			for (size_t l = 0; l < Walls[w].Lips.size(); ++l)
+			{
+				const Lip& lip = Walls[w].Lips[l];
+				for (int ducked = 0; ducked < 2; ++ducked)
+				{
+					const std::vector<uint8_t>& states = lip.States(ducked != 0);
+					const bool carries = lip.Any(ducked != 0);
+					const float top = ducked ? DUCK_TOP : STAND_TOP;
+
+					for (int piece = 0; piece < lip.Pieces; ++piece)
+					{
+						// every third place first, the rest only of a lip that holds at one of them
+						if (states[piece] != Untested || (!carries && lip.Pieces > 3 && piece % 3 != 1))
+							continue;
+
+						const Vector3D point = Add(lip.A, lip.Dir, (static_cast<float>(piece) + 0.5f) * PIECE);
+						const float dx = point.x - origin.x, dy = point.y - origin.y, dz = point.z - top - origin.z;
+
+						Pending pending;
+						pending.Distance = dx * dx + dy * dy + dz * dz;
+						const float reach = (std::max)(TEST_REACH, Distance());
+						if (pending.Distance > reach * reach)
+							continue;
+
+						if (ducked)
+							pending.Distance += 64.f * 64.f;
+
+						pending.Wall = static_cast<int>(w);
+						pending.Lip = static_cast<int>(l);
+						pending.Piece = piece;
+						pending.Ducked = ducked != 0;
+						Queue.push_back(pending);
+					}
+				}
+			}
+		}
+
+		std::sort(Queue.begin(), Queue.end(), [](const Pending& a, const Pending& b) { return a.Distance > b.Distance; });
+	}
+
+	void TestLips(const Vector3D& origin)
+	{
+		const ULONGLONG age = GetTickCount64() - QueueTime;
+		if (QueueVersion != WallsVersion || (Queue.empty() && age > 200) || age > 800)
+			BuildQueue(origin);
+
+		const double until = Milliseconds() + TEST_BUDGET_MS;
+		while (!Queue.empty() && Milliseconds() < until)
+		{
+			const Pending pending = Queue.back();
+			Queue.pop_back();
+
+			Lip& lip = Walls[pending.Wall].Lips[pending.Lip];
+			std::vector<uint8_t>& states = lip.States(pending.Ducked);
+			if (states[pending.Piece] != Untested)
+				continue;
+
+			const bool carried = lip.Any(pending.Ducked);
+			states[pending.Piece] = TryPiece(lip, pending.Piece, pending.Ducked, carried ? SAMPLES * 3 : SAMPLES);
+
+			// now the rest of it is worth a look
+			if (states[pending.Piece] == Carries && !carried)
+			{
+				for (uint8_t& state : states)
+					if (state == No)
+						state = Untested;
+				QueueTime = 0;
+			}
+		}
+	}
+
+	// ---- the lines ----
+
+	// Whether the player can come to a place of a lip: a floor under it that a jump goes from, or it is in the way of a jump from where
+	// he last stood.
+	bool Reached(const Lip& lip, int piece, float at, bool ducked)
+	{
+		const float top = ducked ? DUCK_TOP : STAND_TOP;
+		const float jump = ducked ? 60.f : 52.f;  // the feet, some units less than a jump brings them
+		Vector3D spot = Beside(lip, at, 0.5f);
+		spot.z = lip.A.z - top + 3.f;             // the head has to come over the lip
+
+		// the floor under it does not change
+		std::vector<uint8_t>& floors = ducked ? lip.FloorDucked : lip.FloorStanding;
+		if (floors.size() != static_cast<size_t>(lip.Pieces))
+			floors.assign(lip.Pieces, Untested);
+		if (floors[piece] == Untested)
+		{
+			const Vector3D mins(-HALF_WIDTH, -HALF_WIDTH, 0.f), maxs(HALF_WIDTH, HALF_WIDTH, top);
+			const Vector3D low(spot.x, spot.y, spot.z - jump);
+			CGameTrace trace{};
+			TraceHull("head surf floor", spot, low, mins, maxs, trace);
+			floors[piece] = !StartSolid(trace) && trace.Fraction < 1.f && trace.Normal.z > 0.7f && trace.Fraction * jump > 8.f ? Carries : No;
+		}
+		if (floors[piece] == Carries)
+			return true;
+
+		// A plain jump from the last ground, up 57 and down onto it, at most 220 u/s: the hull along its whole way (the spot is in front
+		// of the wall, so it comes from outside of it).
+		const float up = GroundZ + 57.f - spot.z;
+		if (up < 5.f)
+			return false;
+
+		constexpr float RISE = 301.993377f;
+		const float time = RISE / 800.f + std::sqrt(2.f * up / 800.f);
+		const float dx = spot.x - GroundAt.x, dy = spot.y - GroundAt.y;
+		const float flat = std::sqrt(dx * dx + dy * dy);
+		if (flat > 220.f * time || flat < 8.f)
+			return false;
+
+		// not along the wall for long and not from behind it
+		if ((dx * lip.Normal.x + dy * lip.Normal.y) / flat > 0.2f)
+			return false;
+
+		const Vector3D mins(-HALF_WIDTH + 0.5f, -HALF_WIDTH + 0.5f, 1.f), maxs(HALF_WIDTH - 0.5f, HALF_WIDTH - 0.5f, top);
+		Vector3D from(GroundAt.x, GroundAt.y, GroundZ + 1.f);
+		for (int i = 1; i <= 5; ++i)
+		{
+			const float t = time * static_cast<float>(i) / 5.f;
+			Vector3D to(GroundAt.x + dx * t / time, GroundAt.y + dy * t / time, GroundZ + RISE * t - 400.f * t * t + 1.f);
+			if (i == 5)
+				to = spot;
+			CGameTrace trace{};
+			TraceHull("head surf way", from, to, mins, maxs, trace);
+			if (StartSolid(trace) || trace.Fraction < 0.995f)
+				return false;
+			from = to;
+		}
+		return true;
+	}
+
+	// The lines are looked at a little every command (a whole round of it took the time of the search, "no time"): a lip after the
+	// other, what is drawn changes when the round is done.
+	constexpr double LINES_BUDGET_MS = 0.3;
+	constexpr int LEAST_PIECES = 3;             // a shorter stretch is no line
+
+	struct Round
+	{
+		bool Active = false;
+		size_t Version = 0;
+		size_t Wall = 0;
+		size_t Lip = 0;
+		int Piece = 0;
+		std::vector<uint8_t> Kinds;
+		std::vector<Line> Lines;
+		size_t Carrying = 0;
+	};
+
+	Round Building;
+
+	// false: not done yet
+	bool BuildLines(const Vector3D& origin, bool duckedNow)
+	{
+		const Vector3D eye(origin.x, origin.y, origin.z + 62.f);
+		const double until = Milliseconds() + LINES_BUDGET_MS;
+		if (!Building.Active || Building.Version != static_cast<size_t>(WallsVersion))
+		{
+			Building = Round{};
+			Building.Active = true;
+			Building.Version = static_cast<size_t>(WallsVersion);
+		}
+
+		std::vector<Line>& lines = Building.Lines;
+		size_t& carrying = Building.Carrying;
+
+		for (; Building.Wall < Walls.size(); ++Building.Wall, Building.Lip = 0)
+		{
+			const Wall& wall = Walls[Building.Wall];
+			for (; Building.Lip < wall.Lips.size(); ++Building.Lip, Building.Piece = 0)
+			{
+				const Lip& lip = wall.Lips[Building.Lip];
+
+				// lower than the head it cannot be met from where the player stands, higher than a jump not either
+				if (!HaveGround || lip.A.z < HeadZ - 0.5f || lip.A.z > HeadZ + DRAW_ABOVE)
+					continue;
+
+				// ducked ones only while you duck (nothing a plain jump comes to)
+				const auto kind = [&](int piece) -> int
+					{
+						const float at = (std::min)((static_cast<float>(piece) + 0.5f) * PIECE, lip.Length);
+						for (int ducked = 0; ducked < (duckedNow ? 2 : 1); ++ducked)
+						{
+							if (lip.States(ducked != 0)[piece] == Untested || !lip.Good(piece, ducked != 0))
+								continue;
+
+							const Vector3D place = Add(Add(lip.A, lip.Dir, at), lip.Normal, 0.3f);
+							if (Length(Sub(place, origin)) > Distance())
+								return 0;
+							if (Reached(lip, piece, at, ducked != 0) && SeenFrom(eye, place, 1.5f))
+								return ducked + 1;
+						}
+						return 0;
+					};
+
+				std::vector<uint8_t>& kinds = Building.Kinds;
+				if (Building.Piece == 0)
+					kinds.assign(lip.Pieces, 0);
+				for (; Building.Piece < lip.Pieces; ++Building.Piece)
+				{
+					if (Milliseconds() > until)
+						return false;
+					kinds[Building.Piece] = static_cast<uint8_t>(kind(Building.Piece));
+				}
+
+				for (int piece = 0; piece < lip.Pieces;)
+				{
+					const int what = kinds[piece];
+					const int first = piece;
+					while (piece < lip.Pieces && kinds[piece] == what)
+						++piece;
+
+					if (!what || piece - first < LEAST_PIECES)
+						continue;
+
+					++carrying;
+
+					Line line;
+					line.From = Add(Add(lip.A, lip.Dir, static_cast<float>(first) * PIECE), lip.Normal, 0.3f);
+					line.To = Add(Add(lip.A, lip.Dir, (std::min)(static_cast<float>(piece) * PIECE, lip.Length)), lip.Normal, 0.3f);
+					line.Ducked = what == 2;
+					lines.push_back(line);
+				}
+			}
+		}
+
+		if (carrying != LoggedCarrying && GetTickCount64() - LogTime > 2000)
+		{
+			LogTime = GetTickCount64();
+			LoggedCarrying = carrying;
+
+			size_t lips = 0;
+			for (const Wall& wall : Walls)
+				lips += wall.Lips.size();
+			MESSAGE_INFO("[headsurf] %zu walls around you with %zu level lower edges, %zu stretches of them at the head or above hold (the lines)", Walls.size(), lips, carrying);
+		}
+
+		AcquireSRWLockExclusive(&LinesLock);
+		Drawn.swap(lines);
+		ReleaseSRWLockExclusive(&LinesLock);
+		Building = Round{};
+		return true;
+	}
+
+	// a wall that was hit: known already, or read now
+	void Note(const CGameTrace& hit, const Vector3D& start, const Vector3D& end, float half, const Vector3D& origin)
+	{
+		if (!ValidHit(hit) || hit.Fraction <= 0.f || std::fabs(hit.Normal.z) > 0.01f)
+			return;
+
+		const uintptr_t mesh = MeshOf(hit);
+		if (!mesh)
+			return;
+
+		float nx = hit.Normal.x, ny = hit.Normal.y;
+		const float flat = std::hypot(nx, ny);
+		if (flat < 0.9f)
+			return;
+
+		nx /= flat;
+		ny /= flat;
+		SnapAxis(nx, ny);
+
+		// the box stopped 1/32 in front of the face with the corner that is nearest to it
+		const double reach = 0.03125 + static_cast<double>(std::fabs(nx) + std::fabs(ny)) * half;
+		const double x = static_cast<double>(start.x) + (static_cast<double>(end.x) - start.x) * hit.Fraction;
+		const double y = static_cast<double>(start.y) + (static_cast<double>(end.y) - start.y) * hit.Fraction;
+		const double face = static_cast<double>(nx) * x + static_cast<double>(ny) * y - reach;
+		const ULONGLONG now = GetTickCount64();
+
+		for (Wall& wall : Walls)
+		{
+			if (wall.Mesh != mesh || wall.Normal.x * nx + wall.Normal.y * ny < 0.9999f || std::fabs(wall.Face - face) > 0.1)
+				continue;
+
+			wall.Seen = now;
+			if (Length(Sub(wall.Centre, origin)) > RECOLLECT)
+			{
+				wall.Centre = origin;
+				Collect(wall);
+				++WallsVersion;
+			}
+			return;
+		}
+
+		if (Walls.size() >= MAX_WALLS)
+		{
+			size_t oldest = 0;
+			for (size_t i = 1; i < Walls.size(); ++i)
+				if (Walls[i].Seen < Walls[oldest].Seen)
+					oldest = i;
+			Walls.erase(Walls.begin() + oldest);
+		}
+
+		Wall wall;
+		wall.Mesh = mesh;
+		wall.Normal = Vector3D(nx, ny, 0.f);
+		wall.Face = face;
+		wall.Centre = origin;
+		wall.Seen = now;
+
+		Collect(wall);
+		Walls.push_back(std::move(wall));
+		++WallsVersion;
+	}
+}
+
+namespace HeadLips
+{
+	bool Lip::Good(int piece, bool ducked) const
+	{
+		const std::vector<uint8_t>& states = States(ducked);
+		if (piece < 0 || piece >= Pieces)
+			return false;
+		if (states[piece] == Carries || states[piece] == Untested)
+			return true;
+		return states[piece] == No && piece > 0 && piece + 1 < Pieces && states[piece - 1] == Carries && states[piece + 1] == Carries;
+	}
+
+	bool Lip::Any(bool ducked) const
+	{
+		for (uint8_t state : States(ducked))
+			if (state == Carries)
+				return true;
+		return false;
+	}
+
+	void Lip::Range(double position, bool ducked, double& from, double& to) const
+	{
+		const std::vector<uint8_t>& states = States(ducked);
+		int first = std::clamp(static_cast<int>(position / PIECE), 0, (std::max)(Pieces - 1, 0));
+		while (first < Pieces && (!Good(first, ducked) || states[first] == Untested))
+			++first;
+		if (first >= Pieces)
+		{
+			from = to = 0.0;
+			return;
+		}
+
+		int last = first;
+		while (Good(first - 1, ducked))
+			--first;
+		while (Good(last + 1, ducked))
+			++last;
+
+		from = static_cast<double>(first) * PIECE;
+		to = (std::min)(static_cast<double>(last + 1) * PIECE, static_cast<double>(Length));
+	}
+
+	void Reset()
+	{
+		Walls.clear();
+		++WallsVersion;
+		HaveGround = false;
+		AcquireSRWLockExclusive(&LinesLock);
+		Drawn.clear();
+		ReleaseSRWLockExclusive(&LinesLock);
+	}
+
+
+	void See(const CGameTrace& hit, const Vector3D& start, const Vector3D& end, const Vector3D& origin)
+	{
+		Note(hit, start, end, HALF_WIDTH, origin);
+	}
+
+	void Update(const Vector3D& origin, bool onGround, float top)
+	{
+		if (!Finite(origin))
+			return;
+
+		if (onGround || !HaveGround)
+		{
+			HeadZ = origin.z + top;
+			GroundZ = origin.z;
+			GroundAt = origin;
+			HaveGround = true;
+		}
+
+		const ULONGLONG now = GetTickCount64();
+		for (size_t i = 0; i < Walls.size();)
+		{
+			if (now - Walls[i].Seen > WALL_LIFE)
+			{
+				Walls.erase(Walls.begin() + i);
+				++WallsVersion;
+			}
+			else
+				++i;
+		}
+
+		// 32 directions, at the middle, the head and where a jump brings it: overhanging walls begin there
+		const Vector3D boxMin(-2.f, -2.f, -2.f), boxMax(2.f, 2.f, 2.f);
+		const float heights[4] = { 40.f, 80.f, 112.f, 150.f };
+		for (float height : heights)
+		{
+			const float angle = static_cast<float>(ScanStep % 32) * 11.25f * DEG_TO_RAD;
+			const Vector3D start(origin.x, origin.y, origin.z + height);
+			const float far_ = (std::max)(SCAN_REACH, Distance());
+			const Vector3D end(start.x + cosf(angle) * far_, start.y + sinf(angle) * far_, start.z);
+
+			CGameTrace trace{};
+			TraceHull("head surf walls", start, end, boxMin, boxMax, trace);
+			Note(trace, start, end, 2.f, origin);
+		}
+		++ScanStep;
+
+		TestLips(origin);
+
+		if (Variables::Misc::HeadSurfLines && (Building.Active || now - LinesTime > 100) && BuildLines(origin, top < 63.f))
+			LinesTime = now;
+	}
+
+	void Find(float normalX, float normalY, double face, const Vector3D& origin, float top, std::vector<Rail>& rails)
+	{
+		rails.clear();
+		const bool ducked = top < 63.f;
+
+		for (const Wall& wall : Walls)
+		{
+			if (wall.Normal.x * normalX + wall.Normal.y * normalY < 0.9995f || std::fabs(wall.Face - face) > 0.1)
+				continue;
+
+			for (const Lip& lip : wall.Lips)
+			{
+				Rail rail;
+				rail.pLip = &lip;
+				rail.Inside = static_cast<double>(origin.z) + top - lip.A.z;
+				rail.Position = (static_cast<double>(origin.x) - lip.A.x) * lip.Dir.x + (static_cast<double>(origin.y) - lip.A.y) * lip.Dir.y + ContactAlong(lip);
+
+				// the hull overlaps it
+				if (rail.Inside < -64.0 || rail.Inside > 72.0 || rail.Position < -HALF_WIDTH || rail.Position > lip.Length + HALF_WIDTH)
+					continue;
+
+				const int piece = std::clamp(static_cast<int>(rail.Position / PIECE), 0, (std::max)(lip.Pieces - 1, 0));
+				if (lip.States(ducked)[piece] == Blocked)
+					continue;
+
+				rails.push_back(rail);
+			}
+		}
+
+		std::sort(rails.begin(), rails.end(), [](const Rail& a, const Rail& b) { return a.Inside < b.Inside; });
+	}
+
+	void Near(const Vector3D& origin, float top, std::vector<Side>& sides)
+	{
+		sides.clear();
+		const bool ducked = top < 63.f;
+
+		for (const Wall& wall : Walls)
+		{
+			const double support = (std::fabs(static_cast<double>(wall.Normal.x)) + std::fabs(static_cast<double>(wall.Normal.y))) * HALF_WIDTH;
+			const double gap = static_cast<double>(wall.Normal.x) * origin.x + static_cast<double>(wall.Normal.y) * origin.y - wall.Face - support;
+			if (gap < 0.0003 || gap > 0.25)
+				continue;
+
+			for (const Lip& lip : wall.Lips)
+			{
+				const double inside = static_cast<double>(origin.z) + top - lip.A.z;
+				if (inside < -0.03 || inside > 6.0)
+					continue;
+
+				const double position = (static_cast<double>(origin.x) - lip.A.x) * lip.Dir.x + (static_cast<double>(origin.y) - lip.A.y) * lip.Dir.y + ContactAlong(lip);
+				if (position < -2.0 || position > lip.Length + 2.0)
+					continue;
+
+				const int piece = std::clamp(static_cast<int>(position / PIECE), 0, lip.Pieces - 1);
+				if (!lip.Good(piece, ducked))
+					continue;
+
+				Side side;
+				side.NormalX = wall.Normal.x;
+				side.NormalY = wall.Normal.y;
+				side.Face = wall.Face + support;
+				sides.push_back(side);
+				break;
+			}
+		}
+	}
+
+	bool Coming(const Vector3D& origin, const Vector3D& velocity, float top, float gravity, Side& side)
+	{
+		constexpr int TICKS = 32;
+		const bool ducked = top < 63.f;
+		double best = 1e9;
+
+		for (const Wall& wall : Walls)
+		{
+			const double support = (std::fabs(static_cast<double>(wall.Normal.x)) + std::fabs(static_cast<double>(wall.Normal.y))) * HALF_WIDTH;
+			const double gap = static_cast<double>(wall.Normal.x) * origin.x + static_cast<double>(wall.Normal.y) * origin.y - wall.Face - support;
+			if (gap < -0.02 || gap > COMING_REACH)
+				continue;
+
+			for (const Lip& lip : wall.Lips)
+			{
+				if (!lip.Any(ducked))
+					continue;
+
+				double inside = static_cast<double>(origin.z) + top - lip.A.z;
+				if (inside < -64.0 || inside > 160.0)
+					continue;
+
+				double position = (static_cast<double>(origin.x) - lip.A.x) * lip.Dir.x + (static_cast<double>(origin.y) - lip.A.y) * lip.Dir.y + ContactAlong(lip);
+				const double along = static_cast<double>(velocity.x) * lip.Dir.x + static_cast<double>(velocity.y) * lip.Dir.y;
+				const double across = static_cast<double>(velocity.x) * wall.Normal.x + static_cast<double>(velocity.y) * wall.Normal.y;
+				double up = velocity.z;
+
+				for (int tick = 1; tick <= TICKS; ++tick)
+				{
+					const double before = inside;
+					up -= gravity * TICK_F;
+					inside += (up + gravity * TICK_F * 0.5) * TICK_F;
+					position += along * TICK_F;
+					if (!(before >= 0.0 && inside < 0.0))
+						continue;
+
+					// only to a place that is known to hold
+					{
+						const int piece = std::clamp(static_cast<int>(position / PIECE), 0, lip.Pieces - 1);
+						const std::vector<uint8_t>& states = lip.States(ducked);
+						bool known = false;
+						for (int k = (std::max)(piece - 2, 0); k <= (std::min)(piece + 2, lip.Pieces - 1); ++k)
+							known = known || states[k] == Carries;
+						if (!known)
+							break;
+					}
+
+					// the place it comes to, or one the player can still be slowed down or sped up to
+					const double slack = 4.0 + (std::min)(0.25 * tick * tick, 24.0);
+					double from, to;
+					lip.Range(std::clamp(position, 0.0, static_cast<double>(lip.Length)), ducked, from, to);
+					if (to > from && position > from - slack && position < to + slack)
+					{
+						// what a key brings toward the wall in that time
+						const double reach = 0.05 + (std::max)(-across * TICK_F * tick, 0.0) + (std::min)(0.36 * tick, 0.09 * tick * tick + 0.2);
+						const double cost = tick + gap * 2.0;
+						if (gap < reach && cost < best)
+						{
+							best = cost;
+							side.NormalX = wall.Normal.x;
+							side.NormalY = wall.Normal.y;
+							side.Face = wall.Face + support;
+						}
+					}
+					break;
+				}
+			}
+		}
+
+		return best < 1e8;
+	}
+
+	void Draw()
+	{
+		std::vector<Line> lines;
+		AcquireSRWLockShared(&LinesLock);
+		lines = Drawn;
+		ReleaseSRWLockShared(&LinesLock);
+
+		for (const Line& line : lines)
+		{
+			const bool simple = Variables::Misc::HeadSurfSimple;
+			Colors color = simple ? Colors(255, 255, 255, 255) : line.Ducked ? Colors(90, 170, 255, 255) : Colors(91, 214, 128, 255);
+
+			// in short pieces: one that leaves the screen does not take the rest with it
+			const Vector3D delta = Sub(line.To, line.From);
+			const float length = Length(delta);
+			if (length < 0.1f)
+				continue;
+
+			const int pieces = std::clamp(static_cast<int>(length / 16.f) + 1, 1, 64);
+			for (int i = 0; i < pieces; ++i)
+			{
+				const Vector3D a = Add(line.From, delta, static_cast<float>(i) / static_cast<float>(pieces));
+				const Vector3D b = Add(line.From, delta, static_cast<float>(i + 1) / static_cast<float>(pieces));
+				if (simple)
+					DrawPlainLine(a, b, color, 1.5f);
+				else
+					DrawWorldLine(a, b, color, 3.f);
+			}
+		}
+	}
+}

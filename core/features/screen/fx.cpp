@@ -410,19 +410,7 @@ bool n_fx::begin_frame( frame_t& frame )
 	if ( !frame.m_rtv )
 		return false;
 
-	frame.m_present = true;
 	return fill_frame( frame, g_context );
-}
-
-bool n_fx::begin_frame( frame_t& frame, ID3D11DeviceContext* context, ID3D11RenderTargetView* rtv )
-{
-	if ( !context || !rtv || !acquire( ) )
-		return false;
-
-	rtv->AddRef( );
-	frame.m_rtv     = rtv;
-	frame.m_present = false;
-	return fill_frame( frame, context );
 }
 
 void n_fx::end_frame( frame_t& frame )

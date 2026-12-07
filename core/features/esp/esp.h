@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+class C_CSPlayerPawn;
+
 namespace f_esp { BOTOX_FEATURE_MODULE_API }
 
 namespace n_esp
@@ -76,7 +78,8 @@ namespace n_esp
 		poly_outline,
 		circle,
 		circle_filled,
-		text
+		text,
+		inner_glow // p1..p2 = quad, col1 = tint, glow = shader cb ( esp.cpp k_inner_ps )
 	};
 
 	struct esp_draw_cmd_t {
@@ -94,6 +97,7 @@ namespace n_esp
 		int font_slot      = esp_font_text;
 		int text_flags     = 0; // 0 = none, 1 = dropshadow, 2 = outline
 		std::string str    = { };
+		std::vector< ImVec4 > glow = { };
 	};
 
 	ImFont* resolve_font( int font_slot );
@@ -107,7 +111,16 @@ namespace n_esp
 	void push_text( std::vector< esp_draw_cmd_t >& out, int font_slot, ImVec2 pos, const std::string& text, std::uint32_t col, std::uint32_t shadow_col = 0xFF000000u, int text_flags = 1 );
 	void push_ring_arrow( std::vector< esp_draw_cmd_t >& out, ImVec2 pos, float dir_x, float dir_y, float width, float height, std::uint32_t col );
 
-	void draw_player( const esp_player_t& player, const std::function< bool( const Vector3D&, Vector2D& ) >& w2s, std::vector< esp_draw_cmd_t >& out );
+	using w2s_fn = std::function< bool( const Vector3D&, Vector2D& ) >;
+	void draw_player( const esp_player_t& player, const w2s_fn& w2s, std::vector< esp_draw_cmd_t >& out );
+
+	// world hitbox: capsule a..b ( radius > 0 ) or box mins / maxs in frame
+	struct esp_hitbox_t {
+		Vector3D a{ }, b{ };
+		float radius = 0.f;
+		Matrix3x4_t frame{ };
+		Vector3D mins{ }, maxs{ };
+	};
 
 	// menu esp preview agent ( hidden MapPlayerPreviewPanel's C_CSGO_PreviewPlayer + its camera ), game thread snapshot
 	struct preview_agent_t {
@@ -116,10 +129,25 @@ namespace n_esp
 		Vector3D head{ }, forward{ };
 		Matrix3x4_t frame{ };
 		std::vector< esp_skeleton_edge_t > edges = { };
+		std::vector< esp_hitbox_t > hitboxes     = { };
 	};
 	bool preview_agent( preview_agent_t& out ); // false = no fresh snapshot
-	std::uint32_t preview_twin_serial( );        // bumps when an occluded twin gets paired ( panorama.cpp resyncs both anims )
-	std::uint32_t preview_paired_gen( );      // panel generation whose visible agent is paired, 0 = none ( panorama.cpp gates the twin )
+	// preview: internal glow + hitboxes ( live esp pushes these in collect_players, draw_player never does )
+	void draw_preview_extras( const esp_player_t& player, const preview_agent_t* live, const w2s_fn& w2s, std::vector< esp_draw_cmd_t >& out );
+	// preview: glow ring from the agent texture's alpha ( the panorama scene has no glow pass ), call before drawing the image itself
+	void draw_preview_glow( ImDrawList* list, void* texture, ImVec2 min, ImVec2 max, bool visible );
+
+	// esp_grenades.cpp, game thread ( on_paint ): held grenade path, live trajectories, proximity warning
+	void collect_grenades( std::vector< esp_draw_cmd_t >& out );
+	void reset_grenades( );
 	void render_commands( ImDrawList* list, const std::vector< esp_draw_cmd_t >& cmds );
+	void render_inner_glow( ImDrawList* list, const esp_draw_cmd_t& cmd ); // render thread
 	void reapply_glow( void* glow_property ); // DrawGlow hook, after original
+
+	// game bullet walk eye -> point: damage reaching target_index after going through something, 0 = blocked / clear line. hitgroup + armor not applied
+	float wall_damage( C_CSPlayerPawn* local, const Vector3D& eye, const Vector3D& point, int target_index );
+	// game hitbox set, matched by bone name ( model independent ): out[ j ] = centre of bones[ j ]'s hitbox, bit j set = found
+	std::uint32_t hitbox_centers( void* pawn, const char* const* bones, int n_bones, Vector3D* out );
+	// every hitbox of the game set as a world capsule ( a, b, radius )
+	bool hitbox_capsules( void* pawn, std::vector< esp_hitbox_t >& out );
 }
