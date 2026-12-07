@@ -1888,6 +1888,12 @@ namespace
         if(out.ProgressLost&&!out.EndpointBraking){
             const bool rescued=pRail&&InBudget(search)&&RescueRail(search,rail,*pRail,1,plan,cut,result);
             if(!rescued){
+                static constexpr const char* KINDS[]={"none","creep","catch","hold"};
+                const double before=in.AlongX*in.Velocity.x+in.AlongY*in.Velocity.y,after=in.AlongX*result.Velocity.x+in.AlongY*result.Velocity.y;
+                MESSAGE_INFO("[headsurf] progress guard: %s, along %.2f -> %.2f (floor %.2f), closing %.2f, gap %.5f, inside %.4f -> %.4f, move %.3f %.3f%s, %d tries %d caught, view yaw %.1f, travel yaw %.1f, lip %.1f of %.1f..%.1f",
+                    KINDS[int(out.What)&3],before,after,before-(std::max)(.5,std::fabs(before)*.01),-(in.NormalX*in.Velocity.x+in.NormalY*in.Velocity.y),best.Gap,
+                    pRail?pRail->Inside:0.,out.InsideAfter,out.Move.X,out.Move.Y,out.Move.Push?" push":"",out.Tries,out.Catches,Pre.ViewAngles.y,
+                    std::atan2(search.Velocity.y,search.Velocity.x)*57.29578f,pRail?pRail->Position:0.,pRail?pRail->From:0.,pRail?pRail->To:0.);
                 head_audit::selected(plan,cut,result,"No safe forward continuation; input released");
                 EndRun("native rail result would brake/reverse away from an endpoint");return true;
             }

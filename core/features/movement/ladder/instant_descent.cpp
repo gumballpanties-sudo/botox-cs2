@@ -75,7 +75,7 @@ namespace MovementInternal
 
 	bool InstantDescent(CUserCmd* pCommand, const PreState& pre)
 	{
-		if (!GET_VARIABLE(g_variables.m_mv_instant_descent, bool) || pre.OnGround || (pre.Buttons & (IN_JUMP | IN_ATTACK | IN_SECOND_ATTACK | IN_DUCK)))
+		if (!GET_VARIABLE(g_variables.m_mv_instant_descent, bool) || !BindActive(g_variables.m_mv_instant_descent_key) || pre.OnGround || (pre.Buttons & (IN_JUMP | IN_ATTACK | IN_SECOND_ATTACK | IN_DUCK)))
 			return false;
 
 		CBaseUserCmdPB* pBase = pCommand->CSGOUserCmd.BaseUserCmd;

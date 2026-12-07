@@ -190,6 +190,15 @@ void n_menu::impl_t::tab_movement( )
 			}
 
 			ImGui::Checkbox( "instant descent", &GET_VARIABLE( g_variables.m_mv_instant_descent, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_instant_descent, bool ) ) {
+				ImGui::OptionPopup(
+					"instant descent settings",
+					[ & ]( ) {
+						ImGui::Label( "instant descent keybind" );
+						ImGui::Keybind( "instant descent key", &GET_VARIABLE( g_variables.m_mv_instant_descent_key, key_bind_t ) );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
 
 			ImGui::Checkbox( "slow walk", &GET_VARIABLE( g_variables.m_mv_slow_walk, bool ) );
 			if ( GET_VARIABLE( g_variables.m_mv_slow_walk, bool ) ) {

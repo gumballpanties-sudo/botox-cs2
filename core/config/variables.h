@@ -984,6 +984,7 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_ladder_glide, false );
 		ADD_VARIABLE( key_bind_t, m_mv_ladder_glide_key, key_bind_t( 0, 0 ) );
 		ADD_VARIABLE( bool, m_mv_instant_descent, false );
+		ADD_VARIABLE( key_bind_t, m_mv_instant_descent_key, key_bind_t( 0, 1 ) );
 		ADD_VARIABLE( bool, m_mv_snap_tap, false );
 		ADD_VARIABLE( bool, m_mv_null_strafes, false );
 		ADD_VARIABLE( bool, m_mv_legit_strafe, false );

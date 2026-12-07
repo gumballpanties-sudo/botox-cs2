@@ -79,20 +79,29 @@ namespace
 	using find_hud_fn   = std::uint8_t*( __fastcall* )( const char* );
 	using chat_print_fn = void( __fastcall* )( void*, const char*, int, std::uint8_t* );
 
-	void chat_print( const std::string& html, const std::string& plain )
+	find_hud_fn find_hud      = nullptr;
+	chat_print_fn chat_fn     = nullptr;
+	std::once_flag chat_once;
+
+	/* two client.dll scans = ~34 ms: done in setup, never in the cmd of the first trick ( hs ride lost to it, log 12-07 17:13 ) */
+	void chat_resolve( )
 	{
-		static find_hud_fn find   = nullptr;
-		static chat_print_fn print = nullptr;
-		static bool resolved       = false;
-		if ( !resolved ) {
-			resolved = true;
+		std::call_once( chat_once, [ ] {
+			find_hud_fn& find   = find_hud;
+			chat_print_fn& print = chat_fn;
 			find     = reinterpret_cast< find_hud_fn >(
                 Utils::Memory::SignatureScan( "client.dll", "40 53 48 83 EC 20 48 8B 05 ? ? ? ? 48 8B D9 48 85 C0 74 ? 48 89 5C 24 38" ) );
 			print = reinterpret_cast< chat_print_fn >( Utils::Memory::SignatureScan(
 				"client.dll", "48 89 5C 24 10 48 89 74 24 18 48 89 7C 24 20 55 41 56 41 57 48 8D AC 24 A0 F0 FF FF B8 60 10 00 00" ) );
 			MESSAGE_INFO( "[f_indicators] chat find hud %p print %p", reinterpret_cast< void* >( find ), reinterpret_cast< void* >( print ) );
-		}
+		} );
+	}
 
+	void chat_print( const std::string& html, const std::string& plain )
+	{
+		chat_resolve( );
+		const find_hud_fn find   = find_hud;
+		const chat_print_fn print = chat_fn;
 		std::uint8_t* const element = find ? find( "CCSGO_HudVoiceStatus" ) : nullptr;
 		if ( !element || !print ) {
 			MESSAGE_INFO( "[f_indicators] chat %s", plain.c_str( ) );
@@ -733,7 +742,7 @@ void n_indicators::dbg( const char* fmt, ... )
 	MESSAGE_INFO( "[f_indicators] %s", buffer );
 }
 
-void f_indicators::setup( ) { }
+void f_indicators::setup( ) { chat_resolve( ); }
 
 void f_indicators::shutdown( )
 {
