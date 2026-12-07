@@ -2,10 +2,52 @@
 
 #include "../../lua/lua.h"
 #include "../../../valve/structs/c_user_cmd.h"
+#include "../../../valve/structs/structs.h"
 #include "../../features/movement/movement.h"
 #include "../../features/aimbot/grenade_aim.h"
 #include "../../features/aimbot/aimbot.h"
 #include <chrono>
+
+namespace {
+void FixCmdButtons(CUserCmd* pCmd, bool shouldCorrect)
+{
+	if (!pCmd || !pCmd->Base() || !Prediction::Pre.Valid || !Prediction::Post.Valid)
+		return;
+
+	if (!(Prediction::Post.Flags & FL_ONGROUND) && !(Prediction::Pre.Flags & FL_ONGROUND) && shouldCorrect)
+		return;
+
+	CBaseUserCmdPB* pBase = pCmd->Base();
+	if (pBase->ForwardMove > 0.0f)
+	{
+		pCmd->ButtonState.Value |= IN_FORWARD;
+		pCmd->ButtonState.ValueChanged &= ~IN_FORWARD;
+		pCmd->ButtonState.ValueScroll &= ~IN_FORWARD;
+	}
+	else if (pBase->ForwardMove < 0.0f)
+	{
+		pCmd->ButtonState.Value |= IN_BACK;
+		pCmd->ButtonState.ValueChanged &= ~IN_BACK;
+		pCmd->ButtonState.ValueScroll &= ~IN_BACK;
+	}
+
+	// CS2 CBaseUserCmdPB::SideMove (+0x5C, protobuf leftmove): + is IN_MOVELEFT, - is IN_MOVERIGHT
+	if (pBase->SideMove > 0.0f)
+	{
+		pCmd->ButtonState.Value |= IN_MOVELEFT;
+		pCmd->ButtonState.ValueChanged &= ~IN_MOVELEFT;
+		pCmd->ButtonState.ValueScroll &= ~IN_MOVELEFT;
+	}
+	else if (pBase->SideMove < 0.0f)
+	{
+		pCmd->ButtonState.Value |= IN_MOVERIGHT;
+		pCmd->ButtonState.ValueChanged &= ~IN_MOVERIGHT;
+		pCmd->ButtonState.ValueScroll &= ~IN_MOVERIGHT;
+	}
+
+	pCmd->SyncButtonsPB();
+}
+} // namespace
 
 // CCSGOInput vtable[5]; the cmd is final once the original returns (buttons already copied into the pb)
 void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
@@ -25,6 +67,8 @@ void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 	if (!pUserCmd || !pUserCmd->Base())
 		return;
 
+	Prediction::RestoreBeforeMove(pUserCmd);
+
 	g_lua.on_create_move(reinterpret_cast<c_user_cmd*>(pUserCmd), nullptr, true);
 
 	Features::OnCreateMove(pUserCmd);
@@ -35,6 +79,7 @@ void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 	n_nospread::solve(pUserCmd);
 
 	Prediction::Run(pUserCmd);
+	FixCmdButtons(pUserCmd, true);
 	// after the predict: post-move eye for the throw, and the last view writer before the cmd goes out
 	n_grenade_aim::aim(pUserCmd);
 	Prediction::NetTick(pUserCmd, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
@@ -43,4 +88,6 @@ void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 
 	// what the cmd carries as it goes out, after every module and lua: where the next tick starts
 	Movement::NoteSent(pUserCmd);
+
+	Prediction::RestoreAfterMove();
 }

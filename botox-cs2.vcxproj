@@ -190,6 +190,12 @@
     <ClCompile Include="core\features\movement\texturebug\texturebug_entry.cpp" />
     <ClCompile Include="core\features\movement\texturebug\texturebug_host.cpp" />
     <ClCompile Include="core\features\movement\texturebug\texturebug_route.cpp" />
+    <ClCompile Include="core\features\movement\wall_surf.cpp" />
+    <ClCompile Include="core\features\movement\wall_rows.cpp" />
+    <ClCompile Include="core\features\movement\velocity_movement.cpp" />
+    <ClCompile Include="core\features\movement\solace_common.cpp" />
+    <ClCompile Include="core\features\movement\solace_plan.cpp" />
+    <ClCompile Include="core\features\movement\solace_vars.cpp" />
     <ClCompile Include="core\features\oldhuds\cod4.cpp" />
     <ClCompile Include="core\features\oldhuds\gta.cpp" />
     <ClCompile Include="core\features\oldhuds\oldhuds.cpp" />
@@ -399,6 +405,12 @@
     <ClInclude Include="core\features\movement\texturebug\rise_acquisition.h" />
     <ClInclude Include="core\features\movement\texturebug\texturebug.h" />
     <ClInclude Include="core\features\movement\texturebug\texturebug_host.h" />
+    <ClInclude Include="core\features\movement\wall_surf.h" />
+    <ClInclude Include="core\features\movement\wall_rows.h" />
+    <ClInclude Include="core\features\movement\velocity_movement.h" />
+    <ClInclude Include="core\features\movement\solace_common.h" />
+    <ClInclude Include="core\features\movement\solace_plan.h" />
+    <ClInclude Include="core\features\movement\solace_vars.h" />
     <ClInclude Include="core\features\oldhuds\air_wings_mesh.h" />
     <ClInclude Include="core\features\oldhuds\cod4_data.h" />
     <ClInclude Include="core\features\oldhuds\cod4_expr.h" />

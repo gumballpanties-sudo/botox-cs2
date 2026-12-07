@@ -1403,66 +1403,50 @@ void n_menu::impl_t::tab_aimbot( )
 
 		ImGui::Checkbox( "silent aim", &GET_VARIABLE( g_variables.m_aimbot_silent, bool ) );
 		ImGui::SliderFloat( "silent aim step", &GET_VARIABLE( g_variables.m_aimbot_silent_step, float ), 0.f, 90.f, "%.0f deg" );
-
 		ImGui::Checkbox( "no target switching", &GET_VARIABLE( g_variables.m_aimbot_no_switch, bool ) );
-		ImGui::SliderFloat( "switch delay after kill", &GET_VARIABLE( g_variables.m_aimbot_switch_delay, float ), 0.f, 1.f, "%.2f s",
-		                    ImGuiSliderFlags_AlwaysClamp );
-
+		ImGui::SliderFloat( "switch delay after kill", &GET_VARIABLE( g_variables.m_aimbot_switch_delay, float ), 0.f, 1.f, "%.2f s", ImGuiSliderFlags_AlwaysClamp );
 		ImGui::Checkbox( "target team", &GET_VARIABLE( g_variables.m_aimbot_teammates, bool ) );
 		ImGui::Checkbox( "scale fov with scope", &GET_VARIABLE( g_variables.m_aimbot_scope_fov_scale, bool ) );
 
-		/* slot 0 = general, 1.. = aim_class ( aimbot.cpp ) + 1 */
 		auto& selected = GET_VARIABLE( g_variables.m_aimbot_weapon_settings, int );
-		selected       = ImClamp( selected, 0, 7 );
+		selected = ImClamp( selected, 0, 7 );
 		ImGui::Combo( "weapon settings", &selected, "general\0pistols\0heavy pistols\0rifles\0smg\0sniper\0scout\0heavy\0" );
-
 		static const char* const names[ 8 ] = { "general", "pistol", "heavy pistol", "rifle", "smg", "sniper", "scout", "heavy" };
-		const char* const name              = names[ selected ];
-		const int cls                       = selected - 1;
+		const char* const name = names[ selected ];
+		const int cls = selected - 1;
 		char label[ 64 ];
-
 		if ( cls >= 0 ) {
 			auto& overrides = GET_VARIABLE( g_variables.m_aimbot_class_override, std::vector< bool > );
-			bool own        = overrides[ cls ];
+			bool own = overrides[ cls ];
 			std::snprintf( label, sizeof( label ), "override general##%s", name );
-			if ( ImGui::Checkbox( label, &own ) )
-				overrides[ cls ] = own;
+			if ( ImGui::Checkbox( label, &own ) ) overrides[ cls ] = own;
 		}
-
-		float& fov    = cls < 0 ? GET_VARIABLE( g_variables.m_aimbot_fov, float ) : GET_VARIABLE( g_variables.m_aimbot_class_fov, std::vector< float > )[ cls ];
+		float& fov = cls < 0 ? GET_VARIABLE( g_variables.m_aimbot_fov, float ) : GET_VARIABLE( g_variables.m_aimbot_class_fov, std::vector< float > )[ cls ];
 		float& smooth = cls < 0 ? GET_VARIABLE( g_variables.m_aimbot_smooth, float ) : GET_VARIABLE( g_variables.m_aimbot_class_smooth, std::vector< float > )[ cls ];
-		float& rcs    = cls < 0 ? GET_VARIABLE( g_variables.m_aimbot_general_rcs, float ) : GET_VARIABLE( g_variables.m_aimbot_class_rcs, std::vector< float > )[ cls ];
-
+		float& rcs = cls < 0 ? GET_VARIABLE( g_variables.m_aimbot_general_rcs, float ) : GET_VARIABLE( g_variables.m_aimbot_class_rcs, std::vector< float > )[ cls ];
 		std::snprintf( label, sizeof( label ), "%s fov", name );
 		ImGui::SliderFloat( label, &fov, 0.f, 180.f, "%.0f" );
-		/* silent ignores smooth ( aimbot.cpp ) */
 		if ( !GET_VARIABLE( g_variables.m_aimbot_silent, bool ) ) {
 			std::snprintf( label, sizeof( label ), "%s smoothness", name );
 			ImGui::SliderFloat( label, &smooth, 1.f, 30.f, "%.0f" );
 		}
 		std::snprintf( label, sizeof( label ), "%s rcs", name );
 		ImGui::SliderFloat( label, &rcs, 0.f, 100.f, "%.0f" );
-		/* auto shoot waits for this share of the spread cone on the target, 0 = off; skipped while seed nospread is live */
 		float& hitchance = cls < 0 ? GET_VARIABLE( g_variables.m_aimbot_hitchance, float ) : GET_VARIABLE( g_variables.m_aimbot_class_hitchance, std::vector< float > )[ cls ];
 		std::snprintf( label, sizeof( label ), "%s hit chance", name );
 		ImGui::SliderFloat( label, &hitchance, 0.f, 100.f, "%.0f%%" );
-
 		const std::vector< const char* > hitbox_labels = { "head", "neck", "chest", "stomach", "pelvis", "arms", "legs" };
 		auto& all = GET_VARIABLE( cls < 0 ? g_variables.m_aimbot_hitboxes : g_variables.m_aimbot_class_hitboxes, std::vector< bool > );
 		const std::size_t first = cls < 0 ? 0 : static_cast< std::size_t >( cls ) * 7;
 		std::vector< bool > hitboxes( all.begin( ) + first, all.begin( ) + first + 7 );
 		std::snprintf( label, sizeof( label ), "hitboxes##%s", name );
-		if ( ImGui::MultiCombo( label, hitboxes, hitbox_labels, 7 ) )
-			std::copy( hitboxes.begin( ), hitboxes.end( ), all.begin( ) + first );
-
+		if ( ImGui::MultiCombo( label, hitboxes, hitbox_labels, 7 ) ) std::copy( hitboxes.begin( ), hitboxes.end( ), all.begin( ) + first );
 		std::snprintf( label, sizeof( label ), "bodyshot if lethal##%s", name );
-		if ( cls < 0 )
-			ImGui::Checkbox( label, &GET_VARIABLE( g_variables.m_aimbot_lethal_body, bool ) );
+		if ( cls < 0 ) ImGui::Checkbox( label, &GET_VARIABLE( g_variables.m_aimbot_lethal_body, bool ) );
 		else {
 			auto& lethal = GET_VARIABLE( g_variables.m_aimbot_class_lethal_body, std::vector< bool > );
-			bool value   = lethal[ cls ];
-			if ( ImGui::Checkbox( label, &value ) )
-				lethal[ cls ] = value;
+			bool value = lethal[ cls ];
+			if ( ImGui::Checkbox( label, &value ) ) lethal[ cls ] = value;
 		}
 	}
 	menu_group_end( );
@@ -1472,17 +1456,16 @@ void n_menu::impl_t::tab_aimbot( )
 		ImGui::SliderFloat( "rcs pitch", &GET_VARIABLE( g_variables.m_aimbot_rcs_pitch, float ), 0.f, 100.f, "%.0f%%" );
 		ImGui::SliderFloat( "rcs yaw", &GET_VARIABLE( g_variables.m_aimbot_rcs_yaw, float ), 0.f, 100.f, "%.0f%%" );
 		ImGui::Checkbox( "rcs only with aimbot", &GET_VARIABLE( g_variables.m_aimbot_rcs_only_with_aimbot, bool ) );
-
 		ImGui::Checkbox( "visibility check", &GET_VARIABLE( g_variables.m_aimbot_vis_check, bool ) );
 		ImGui::Checkbox( "autowall", &GET_VARIABLE( g_variables.m_aimbot_autowall, bool ) );
-		if ( GET_VARIABLE( g_variables.m_aimbot_autowall, bool ) ) {
-			ImGui::OptionPopup(
-				"autowall settings", [ & ]( ) { ImGui::SliderInt( "min damage", &GET_VARIABLE( g_variables.m_aimbot_min_damage, int ), 1, 100 ); },
-				ImVec2( 220.f, -1.f ) );
-		}
+		if ( GET_VARIABLE( g_variables.m_aimbot_autowall, bool ) )
+			ImGui::OptionPopup( "autowall settings", [ & ]( ) { ImGui::SliderInt( "min damage", &GET_VARIABLE( g_variables.m_aimbot_min_damage, int ), 1, 100 ); }, ImVec2( 220.f, -1.f ) );
 		ImGui::Checkbox( "nospread (seed)", &GET_VARIABLE( g_variables.m_aimbot_nospread, bool ) );
 		ImGui::Checkbox( "auto shoot", &GET_VARIABLE( g_variables.m_aimbot_autoshoot, bool ) );
+		ImGui::Checkbox( "auto stop", &GET_VARIABLE( g_variables.m_aimbot_autostop, bool ) );
 		ImGui::Checkbox( "auto scope", &GET_VARIABLE( g_variables.m_aimbot_autoscope, bool ) );
+		ImGui::Checkbox( "ignore flash", &GET_VARIABLE( g_variables.m_aimbot_ignore_flash, bool ) );
+		ImGui::SliderInt( "switch delay", &GET_VARIABLE( g_variables.m_aimbot_target_delay_ms, int ), 0, 500, "%d ms" );
 		ImGui::Checkbox( "draw fov", &GET_VARIABLE( g_variables.m_aimbot_draw_fov, bool ) );
 		if ( GET_VARIABLE( g_variables.m_aimbot_draw_fov, bool ) ) {
 			ImGui::SameLine( );
@@ -1490,10 +1473,32 @@ void n_menu::impl_t::tab_aimbot( )
 		}
 	}
 	menu_group_end( );
+	menu_columns_next( );
+	if ( menu_group_begin( "humanizer & rcs" ) ) {
+		ImGui::Combo( "smooth mode##aimbot", &GET_VARIABLE( g_variables.m_aimbot_smooth_mode, int ), "linear\0random curve\0sine ease\0instant\0humanizer\0" );
+		if ( GET_VARIABLE( g_variables.m_aimbot_smooth_mode, int ) != 3 )
+			ImGui::SliderFloat( "smooth##aimbot", &GET_VARIABLE( g_variables.m_aimbot_smooth, float ), 1.f, 30.f, "%.1f" );
+		if ( GET_VARIABLE( g_variables.m_aimbot_smooth_mode, int ) == 4 ) {
+			ImGui::SliderFloat( "stiffness##humanize", &GET_VARIABLE( g_variables.m_aimbot_humanize_stiffness, float ), 5.f, 100.f, "%.0f" );
+			ImGui::SliderFloat( "damping##humanize", &GET_VARIABLE( g_variables.m_aimbot_humanize_damping, float ), 20.f, 150.f, "%.0f" );
+			ImGui::SliderFloat( "curve##humanize", &GET_VARIABLE( g_variables.m_aimbot_humanize_curve, float ), 0.f, 100.f, "%.0f%%" );
+			ImGui::Checkbox( "micro-tremor", &GET_VARIABLE( g_variables.m_aimbot_humanize_tremor, bool ) );
+		}
+		ImGui::Checkbox( "recoil control (rcs)", &GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) );
+		if ( GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) ) {
+			ImGui::SliderFloat( "rcs scale", &GET_VARIABLE( g_variables.m_aimbot_rcs_scale, float ), 0.f, 2.f, "%.2f" );
+			ImGui::Checkbox( "standalone rcs", &GET_VARIABLE( g_variables.m_aimbot_rcs_standalone, bool ) );
+			ImGui::SliderInt( "rcs start shot", &GET_VARIABLE( g_variables.m_aimbot_rcs_start, int ), 1, 5, "%d" );
+		}
+	}
+	menu_group_end( );
 	if ( menu_group_begin( "triggerbot" ) ) {
 		ImGui::Checkbox( "enable triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_enable, bool ) );
 		ImGui::Keybind( "triggerbot key", &GET_VARIABLE( g_variables.m_triggerbot_key, key_bind_t ) );
 		ImGui::SliderInt( "delay##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_delay_ms, int ), 0, 500, "%d ms" );
+		ImGui::SliderFloat( "hitchance##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_hitchance, float ), 0.f, 100.f, "%.0f%%" );
+		ImGui::Checkbox( "autowall##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_autowall, bool ) );
+		ImGui::SliderInt( "min damage##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_min_damage, int ), 1, 100, "%d" );
 		ImGui::Checkbox( "target teammates##triggerbot", &GET_VARIABLE( g_variables.m_triggerbot_teammates, bool ) );
 	}
 	menu_group_end( );

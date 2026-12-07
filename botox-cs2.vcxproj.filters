@@ -531,6 +531,9 @@
     <ClCompile Include="core\features\movement\texturebug\texturebug_route.cpp">
       <Filter>core\features\movement\texturebug</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\movement\wall_surf.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\oldhuds\cod4.cpp">
       <Filter>core\features\oldhuds</Filter>
     </ClCompile>
@@ -1034,6 +1037,9 @@
     </ClInclude>
     <ClInclude Include="core\features\movement\texturebug\texturebug_host.h">
       <Filter>core\features\movement\texturebug</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\wall_surf.h">
+      <Filter>core\features\movement</Filter>
     </ClInclude>
     <ClInclude Include="core\features\oldhuds\air_wings_mesh.h">
       <Filter>core\features\oldhuds</Filter>

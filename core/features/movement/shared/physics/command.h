@@ -6,6 +6,8 @@
 #include <bit>
 namespace movement::shared
 {
+physics::CmdIn_t transition_command(const physics::State_t &state,const physics::CmdIn_t &original,
+    float yaw,float target_forward,float target_left,std::uint64_t desired);
 physics::CmdIn_t release_command(const physics::State_t &,const physics::CmdIn_t &);
 // a subtick step: protobuf has-bits 1 button, 2 pressed, 4 when, 8 forward, 16 left, 32 pitch, 64 yaw.
 struct Step

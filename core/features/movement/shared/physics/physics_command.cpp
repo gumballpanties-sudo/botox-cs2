@@ -2,7 +2,7 @@
 #include <cmath>
 namespace movement::shared {
 constexpr std::uint64_t owned=0x61c;
-static physics::CmdIn_t transition_command(const physics::State_t &state,const physics::CmdIn_t &original,
+physics::CmdIn_t transition_command(const physics::State_t &state,const physics::CmdIn_t &original,
     float yaw,float target_forward,float target_left,std::uint64_t desired)
 {
     physics::CmdIn_t cmd{};

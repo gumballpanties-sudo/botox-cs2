@@ -38,6 +38,7 @@ namespace
 			{ g_variables.m_hit_sound_type, g_variables.m_hit_sound_volume, g_variables.m_hit_sound_custom, 1 },
 			{ g_variables.m_mv_head_surf_sound, g_variables.m_mv_head_surf_sound_volume, g_variables.m_mv_head_surf_sound_file, 0 },
 			{ g_variables.m_mv_edge_skip_sound, g_variables.m_mv_edge_skip_sound_volume, g_variables.m_mv_edge_skip_sound_file, 0 },
+			{ g_variables.m_mv_leg_surf_sound, g_variables.m_mv_leg_surf_sound_volume, g_variables.m_mv_leg_surf_sound_file, 0 },
 		};
 		return vars[trick];
 	}
