@@ -646,11 +646,10 @@ namespace
 
         const int endpointSide=in.PreserveProgress&&std::fabs(rail.Dir.z)<LEVEL?int(LevelSide(in,rail)):0;
         // A correction away from the starting boundary can point WITH travel.
-        // Only opposing travel is endpoint braking; otherwise keep the normal
-        // progress safeguard and do not disable ordinary inward alignment.
+        // Only opposing travel is endpoint braking; when AllowEndBrake is off, keep forward
+        // protection active instead of aborting the entire surf several ticks before a segment seam.
         const bool endpointBrake=endpointSide*Along(in,in.Velocity)<-.5;
         out.EndpointBraking=endpointBrake&&in.AllowEndBrake;
-        if(endpointBrake&&!in.AllowEndBrake){out.EndpointStop=true;return true;}
         const bool protect=in.PreserveProgress&&!out.EndpointBraking;
         const auto preserves=[&](const Outcome& o){return !protect||head_policy::progress(Along(in,in.Velocity),Along(in,o.Velocity));};
 		// the holds first: three moves
@@ -1119,7 +1118,7 @@ namespace EdgePolicy
             const int side=int(LevelSide(in,in.Rails[near]));
             const bool braking=side*Along(in,in.Velocity)<-.5;
             out.EndpointBraking=braking&&in.AllowEndBrake;
-            if(braking&&!in.AllowEndBrake){out.EndpointStop=true;return out;}}
+        }
 
 		if (in.Gap >= WINDOW)
 		{

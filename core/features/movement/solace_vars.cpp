@@ -72,11 +72,26 @@ void SolaceVars::Sync( )
 
 	HeadSurf = On( g_variables.m_mv_head_surf );
 	Bind( HeadSurfKey, g_variables.m_mv_head_surf_key );
+	HeadSurfMode        = std::clamp( GET_VARIABLE( g_variables.m_mv_head_surf_mode, int ), 0, 1 );
+	HeadSurfDuckPose    = On( g_variables.m_mv_head_surf_duck_pose );
+	HeadSurfAccel       = On( g_variables.m_mv_head_surf_accel );
+	HeadSurfAssist      = On( g_variables.m_mv_head_surf_assist );
+	HeadSurfAssistFov   = Flt( g_variables.m_mv_head_surf_assist_fov, 1.f, 180.f );
+	HeadSurfAssistTicks = Int( g_variables.m_mv_head_surf_assist_ticks, 0, 64 );
 	HeadSurfVisualise = On( g_variables.m_mv_head_surf_visualise );
 	HeadSurfLines     = On( g_variables.m_mv_head_surf_lines );
 	HeadSurfSimple    = On( g_variables.m_mv_head_surf_simple );
 	HeadSurfDistance  = Int( g_variables.m_mv_head_surf_distance, 100, 2000 );
 	HeadSurfReverseBrake = On( g_variables.m_mv_head_surf_reverse_brake );
+
+	LegSurf = On( g_variables.m_mv_leg_surf );
+	Bind( LegSurfKey, g_variables.m_mv_leg_surf_key );
+	LegSurfDuckPose    = On( g_variables.m_mv_leg_surf_duck_pose );
+	LegSurfAccel       = On( g_variables.m_mv_leg_surf_accel );
+	LegSurfAssist      = On( g_variables.m_mv_leg_surf_assist );
+	LegSurfAssistFov   = Flt( g_variables.m_mv_leg_surf_assist_fov, 1.f, 180.f );
+	LegSurfAssistTicks = Int( g_variables.m_mv_leg_surf_assist_ticks, 0, 64 );
+	LegSurfVisualise   = On( g_variables.m_mv_leg_surf_visualise );
 	MoriAs::Type = std::clamp( GET_VARIABLE( g_variables.m_mv_air_strafe_type, int ), 0, 1 );
 
 	MoriAs::Enabled         = On( g_variables.m_mv_air_stuck );

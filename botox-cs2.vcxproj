@@ -177,6 +177,7 @@
     <ClCompile Include="core\features\movement\velocity_trial.cpp" />
     <ClCompile Include="core\features\movement\wall_edges.cpp" />
     <ClCompile Include="core\features\movement\wall_rows.cpp" />
+    <ClCompile Include="core\features\movement\wall_surf.cpp" />
     <ClCompile Include="core\features\oldhuds\cod4.cpp" />
     <ClCompile Include="core\features\oldhuds\gta.cpp" />
     <ClCompile Include="core\features\oldhuds\oldhuds.cpp" />
@@ -410,6 +411,7 @@
     <ClInclude Include="core\features\movement\velocity_movement.h" />
     <ClInclude Include="core\features\movement\wall_edges.h" />
     <ClInclude Include="core\features\movement\wall_rows.h" />
+    <ClInclude Include="core\features\movement\wall_surf.h" />
     <ClInclude Include="core\features\oldhuds\air_wings_mesh.h" />
     <ClInclude Include="core\features\oldhuds\cod4_data.h" />
     <ClInclude Include="core\features\oldhuds\cod4_expr.h" />

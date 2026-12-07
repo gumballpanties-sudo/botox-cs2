@@ -378,7 +378,8 @@ namespace MovementInternal
 			(Variables::Misc::JumpBug && Variables::Misc::JumpBugKey.IsActive()) || Variables::Misc::EdgeBug ||
 			(Variables::Misc::PixelSurf && Variables::Misc::PixelSurfKey.IsActive()) || (Variables::Misc::RiseBug && Variables::Misc::RiseBugKey.IsActive()) ||
 			(Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive()) || (Variables::Misc::PixelSurfRecode && Variables::Misc::PixelSurfRecodeKey.IsActive()) ||
-			(Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive()) || (Variables::Misc::NoLand && Variables::Misc::NoLandKey.IsActive()) || VelocityWanted() ||
+			(Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive()) || (Variables::Misc::LegSurf && Variables::Misc::LegSurfKey.IsActive()) ||
+			(Variables::Misc::NoLand && Variables::Misc::NoLandKey.IsActive()) || VelocityWanted() ||
 			(MoriAs::Enabled && MoriAs::Key.IsActive()) || MoriFr::Enabled;
 	}
 

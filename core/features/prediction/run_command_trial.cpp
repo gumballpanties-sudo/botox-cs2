@@ -496,6 +496,7 @@ namespace
 		snapshot.Save(command + 0x88, 1);
 		snapshot.Save(command + 0x8c, 4);
 		snapshot.Save(command + 0x90, 4);
+		snapshot.Save(command + 0x94, 4);
 	}
 
 	template <typename T>
@@ -996,6 +997,13 @@ namespace
 			if (pFirstTime)
 				*pFirstTime = 0;
 
+			// Ensure engine movement services never treat a queued `before` command or re-entered cmd as already predicted
+			// or repredict-only (client.dll 1.42.0.1: +0x8C = m_bHasBeenPredicted, +0x94 == 3 skips movement in helpers.RunCommand).
+			At<uint8_t>(reinterpret_cast<uintptr_t>(pCurrent), 0x88) = 0;
+			At<uint8_t>(reinterpret_cast<uintptr_t>(pCurrent), 0x8c) = 0;
+			if (At<int32_t>(reinterpret_cast<uintptr_t>(pCurrent), 0x94) == 3)
+				At<int32_t>(reinterpret_cast<uintptr_t>(pCurrent), 0x94) = 1;
+
 			At<float>(g, 0x30) = static_cast<float>(tick) * 0.015625f;
 			At<float>(g, 0x34) = 0.015625f;
 			At<int>(g, 0x44) = tick;
@@ -1220,9 +1228,10 @@ namespace RunCommandTrial
 		++nReplay;
 		maxBefore = (std::max)(maxBefore, static_cast<uint32_t>(before.size()));
 
-		// solace 0x1807889e0 with the wrapper 0x18078cd40: the replayed commands, then the callback at index 0
+		// Use the same SetupMove/RunCommand/FinishMove path as Run() (replay=false, ticks=0) so online pending lists
+		// or m_bHasBeenPredicted on queued commands cannot make PlayerRunCommand skip the replay and fail CommandStart.
 		bool reached = false;
-		RunRaw(pController, pPawn, pCommand, before, 1, [&](int index) -> bool
+		RunRaw(pController, pPawn, pCommand, before, 0, [&](int index) -> bool
 			{
 				if (index != 0)
 					return false;
@@ -1230,7 +1239,7 @@ namespace RunCommandTrial
 					atStart();
 				reached = true;
 				return true;
-			}, true);
+			}, false);
 
 		if (!reached)
 			++nFail;

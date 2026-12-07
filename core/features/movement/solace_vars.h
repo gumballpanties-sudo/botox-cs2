@@ -46,11 +46,26 @@ namespace Variables::Misc
 
 	inline bool HeadSurf = false;
 	inline Keybind HeadSurfKey;
+	inline int HeadSurfMode = 0;
+	inline bool HeadSurfDuckPose = true;
+	inline bool HeadSurfAccel = true;
+	inline bool HeadSurfAssist = false;
+	inline float HeadSurfAssistFov = 45.f;
+	inline int HeadSurfAssistTicks = 12;
 	inline bool HeadSurfVisualise = true;
 	inline bool HeadSurfLines = true;
 	inline bool HeadSurfSimple = false;
 	inline int HeadSurfDistance = 500;
 	inline bool HeadSurfReverseBrake = false; // Mori "endpoint braking": off = no brake / reverse at a lip end
+
+	inline bool LegSurf = false;
+	inline Keybind LegSurfKey;
+	inline bool LegSurfDuckPose = true;
+	inline bool LegSurfAccel = true;
+	inline bool LegSurfAssist = false;
+	inline float LegSurfAssistFov = 45.f;
+	inline int LegSurfAssistTicks = 12;
+	inline bool LegSurfVisualise = true;
 }
 
 namespace SolaceVars

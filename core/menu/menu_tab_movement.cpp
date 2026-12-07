@@ -1,6 +1,32 @@
 #include "menu_internal.h"
 #include "particle_shapes.h"
 
+namespace
+{
+	void wall_surf_common_controls( const char* tag, std::uint32_t var_duck, std::uint32_t var_accel, std::uint32_t var_assist,
+	                                std::uint32_t var_fov, std::uint32_t var_ticks, std::uint32_t var_vis, std::uint32_t var_sound,
+	                                std::uint32_t var_sound_file, std::uint32_t var_sound_vol, bool include_common )
+	{
+		if ( include_common ) {
+			ImGui::Checkbox( ( std::string( "use duck pose##" ) + tag ).c_str( ), &GET_VARIABLE( var_duck, bool ) );
+			ImGui::Checkbox( ( std::string( "acceleration##" ) + tag ).c_str( ), &GET_VARIABLE( var_accel, bool ) );
+			ImGui::Checkbox( ( std::string( "assist##" ) + tag ).c_str( ), &GET_VARIABLE( var_assist, bool ) );
+			if ( GET_VARIABLE( var_assist, bool ) ) {
+				ImGui::SliderFloat( ( std::string( "max fov##" ) + tag ).c_str( ), &GET_VARIABLE( var_fov, float ), 1.f, 90.f, "%.0f deg" );
+				ImGui::SliderInt( ( std::string( "max ticks##" ) + tag ).c_str( ), &GET_VARIABLE( var_ticks, int ), 0, 48, "%d",
+				                  ImGuiSliderFlags_AlwaysClamp );
+			}
+			ImGui::Checkbox( ( std::string( "visualise##" ) + tag ).c_str( ), &GET_VARIABLE( var_vis, bool ) );
+		}
+		ImGui::Combo( ( std::string( "detection sound##" ) + tag ).c_str( ), &GET_VARIABLE( var_sound, int ),
+		              "none\0arena switch\0button\0money\0beep\0custom\0" );
+		if ( GET_VARIABLE( var_sound, int ) == 5 )
+			sound_file_combo( ( std::string( "sound file##" ) + tag ).c_str( ), GET_VARIABLE( var_sound_file, std::string ) );
+		if ( GET_VARIABLE( var_sound, int ) > 0 )
+			ImGui::SliderFloat( ( std::string( "sound volume##" ) + tag ).c_str( ), &GET_VARIABLE( var_sound_vol, float ), 0.f, 2.f, "%.2f" );
+	}
+}
+
 void n_menu::impl_t::tab_movement( )
 {
 	switch ( this->m_subtab ) {
@@ -343,19 +369,38 @@ void n_menu::impl_t::tab_movement( )
 					[ & ]( ) {
 						ImGui::Label( "head surf keybind" );
 						ImGui::Keybind( "head surf key", &GET_VARIABLE( g_variables.m_mv_head_surf_key, key_bind_t ) );
-						ImGui::Checkbox( "reverse & brake##mvhsbrake", &GET_VARIABLE( g_variables.m_mv_head_surf_reverse_brake, bool ) );
-						ImGui::Checkbox( "visualise##mvhsviz", &GET_VARIABLE( g_variables.m_mv_head_surf_visualise, bool ) );
-						ImGui::Checkbox( "lines##mvhslines", &GET_VARIABLE( g_variables.m_mv_head_surf_lines, bool ) );
-						ImGui::Checkbox( "simple visuals##mvhssimple", &GET_VARIABLE( g_variables.m_mv_head_surf_simple, bool ) );
-						if ( GET_VARIABLE( g_variables.m_mv_head_surf_lines, bool ) )
-							ImGui::SliderInt( "render distance##mvhsdist", &GET_VARIABLE( g_variables.m_mv_head_surf_distance, int ), 100, 2000, "%d u",
-							                  ImGuiSliderFlags_AlwaysClamp );
-						ImGui::Combo( "detection sound##hssound", &GET_VARIABLE( g_variables.m_mv_head_surf_sound, int ),
-						              "none\0arena switch\0button\0money\0beep\0custom\0" );
-						if ( GET_VARIABLE( g_variables.m_mv_head_surf_sound, int ) == 5 )
-							sound_file_combo( "sound file##hssndpath", GET_VARIABLE( g_variables.m_mv_head_surf_sound_file, std::string ) );
-						if ( GET_VARIABLE( g_variables.m_mv_head_surf_sound, int ) > 0 )
-							ImGui::SliderFloat( "sound volume##hssndvol", &GET_VARIABLE( g_variables.m_mv_head_surf_sound_volume, float ), 0.f, 2.f, "%.2f" );
+						ImGui::Combo( "mode##mvhsmode", &GET_VARIABLE( g_variables.m_mv_head_surf_mode, int ), "unified\0legacy\0" );
+						const bool unified = GET_VARIABLE( g_variables.m_mv_head_surf_mode, int ) == 0;
+						if ( !unified ) {
+							ImGui::Checkbox( "reverse & brake##mvhsbrake", &GET_VARIABLE( g_variables.m_mv_head_surf_reverse_brake, bool ) );
+							ImGui::Checkbox( "visualise##mvhsviz", &GET_VARIABLE( g_variables.m_mv_head_surf_visualise, bool ) );
+							ImGui::Checkbox( "lines##mvhslines", &GET_VARIABLE( g_variables.m_mv_head_surf_lines, bool ) );
+							ImGui::Checkbox( "simple visuals##mvhssimple", &GET_VARIABLE( g_variables.m_mv_head_surf_simple, bool ) );
+							if ( GET_VARIABLE( g_variables.m_mv_head_surf_lines, bool ) )
+								ImGui::SliderInt( "render distance##mvhsdist", &GET_VARIABLE( g_variables.m_mv_head_surf_distance, int ), 100, 2000, "%d u",
+								                  ImGuiSliderFlags_AlwaysClamp );
+						}
+						wall_surf_common_controls( "mvhs", g_variables.m_mv_head_surf_duck_pose, g_variables.m_mv_head_surf_accel,
+						                           g_variables.m_mv_head_surf_assist, g_variables.m_mv_head_surf_assist_fov,
+						                           g_variables.m_mv_head_surf_assist_ticks, g_variables.m_mv_head_surf_visualise,
+						                           g_variables.m_mv_head_surf_sound, g_variables.m_mv_head_surf_sound_file,
+						                           g_variables.m_mv_head_surf_sound_volume, unified );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "leg surf", &GET_VARIABLE( g_variables.m_mv_leg_surf, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_leg_surf, bool ) ) {
+				ImGui::OptionPopup(
+					"leg surf settings",
+					[ & ]( ) {
+						ImGui::Label( "leg surf keybind" );
+						ImGui::Keybind( "leg surf key", &GET_VARIABLE( g_variables.m_mv_leg_surf_key, key_bind_t ) );
+						wall_surf_common_controls( "mvls", g_variables.m_mv_leg_surf_duck_pose, g_variables.m_mv_leg_surf_accel,
+						                           g_variables.m_mv_leg_surf_assist, g_variables.m_mv_leg_surf_assist_fov,
+						                           g_variables.m_mv_leg_surf_assist_ticks, g_variables.m_mv_leg_surf_visualise,
+						                           g_variables.m_mv_leg_surf_sound, g_variables.m_mv_leg_surf_sound_file,
+						                           g_variables.m_mv_leg_surf_sound_volume, true );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
@@ -1017,7 +1062,7 @@ void n_menu::impl_t::tab_movement( )
 					"detection settings",
 					[ & ]( ) {
 						ImGui::MultiCombo( "detections", GET_VARIABLE( g_variables.m_detection_types, std::vector< bool > ),
-					                       { "edgebug", "texturebug", "airstuck", "pixelsurf", "wallclimb", "edgesurf", "headsurf", "risebug" },
+					                       { "edgebug", "texturebug", "airstuck", "pixelsurf", "wallclimb", "edgesurf", "headsurf", "risebug", "legsurf" },
 					                       GET_VARIABLE( g_variables.m_detection_types, std::vector< bool > ).size( ) );
 						ImGui::Checkbox( "stack edgebugs##detstack", &GET_VARIABLE( g_variables.m_detection_stack_eb, bool ) );
 

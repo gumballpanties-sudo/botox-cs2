@@ -23,7 +23,10 @@ public:
 	static void RunClientPrediction(PredictionStage predictionStage);
 	// call after oCreateMove and after editing pCmd: snapshots Pre, lets the engine predict the cmd ring (incl. pCmd), snapshots Post.
 	// no manual restore: the engine re-predicts from networked state on its next ClientSidePredict.
+	static void RestoreBeforeMove(CUserCmd* pCmd);
 	static bool Run(CUserCmd* pCmd);
+	static void RestoreAfterMove();
+	static void RestorePreEntity(const CUserCmd* pCmd);
 	static inline PredictedState Pre, Post;
 	static inline uint32_t PostCommand = 0; // Post = end of this cmd's tick = start of the next one's
 

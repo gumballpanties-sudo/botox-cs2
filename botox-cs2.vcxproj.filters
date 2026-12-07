@@ -468,6 +468,9 @@
     <ClCompile Include="core\features\movement\wall_rows.cpp">
       <Filter>core\features\movement</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\movement\wall_surf.cpp">
+      <Filter>core\features\movement</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\oldhuds\cod4.cpp">
       <Filter>core\features\oldhuds</Filter>
     </ClCompile>
@@ -1039,6 +1042,9 @@
       <Filter>core\features\movement</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\wall_rows.h">
+      <Filter>core\features\movement</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\wall_surf.h">
       <Filter>core\features\movement</Filter>
     </ClInclude>
     <ClInclude Include="core\features\oldhuds\air_wings_mesh.h">

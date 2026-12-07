@@ -34,6 +34,7 @@ namespace
 			{ g_variables.m_mv_texture_bug_sound, g_variables.m_mv_texture_bug_sound_volume, g_variables.m_mv_texture_bug_sound_file, 0 },
 			{ g_variables.m_hit_sound_type, g_variables.m_hit_sound_volume, g_variables.m_hit_sound_custom, 1 },
 			{ g_variables.m_mv_head_surf_sound, g_variables.m_mv_head_surf_sound_volume, g_variables.m_mv_head_surf_sound_file, 0 },
+			{ g_variables.m_mv_leg_surf_sound, g_variables.m_mv_leg_surf_sound_volume, g_variables.m_mv_leg_surf_sound_file, 0 },
 		};
 		return vars[trick];
 	}
