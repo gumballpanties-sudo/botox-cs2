@@ -19,6 +19,7 @@ runtime.dispose = function () {
 		$.UnregisterForUnhandledEvent(event.name, event.handle);
 	runtime.events = [];
 };
+SfOffHooks.push(runtime.dispose);
 
 var TcRoot = function (counter) {
 	return counter || contextPanel.FindChildTraverse('HudTeamCounter');

@@ -76,7 +76,7 @@ if (WaMain) {
 	WaRoot.style.marginBottom = Wa.bottomGap + 'px';
 	WaRoot.style.zIndex = '20';
 	WaRoot.style.visibility = 'collapse';
-	PaintArt(WaRoot, 'ammoplate');
+	PaintArt(WaRoot, 'ammoplate', {opacity: ArtPlateAlpha()});
 
 	var WaClip = $.CreatePanel('Label', WaRoot, 'AmmoClip');
 	WaClip.hittest = false;

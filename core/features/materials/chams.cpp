@@ -99,6 +99,7 @@ namespace
 
 		std::atomic< void** > m_mats[ variant_max ][ mat_style_max ]{ };
 		std::atomic< void** > m_none{ nullptr };
+		std::atomic< void** > m_core[ 2 ]{ }; // inner glow: [ visible ] = depth tested, [ 0 ] = xqz
 
 		/* entity index + 1, 0 = empty slot */
 		std::atomic< int > m_enemies[ 64 ]{ };
@@ -107,6 +108,12 @@ namespace
 		std::atomic< int > m_preview_vis{ 0 };
 		std::atomic< int > m_preview_occ{ 0 };
 		std::atomic< int > m_preview_hidden[ 4 ]{ }; // twin's weapon etc: behind a wall, not chams'd = not seen
+
+		/* esp internal glow: ( pawn index + 1 ) << 9 | visible << 8 | fade alpha, packed, 0 = end */
+		std::atomic< bool > m_inner_on{ false };
+		std::atomic< int > m_inner[ 64 ]{ };
+		std::atomic< std::uint32_t > m_inner_rgba[ 2 ]{ }; // [ visible ]
+		std::atomic< float > m_inner_intensity{ 1.f };
 
 		std::atomic< int > m_drawn[ kind_max ]{ };
 	};
@@ -439,6 +446,61 @@ namespace
 			g_flFresnelMin = 1.0
 			g_flColorBoost = 20.0
 			g_flOpacityScale = 0.6
+
+                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tMask1 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+                g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+                g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+            })#";
+
+	/* inner glow core: glow mat with fresnel flipped ( Min = edge value, Max = centre ), bright where the body faces the camera,
+	   fading out to the silhouette */
+	constexpr char k_kv_core[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "csgo_effects.vfx"
+
+                F_ADDITIVE_BLEND = 1
+                F_BLEND_MODE = 1
+                F_TRANSLUCENT = 1
+                F_IGNOREZ = 0
+                F_DISABLE_Z_BUFFERING = 0
+                F_RENDER_BACKFACES = 0
+
+                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_flFresnelExponent = 1.0
+			g_flFresnelFalloff = 1.0
+			g_flFresnelMax = 1.0
+			g_flFresnelMin = 0.0
+			g_flColorBoost = 4.0
+			g_flOpacityScale = 1.0
+
+                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+                g_tMask1 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+                g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+                g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
+            })#";
+
+	constexpr char k_kv_core_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+            {
+                shader = "csgo_effects.vfx"
+
+                F_ADDITIVE_BLEND = 1
+                F_BLEND_MODE = 1
+                F_TRANSLUCENT = 1
+                F_IGNOREZ = 1
+                F_DISABLE_Z_BUFFERING = 1
+                F_DISABLE_Z_WRITE = 1
+                F_RENDER_BACKFACES = 0
+
+                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+			g_flFresnelExponent = 1.0
+			g_flFresnelFalloff = 1.0
+			g_flFresnelMax = 1.0
+			g_flFresnelMin = 0.0
+			g_flColorBoost = 4.0
+			g_flOpacityScale = 1.0
 
                 g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
                 g_tMask1 = resource:"materials/default/default_mask_tga_344101f8.vtex"
@@ -1100,6 +1162,12 @@ namespace
 		return kv + "}";
 	}
 
+	std::uint32_t pack_rgba( const c_color& c )
+	{
+		return static_cast< std::uint32_t >( c[ 0 ] ) | ( static_cast< std::uint32_t >( c[ 1 ] ) << 8 ) | ( static_cast< std::uint32_t >( c[ 2 ] ) << 16 ) |
+		       ( static_cast< std::uint32_t >( c[ 3 ] ) << 24 );
+	}
+
 	/* csgo draw_layers skips empty slots, keeps order */
 	void sync_group( group_t& dst, const std::vector< int >& layers, const std::vector< c_color >& colors )
 	{
@@ -1108,11 +1176,8 @@ namespace
 			const int style = layers[ i ];
 			if ( style < 0 || style > mat_style_max )
 				continue;
-			const c_color c          = i < colors.size( ) ? colors[ i ] : c_color( 255, 255, 255, 255 );
-			const std::uint32_t rgba = static_cast< std::uint32_t >( c[ 0 ] ) | ( static_cast< std::uint32_t >( c[ 1 ] ) << 8 ) |
-			                           ( static_cast< std::uint32_t >( c[ 2 ] ) << 16 ) | ( static_cast< std::uint32_t >( c[ 3 ] ) << 24 );
 			dst.m_layers[ n ].m_style.store( style, std::memory_order_relaxed );
-			dst.m_layers[ n ].m_rgba.store( rgba, std::memory_order_relaxed );
+			dst.m_layers[ n ].m_rgba.store( pack_rgba( i < colors.size( ) ? colors[ i ] : c_color( 255, 255, 255, 255 ) ), std::memory_order_relaxed );
 			++n;
 		}
 		dst.m_count.store( n, std::memory_order_relaxed );
@@ -1208,8 +1273,8 @@ namespace
 		}
 	}
 
-	void* run_pass( n_materials::fn_generate_t original, void* desc, void* object, void* view, n_materials::output_buffer_t* buffer,
-	                const group_t& main, const group_t* alt, const int layer, const bool occluded )
+	void* paint_pass( n_materials::fn_generate_t original, void* desc, void* object, void* view, n_materials::output_buffer_t* buffer, const pick_t& a,
+	                  const pick_t& b, const bool split )
 	{
 		const int before                         = n_materials::buffer_count( buffer );
 		n_materials::prim_vector_t* const dispatch = n_materials::dispatch_prims( buffer );
@@ -1220,9 +1285,60 @@ namespace
 		const int after = n_materials::buffer_count( buffer );
 		if ( before < 0 || after < before )
 			return result;
+		seh_paint( buffer, before, after, dispatch, dispatch_before, a, b, split );
+		return result;
+	}
+
+	void* run_pass( n_materials::fn_generate_t original, void* desc, void* object, void* view, n_materials::output_buffer_t* buffer,
+	                const group_t& main, const group_t* alt, const int layer, const bool occluded )
+	{
 		const pick_t a = pick_layer( main, layer, occluded );
-		const pick_t b = alt ? pick_layer( *alt, layer, occluded ) : a;
-		seh_paint( buffer, before, after, dispatch, dispatch_before, a, b, alt != nullptr );
+		return paint_pass( original, desc, object, view, buffer, a, alt ? pick_layer( *alt, layer, occluded ) : a, alt != nullptr );
+	}
+
+	/* internal glow = core mat on the model itself: lit from within, fading out to the silhouette. visible = depth tested, occluded = xqz.
+	   total = summed alpha, additive passes of up to 255 each ( intensity > 1 ) */
+	bool inner_pick( const int owner, pick_t& pick, float& total )
+	{
+		if ( !g_chams.m_inner_on.load( std::memory_order_relaxed ) )
+			return false;
+		const int key = owner + 1;
+		int visible   = -1;
+		float fade    = 1.f;
+		if ( key == g_chams.m_preview_vis.load( std::memory_order_relaxed ) )
+			visible = 1;
+		else if ( key == g_chams.m_preview_occ.load( std::memory_order_relaxed ) )
+			visible = 0;
+		else {
+			for ( const auto& slot : g_chams.m_inner ) {
+				const int v = slot.load( std::memory_order_relaxed );
+				if ( !v )
+					break;
+				if ( ( v >> 9 ) == key ) {
+					visible = ( v >> 8 ) & 1;
+					fade    = static_cast< float >( v & 255 ) / 255.f;
+					break;
+				}
+			}
+		}
+		if ( visible < 0 )
+			return false;
+		void* const mat = n_materials::handle_material( g_chams.m_core[ visible ].load( std::memory_order_relaxed ) );
+		if ( !mat )
+			return false;
+		const std::uint32_t rgba = g_chams.m_inner_rgba[ visible ].load( std::memory_order_relaxed );
+		total                    = static_cast< float >( rgba >> 24 ) * fade * g_chams.m_inner_intensity.load( std::memory_order_relaxed );
+		pick                     = { mat, rgba & 0xFFFFFFu, false };
+		return true;
+	}
+
+	void* inner_passes( n_materials::fn_generate_t original, void* desc, void* object, void* view, n_materials::output_buffer_t* buffer, pick_t pick,
+	                    float total, void* result )
+	{
+		for ( int i = 0; i < 4 && total >= 1.f; ++i, total -= 255.f ) {
+			pick.m_rgba = ( pick.m_rgba & 0xFFFFFFu ) | ( static_cast< std::uint32_t >( ( std::min )( total, 255.f ) ) << 24 );
+			result      = paint_pass( original, desc, object, view, buffer, pick, pick, false );
+		}
 		return result;
 	}
 
@@ -1275,6 +1391,7 @@ void n_materials::chams_frame( const bool restore )
 	if ( restore ) {
 		g_chams.m_enemy_enable.store( false, std::memory_order_relaxed );
 		g_chams.m_local_enable.store( false, std::memory_order_relaxed );
+		g_chams.m_inner_on.store( false, std::memory_order_relaxed );
 		return;
 	}
 
@@ -1290,11 +1407,17 @@ void n_materials::chams_frame( const bool restore )
 			}
 		}
 		g_chams.m_none.store( create_material( "materials/botox/chm_none.vmat", build_none_kv3( ).c_str( ) ), std::memory_order_relaxed );
+		g_chams.m_core[ 0 ].store( create_material( "materials/botox/chi_core_xqz.vmat", k_kv_core_ignorez ), std::memory_order_relaxed );
+		g_chams.m_core[ 1 ].store( create_material( "materials/botox/chi_core_z.vmat", k_kv_core ), std::memory_order_relaxed );
 		g_mats_created = true;
 	}
 
 	g_chams.m_enemy_enable.store( GET_VARIABLE( g_variables.m_chams_enable, bool ), std::memory_order_relaxed );
 	g_chams.m_local_enable.store( GET_VARIABLE( g_variables.m_chams_local_enable, bool ), std::memory_order_relaxed );
+	g_chams.m_inner_rgba[ 0 ].store( pack_rgba( GET_VARIABLE( g_variables.m_inner_glow_invis_color, c_color ) ), std::memory_order_relaxed );
+	g_chams.m_inner_rgba[ 1 ].store( pack_rgba( GET_VARIABLE( g_variables.m_inner_glow_vis_color, c_color ) ), std::memory_order_relaxed );
+	g_chams.m_inner_intensity.store( GET_VARIABLE( g_variables.m_inner_glow_intensity, float ), std::memory_order_relaxed );
+	g_chams.m_inner_on.store( GET_VARIABLE( g_variables.m_inner_glow, bool ), std::memory_order_relaxed );
 
 	sync_group( g_chams.m_enemy_vis, GET_VARIABLE( g_variables.m_chams_visible_layers, std::vector< int > ),
 	            GET_VARIABLE( g_variables.m_chams_visible_colors, std::vector< c_color > ) );
@@ -1335,23 +1458,44 @@ void n_materials::chams_set_preview( const int vis, const int occ, const int* hi
 		g_chams.m_preview_hidden[ i ].store( i < n_hidden ? hidden[ i ] + 1 : 0, std::memory_order_relaxed );
 }
 
+void n_materials::chams_inner_glow( const inner_glow_target_t* targets, const int n )
+{
+	int found = 0;
+	for ( int i = 0; i < n && found < 64; ++i ) {
+		const int fade = static_cast< int >( std::clamp( targets[ i ].fade, 0.f, 1.f ) * 255.f );
+		if ( targets[ i ].index >= 0 && fade > 0 )
+			g_chams.m_inner[ found++ ].store( ( ( targets[ i ].index + 1 ) << 9 ) | ( targets[ i ].visible ? 256 : 0 ) | fade, std::memory_order_relaxed );
+	}
+	for ( int i = found; i < 64; ++i )
+		g_chams.m_inner[ i ].store( 0, std::memory_order_relaxed );
+}
+
 bool n_materials::chams_generate( const fn_generate_t original, void* desc, void* object, void* view, output_buffer_t* buffer, const int owner,
                                   void*& result )
 {
 	if ( g_ctx.m_unloading )
 		return false;
 	const int kind = kind_of( owner );
-	if ( kind == kind_none )
-		return false;
-
 	if ( kind == kind_preview_hidden )
 		return true;
+
+	pick_t glow{ };
+	float glow_total = 0.f;
+	const bool inner = inner_pick( owner, glow, glow_total );
+	if ( kind == kind_none ) {
+		if ( !inner )
+			return false;
+		result = inner_passes( original, desc, object, view, buffer, glow, glow_total, original( desc, object, view, buffer ) );
+		return true;
+	}
 
 	/* behind a wall only the occluded layers show; none = nothing at all */
 	if ( kind == kind_preview_occ ) {
 		const int count = g_chams.m_enemy_enable.load( std::memory_order_relaxed ) ? g_chams.m_enemy_invis.m_count.load( std::memory_order_relaxed ) : 0;
 		for ( int layer = 0; layer < count; ++layer )
 			result = run_pass( original, desc, object, view, buffer, g_chams.m_enemy_invis, nullptr, layer, true );
+		if ( inner )
+			result = inner_passes( original, desc, object, view, buffer, glow, glow_total, result );
 		g_chams.m_drawn[ kind ].fetch_add( 1, std::memory_order_relaxed );
 		return true;
 	}
@@ -1369,7 +1513,7 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 
 	const int invis_count = invis ? invis->m_count.load( std::memory_order_relaxed ) : 0;
 	const int vis_count   = ( std::max )( vis->m_count.load( std::memory_order_relaxed ), alt ? alt->m_count.load( std::memory_order_relaxed ) : 0 );
-	if ( !invis_count && !vis_count )
+	if ( !invis_count && !vis_count && !inner )
 		return false;
 
 	for ( int layer = 0; layer < invis_count; ++layer )
@@ -1380,6 +1524,8 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 			result = run_pass( original, desc, object, view, buffer, *vis, alt, layer, false );
 	} else
 		result = original( desc, object, view, buffer );
+	if ( inner )
+		result = inner_passes( original, desc, object, view, buffer, glow, glow_total, result );
 
 	g_chams.m_drawn[ kind ].fetch_add( 1, std::memory_order_relaxed );
 	return true;

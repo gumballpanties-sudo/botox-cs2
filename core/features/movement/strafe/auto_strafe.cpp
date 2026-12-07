@@ -456,7 +456,7 @@ namespace MovementInternal
 		}
 		AdvancedStrafe::Reset();
 
-		if (JumpBugActive || BhopPressCommand == pCommand->CommandNumber)
+		if (JumpBugActive || BhopPressCommand == pCommand->CommandNumber || BlockBotCommand == pCommand->CommandNumber)
 			return;
 
 		const bool airOn = GET_VARIABLE(g_variables.m_mv_air_strafe, bool) && BindActive(g_variables.m_mv_air_strafe_key);

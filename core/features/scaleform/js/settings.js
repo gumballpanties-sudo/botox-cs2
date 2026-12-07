@@ -170,6 +170,9 @@ var ApplyPlateAlpha = function (alpha) {
 	}
 	repaint(contextPanel.FindChildTraverse('HAArmor'), 'armorplate', {opacity: text});
 	repaint(contextPanel.FindChildTraverse('Ammo'), 'ammoplate', {opacity: text});
+	for (var row of contextPanel.FindChildrenWithClassTraverse('weapon-row-background'))
+		if (row.ArtStamp)
+			repaint(row, 'weaponplate', {size: '100% 100%', opacity: text});
 	if (typeof PlateImgOpacity !== 'undefined')
 		PlateImgOpacity = text;
 	return painted;

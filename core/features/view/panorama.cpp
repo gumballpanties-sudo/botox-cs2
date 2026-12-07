@@ -841,6 +841,8 @@ void n_view::run_hud_script( const char* script )
 	g_queue.emplace_back( script );
 }
 
+bool n_view::run_hud_script_now( const char* script ) { return script && *script && run( script ); }
+
 void n_view::panorama_level_change( )
 {
 	g_hud_color.m_applied = false;

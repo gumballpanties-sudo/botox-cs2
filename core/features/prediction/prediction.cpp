@@ -15,7 +15,6 @@ constexpr float kTickInterval = 1.0f / 64.0f;
 int s_LastDelta = 0;
 uint32_t s_LastPredictedCmd = 0;
 void* s_LastPredictedClient = nullptr;
-bool s_ShouldRestoreAfterMove = false;
 
 bool AlreadyPredictedThisCmd(const CUserCmd* pCmd, void* pClient, int delta)
 {
@@ -108,18 +107,8 @@ void RestoreEntityToSlot(int slot, bool useClientInterpTick)
 	SetInterpolationPhase(nullptr, static_cast<float>(targetTick) * kTickInterval);
 	RestorePredictionEntity(pPrediction, pSplit, slot);
 }
+
 } // namespace
-
-// engine2 0x1800642a0 (1.42.0.1) "CNetworkGameClient::ClientSidePredict"(this, reason)
-void Prediction::RunClientPrediction(PredictionStage predictionStage)
-{
-	typedef void(__fastcall* fnClientSidePrediction)(void*, PredictionStage);
-	static auto ClientSidePrediction = (fnClientSidePrediction)(Utils::Memory::SignatureScan("engine2.dll", "40 55 41 56 48 83 EC ? 80 B9"));
-	if (!ClientSidePrediction || !NetworkGameClientWrapper::pNetworkGameClientWrapper)
-		return;
-
-	ClientSidePrediction(NetworkGameClientWrapper::pNetworkGameClientWrapper, predictionStage);
-}
 
 static PredictedState Capture(C_CSPlayerPawn* pPawn)
 {
@@ -136,8 +125,6 @@ static PredictedState Capture(C_CSPlayerPawn* pPawn)
 
 void Prediction::RestoreBeforeMove(CUserCmd* pCmd)
 {
-	s_ShouldRestoreAfterMove = false;
-
 	void* pClient = NetworkGameClientWrapper::pNetworkGameClientWrapper;
 	if (!pCmd || !Globals::LocalPlayerPawn || !pClient)
 	{
@@ -158,28 +145,22 @@ bool Prediction::Run(CUserCmd* pCmd)
 {
 	const PredictedState last = Post;
 	Pre = Post = {};
-	s_ShouldRestoreAfterMove = false;
 	void* pClient = NetworkGameClientWrapper::pNetworkGameClientWrapper;
-	if (!pCmd || !Globals::LocalPlayerPawn || !pClient)
+	C_CSPlayerPawn* const pawn = Globals::LocalPlayerPawn;
+	CCSPlayerController* const controller = Globals::LocalPlayerController;
+	if (!pCmd || !pawn || !pClient)
 		return false;
 
 	if (AlreadyPredictedThisCmd(pCmd, pClient, s_LastDelta))
 		return Pre.Valid && Post.Valid;
 
-	// Preserve CUserCmd prediction flags (+0x8C/+0x90/+0x94, verified in client.dll 0x180BE0B66..0x180BE0B77)
-	// so engine2's post-CreateMove ClientSidePredict still predicts pCmd cleanly for camera/rendering.
-	auto* raw = reinterpret_cast<uint8_t*>(pCmd);
-	const uint8_t savedHasBeenPredicted = raw[0x8C];
-	const int32_t savedPredType = *reinterpret_cast<const int32_t*>(raw + 0x90);
-	const int32_t savedCmdType = *reinterpret_cast<const int32_t*>(raw + 0x94);
-
-	Pre = Capture(Globals::LocalPlayerPawn);
+	Pre = Capture(pawn);
 
 	// first pass of the next cmd: the engine's start should be where it predicted the last cmd to end. A server snapshot that
 	// disagreed makes client.dll PostNetworkDataReceived (0x180be3450) drop every predicted slot and re-predict from the server
 	// state (CPrediction::Update 0x180bee010 "full repredict"): that shows here.
 	float node[3];
-	if (RunCommandTrial::NodeOrigin(Globals::LocalPlayerPawn, node) && PostNodeValid && last.Valid && Pre.Valid && PostCommand + 1 == pCmd->CommandNumber)
+	if (RunCommandTrial::NodeOrigin(pawn, node) && PostNodeValid && last.Valid && Pre.Valid && PostCommand + 1 == pCmd->CommandNumber)
 	{
 		// node origin only: the drawn abs origin interpolates between ticks (12-06 [camera] lines: abs walks, org holds), velocity
 		// might too; a velocity-only correction moves the origin one tick later anyway
@@ -193,29 +174,30 @@ bool Prediction::Run(CUserCmd* pCmd)
 		}
 	}
 
-	RunClientPrediction(PredictionStage::CLIENT_COMMAND_TICK);
-	Post = Capture(Globals::LocalPlayerPawn);
-	PostNodeValid = RunCommandTrial::NodeOrigin(Globals::LocalPlayerPawn, node);
+	// Post = a 1 tick trial (the game's movement on a snapshot, restored after), not engine2 ClientSidePredict: every predict
+	// run steps the own animgraph a tick (pawn vt[0x498] -> client 0x180959bf0; the client keeps m_nLastExecutedCommandTick at
+	// -1, nothing dedupes), so ours + the engine's after CreateMove ran 3rd person / first person legs at 2x (12-07 a/b)
+	PostNodeValid = false;
+	static std::vector<CUserCmd*> before;
+	if (controller && pawn->IsEntityAlive() && RunCommandTrial::Ready() && !RunCommandTrial::Running() &&
+		RunCommandTrial::CommandStart(controller, pawn, pCmd, {}) && RunCommandTrial::Unpredicted(controller, pawn, pCmd, before))
+	{
+		RunCommandTrial::Run(controller, pawn, pCmd, before, 1, [&](int) -> bool
+			{
+				Post = Capture(pawn);
+				PostNodeValid = RunCommandTrial::NodeOrigin(pawn, node);
+				return true;
+			}, false);
+	}
 	if (PostNodeValid)
+	{
 		PostNode = Vector3D(node[0], node[1], node[2]);
+		Post.Origin = PostNode;
+	}
 	PostCommand = pCmd->CommandNumber;
 	s_LastPredictedCmd = pCmd->CommandNumber;
 	s_LastPredictedClient = pClient;
-
-	raw[0x8C] = savedHasBeenPredicted;
-	*reinterpret_cast<int32_t*>(raw + 0x90) = savedPredType;
-	*reinterpret_cast<int32_t*>(raw + 0x94) = savedCmdType;
-
-	s_ShouldRestoreAfterMove = (s_LastDelta > 0 && savedPredType == 2);
 	return Pre.Valid && Post.Valid;
-}
-
-void Prediction::RestoreAfterMove()
-{
-	if (!s_ShouldRestoreAfterMove || !Globals::LocalPlayerPawn || !NetworkGameClientWrapper::pNetworkGameClientWrapper)
-		return;
-	s_ShouldRestoreAfterMove = false;
-	RestoreEntityToSlot(s_LastDelta - 1, true);
 }
 
 void Prediction::RestorePreEntity(const CUserCmd* pCmd)
@@ -456,7 +438,7 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 	const ULONGLONG now = GetTickCount64();
 	if (g_ctx.m_unloading || !GET_VARIABLE(g_variables.m_mv_net_buffer, bool))
 	{
-		netState.Auto = {};
+		// auto level + quiet window kept: they describe the connection, not the switch (19:21:57 off/on restarted at 0)
 		QueueRestore(g_ctx.m_unloading ? "eject" : "high ping buffer off");
 	}
 	else if (ping > 0)
@@ -484,7 +466,7 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 void Prediction::NetRestore()
 {
 	QueueRestore(g_ctx.m_unloading ? "eject" : "level shutdown");
-	// the auto level stays, and gets its quiet minute again: a reconnect from 0 went 1 -> 2 and 134 of 381 cmds ran as
+	// the auto level stays, and gets its quiet window again: a reconnect from 0 went 1 -> 2 and 134 of 381 cmds ran as
 	// substitutes on the way (19:04:48 log)
 	netState.Auto.LastTrouble = static_cast<double>(GetTickCount64()) / 1000.0;
 	netState.LastChecked = 0;

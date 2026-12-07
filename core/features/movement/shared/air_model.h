@@ -33,6 +33,20 @@ namespace AirModel
 		bool Touched = false;         // the last tick met something
 	};
 
+	// debug: TryPlayerMove's sweeps while set (one thread, set + clear around one run)
+	struct Bump
+	{
+		Vector3D From, To, Normal;
+		float Fraction = 0.f, Counted = 0.f;
+		bool Solid = false, Ducked = false;
+	};
+	struct BumpLog
+	{
+		int Count = 0;
+		Bump B[12];
+	};
+	extern BumpLog* Debug;
+
 	// the hull of now and the convars
 	void Build(uintptr_t pawn, uintptr_t services, Rules& out);
 

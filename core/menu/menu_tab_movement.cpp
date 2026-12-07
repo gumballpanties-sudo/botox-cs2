@@ -221,6 +221,17 @@ void n_menu::impl_t::tab_movement( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
+			ImGui::Checkbox( "blockbot", &GET_VARIABLE( g_variables.m_mv_blockbot, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_blockbot, bool ) ) {
+				ImGui::OptionPopup(
+					"blockbot settings",
+					[ & ]( ) {
+						ImGui::Label( "blockbot keybind" );
+						ImGui::Keybind( "blockbot key", &GET_VARIABLE( g_variables.m_mv_blockbot_key, key_bind_t ) );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
 			ImGui::Checkbox( "high ping buffer", &GET_VARIABLE( g_variables.m_mv_net_buffer, bool ) );
 		}
 		menu_group_end( );
@@ -404,6 +415,7 @@ void n_menu::impl_t::tab_movement( )
 						ImGui::Label( "head surf keybind" );
 						ImGui::Keybind( "head surf key", &GET_VARIABLE( g_variables.m_mv_head_surf_key, key_bind_t ) );
 						ImGui::Checkbox( "reverse & brake##mvhsbrake", &GET_VARIABLE( g_variables.m_mv_head_surf_reverse_brake, bool ) );
+						ImGui::Checkbox( "use duck pose##mvhsduck", &GET_VARIABLE( g_variables.m_mv_head_surf_duck_pose, bool ) );
 						ImGui::Checkbox( "advanced##mvhsadv", &GET_VARIABLE( g_variables.m_mv_head_surf_advanced, bool ) );
 						if ( GET_VARIABLE( g_variables.m_mv_head_surf_advanced, bool ) )
 							ImGui::SliderFloat( "cpu allowance##mvhsadvms", &GET_VARIABLE( g_variables.m_mv_head_surf_advanced_ms, float ), 1.f, 50.f, "%.1f ms" );
@@ -455,6 +467,24 @@ void n_menu::impl_t::tab_movement( )
 							sound_file_combo( "sound file##tbsndpath", GET_VARIABLE( g_variables.m_mv_texture_bug_sound_file, std::string ) );
 						if ( GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ) > 0 )
 							ImGui::SliderFloat( "sound volume##tbsndvol", &GET_VARIABLE( g_variables.m_mv_texture_bug_sound_volume, float ), 0.f, 2.f, "%.2f" );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "bounce", &GET_VARIABLE( g_variables.m_mv_bounce, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_bounce, bool ) ) {
+				ImGui::OptionPopup(
+					"bounce settings",
+					[ & ]( ) {
+						ImGui::Label( "bounce keybind" );
+						ImGui::Keybind( "bounce key", &GET_VARIABLE( g_variables.m_mv_bounce_key, key_bind_t ) );
+						ImGui::Checkbox( "leg bounce##mvbnleg", &GET_VARIABLE( g_variables.m_mv_bounce_leg, bool ) );
+						ImGui::Checkbox( "head bounce##mvbnhead", &GET_VARIABLE( g_variables.m_mv_bounce_head, bool ) );
+						ImGui::Checkbox( "use duck pose##mvbnduck", &GET_VARIABLE( g_variables.m_mv_bounce_duck_pose, bool ) );
+						auto& fov = GET_VARIABLE( g_variables.m_mv_bounce_assist_fov, float );
+						ImGui::SliderFloat( "assist max fov##mvbnfov", &fov, 0.f, 90.f, fov <= 0.f ? "off" : "%.0f deg", ImGuiSliderFlags_AlwaysClamp );
+						auto& ticks = GET_VARIABLE( g_variables.m_mv_bounce_assist_ticks, int );
+						ImGui::SliderInt( "assist max ticks##mvbnticks", &ticks, 0, 64, ticks <= 0 ? "off" : "%d", ImGuiSliderFlags_AlwaysClamp );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}

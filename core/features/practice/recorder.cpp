@@ -1,5 +1,6 @@
 #include "practice.h"
 #include "approach_plan.h"
+#include "../movement/shared/trick_plan.h"
 #include "../prediction/run_command_trial.h"
 
 #include "../../../ext/json/json.hpp"
@@ -1314,24 +1315,33 @@ namespace
 
 		/* whole keys ( sv_quantize_movement_input rounds analog move ), the sent yaw points them at the start;
 		   subtick steps out so no yaw delta turns the key mid tick */
-		const int sign = s_plan.act.sign;
-		if ( s_plan.view || sign != 0 ) {
-			const Vector3D* cur = cmd->GetViewAngles( );
-			Vector3D view       = s_plan.view ? s_plan.view_angles : cur ? *cur : engine_view( );
-			if ( sign != 0 )
-				view.y = std::atan2( s_plan.dir.y, s_plan.dir.x ) * 180.f / 3.14159265358979323846f;
+		const int sign      = s_plan.act.sign;
+		const Vector3D* cur = cmd->GetViewAngles( );
+		Vector3D view       = s_plan.view ? s_plan.view_angles : cur ? *cur : engine_view( );
+		if ( sign != 0 )
+			view.y = std::atan2( s_plan.dir.y, s_plan.dir.x ) * 180.f / 3.14159265358979323846f;
+		if ( s_plan.view || sign != 0 )
 			set_view( cmd, view );
-		}
 		base->MouseDX = base->MouseDY = 0;
 		base->SubtickMoves.nCurrentSize = 0;
 
-		for ( const std::uint64_t button : { IN_JUMP, IN_DUCK, IN_FORWARD, IN_BACK, IN_MOVELEFT, IN_MOVERIGHT, IN_SPRINT } )
+		for ( const std::uint64_t button : { IN_JUMP, IN_DUCK, IN_SPRINT } )
 			cmd->SetButton( button, false );
 		if ( s_plan.duck )
 			cmd->SetButton( IN_DUCK, true );
 		if ( sign != 0 && s_plan.act.mode == n_approach::mode_walk )
 			cmd->SetButton( IN_SPRINT, true );
-		cmd->SetMove( static_cast< float >( sign ), 0.f );
+
+		/* ForwardMove alone never moved ( log: v=0 for the whole 3 s ): the tick runs from the tick start move + the analog step
+		   at 0, so key + delta step like every movement feature */
+		float start_fwd = 0.f, start_left = 0.f;
+		MovementInternal::TickStartMove( cmd, start_fwd, start_left );
+		TrickCore::MovePlan move;
+		move.Forward = static_cast< float >( sign );
+		move.Yaw     = view.y;
+		TrickCore::ApplyMove( cmd, start_fwd, start_left, view.y, move, 0.f, false );
+		TrickCore::DropEmptySteps( cmd );
+		TrickCore::SyncButtons( cmd );
 		base->UpMove = 0.f;
 	}
 
@@ -1390,11 +1400,19 @@ namespace
 		/* approach / playback ticks are not yours; take over hands the played ticks to the session */
 		if ( !GET_VARIABLE( g_variables.m_movement_rec_clipper, bool ) || owns_cmd( ) )
 			drop_clip_session( );
-		else if ( fresh ) {
+		else {
 			const bool input = move_input( cmd );
-			clip_tick( f, input && at_rest( true ), !input && at_rest( false ) );
-		} else
-			put( s_clip_session, f, false );
+			/* key pressed mid tick shows on a later pass only; next cmd is already moving, so start here ( s_pre = this cmd's start ) */
+			if ( fresh || ( !s_clip_active && input && at_rest( true ) ) ) {
+				if ( !s_clip_active && input && at_rest( true ) )
+					log( "clip start cmd=%d pass=%s", static_cast< int >( cmd->CommandNumber ), fresh ? "first" : "later" );
+				clip_tick( f, input && at_rest( true ), !input && at_rest( false ) );
+			} else {
+				put( s_clip_session, f, false );
+				if ( input )
+					s_clip_still = 0;
+			}
+		}
 
 		if ( s_recording )
 			put( s_rec_frames, f, fresh );

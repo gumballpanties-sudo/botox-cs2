@@ -32,6 +32,8 @@ namespace AirProbe
 
 		// the move with this yaw and -1 / 0 / 1 of the sideways speed
 		void Run(float yaw, float left, Result& out);
+		// the same move from another start (origin, velocity, remainder), all put back after
+		void RunFrom(const float origin[3], const float velocity[3], float remainder, float yaw, float left, Result& out);
 
 		// what the trial itself goes on with
 		void Choose(float yaw, float left);

@@ -52,7 +52,7 @@ void Movement::RunLast(CUserCmd* pCommand)
 		return;
 
 	// the edgebug's / risebug's / head surf's command exactly as its trial ran it
-	if (!UI::Toggled && (WriteEdgeAssist(pCommand) || WritePixelSurfRide(pCommand) || WriteRiseBug(pCommand) || WriteHeadSurf(pCommand) || WriteTextureBug(pCommand) || WriteFireman(pCommand) || WriteInstantDescent(pCommand)))
+	if (!UI::Toggled && (WriteEdgeAssist(pCommand) || WritePixelSurfRide(pCommand) || WriteRiseBug(pCommand) || WriteHeadSurfRide(pCommand) || WriteTextureBug(pCommand) || WriteFireman(pCommand) || WriteInstantDescent(pCommand)))
 		return;
 
 	if (!UI::Toggled)
@@ -212,6 +212,8 @@ void Movement::Run(CUserCmd* pCommand)
 
 	// order: pixelsurf, edgebug, texturebug, risebug / head surf, then jumps / bhop / strafe. The
 	// first that owns the cmd ends the chain; risebug / head surf end their own runs when one before them owns it.
+	// the hs bind joins the ps / tb engine call unless the old head surf held the last cmd (it goes first then)
+	LegSurfHeadWanted = HeadEngineWanted(pCommand->CommandNumber);
 	HeadSurfActive = false;
 
 	// pixelsurf / texturebug binds: the leg surf engine (ps slot first; the tb slot only if the ps slot did not search)
@@ -223,6 +225,7 @@ void Movement::Run(CUserCmd* pCommand)
 	TextureBug(pCommand, Pre);
 	RiseBug(pCommand, Pre);
 	HeadSurf(pCommand, Pre);
+	HeadSurfEngine(pCommand, Pre);
 
 	const bool ebOwns = EdgeBugActive || EdgeAssistMoves(pCommand->CommandNumber);
 	const bool earlier = PixelRecodeActive || ebOwns || TextureBugActive || RiseBugActive || HeadSurfActive;
@@ -250,6 +253,7 @@ void Movement::Run(CUserCmd* pCommand)
 	Bhop(pCommand, Pre);
 	LongJump(pCommand, Pre);
 	MiniJump(pCommand, Pre);
+	BlockBot(pCommand, Pre);
 	LegitStrafe(pCommand, Pre);
 	LadderGlide(pCommand, Pre);
 

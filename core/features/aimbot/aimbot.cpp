@@ -352,6 +352,7 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 	// fixed indices shift on agent models with a different skeleton: by-name hitbox centre first, index only as fallback
 	static constexpr int k_bones[]              = { BONE_HEAD_0, BONE_NECK_0, BONE_SPINE_3, BONE_SPINE_1 };
 	static constexpr const char* k_bone_names[] = { "head_0", "neck_0", "spine_3", "spine_1" };
+	static constexpr int k_hitgroups[]          = { 1, 8, 2, 3 }; // head, neck, chest, stomach
 
 	float best_fov      = max_fov;
 	Vector3D best_angle = { };
@@ -386,11 +387,11 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 				pos = centers[ slot ];
 			else if ( !safe_bone_pos( pawn, k_bones[ slot ], pos ) )
 				return;
-			// botox csgo passes_gate: seen, else autowall + min damage through the wall
-			if ( vis_check && !is_visible( local_pawn, pawn, local_eye, pos ) ) {
+			// botox csgo passes_gate: seen, else autowall + min damage through the wall ( autowall alone also gates )
+			if ( ( vis_check || autowall ) && !is_visible( local_pawn, pawn, local_eye, pos ) ) {
 				if ( !autowall )
 					return;
-				const float dmg = n_esp::wall_damage( local_pawn, local_eye, pos, ctrl->GetPawnHandle( ).GetEntryIndex( ) );
+				const float dmg = n_esp::wall_damage( local_pawn, local_eye, pos, ctrl->GetPawnHandle( ).GetEntryIndex( ), k_hitgroups[ slot ] );
 				if ( dmg <= 0.f || dmg < static_cast< float >( min_damage ) )
 					return;
 			}

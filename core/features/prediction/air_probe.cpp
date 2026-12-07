@@ -144,6 +144,18 @@ namespace AirProbe
 		Restore();
 	}
 
+	void Call::RunFrom(const float origin[3], const float velocity[3], float remainder, float yaw, float left, Result& out)
+	{
+		for (int i = 0; i < 3; ++i)
+		{
+			FloatAt(Move, MOVE_ORIGIN + i * 4) = origin[i];
+			FloatAt(Move, MOVE_VELOCITY + i * 4) = velocity[i];
+		}
+		if (RemainderOffset())
+			FloatAt(Services, RemainderOffset()) = remainder;
+		Run(yaw, left, out);
+	}
+
 	void Call::Choose(float yaw, float left)
 	{
 		FloatAt(Move, MOVE_YAW) = yaw;

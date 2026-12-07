@@ -40,7 +40,7 @@ namespace LegSurf
 
 		bool SameSwitches(const Switches& a, const Switches& b)
 		{
-			return a.Leg == b.Leg && a.Bounce == b.Bounce && a.DuckPose == b.DuckPose && a.Accel == b.Accel && a.AssistFov == b.AssistFov && a.MaxTicks == b.MaxTicks;
+			return a.Leg == b.Leg && a.Bounce == b.Bounce && a.HeadBounce == b.HeadBounce && a.DuckPose == b.DuckPose && a.Accel == b.Accel && a.AssistFov == b.AssistFov && a.MaxTicks == b.MaxTicks;
 		}
 
 		bool Stop(const char* why)
@@ -310,7 +310,7 @@ namespace LegSurf
 					P.S = &cur;
 					P.Tick = at;
 					bool acq = false;
-					if (i != 0 && (vz <= RISE_VZ ? surfOn : Sw.Bounce))
+					if (i != 0 && (vz <= RISE_VZ ? surfOn : Sw.AnyBounce()))
 					{
 						Work += 2;
 						acq = Acquire(W, P);
@@ -326,7 +326,7 @@ namespace LegSurf
 					if (vz > RISE_VZ && acq)
 					{
 						// check-only bounce: true where its bounce search would start
-						catchHere = P.Rising && P.HasLeg && P.Gap < CATCH_MESH;
+						catchHere = P.Rising && ((Sw.Bounce && P.HasLeg) || (Sw.HeadBounce && P.HasHead)) && P.Gap < CATCH_MESH;
 						if (!catchHere)
 						{
 							Bounce(W, cur, nullptr, Sw, r2);
@@ -528,7 +528,7 @@ namespace LegSurf
 		const Vector3D& v = body.P.Velocity;
 		if (body.P.OnGround || !body.Walk)
 			return Stop("landed");
-		if (!sw.Leg && !(v.z > RISE_VZ && sw.Bounce))
+		if (!sw.Leg && !(v.z > RISE_VZ && sw.AnyBounce()))
 			return Stop("switch off for this flight");
 		if (found.Type == Kind::Surf || found.Type == Kind::Bounce)
 			return Stop("caught");

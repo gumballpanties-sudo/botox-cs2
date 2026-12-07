@@ -30,6 +30,15 @@ namespace Variables::Misc
 	inline bool TextureBug = false;
 	inline Keybind TextureBugKey;
 
+	// bounce bind: the leg surf engine's rising path (Interium Leg Bounce / Head Bounce)
+	inline bool Bounce = false;
+	inline Keybind BounceKey;
+	inline bool BounceLeg = true;
+	inline bool BounceHead = true;
+	inline bool BounceDuckPose = true;
+	inline float BounceAssistFov = 30.f; // 0 = off
+	inline int BounceAssistTicks = 32;   // 0 = off
+
 	inline bool RiseBug = false;
 	inline Keybind RiseBugKey;
 	inline bool RiseBugVisualise = true;
@@ -46,6 +55,7 @@ namespace Variables::Misc
 	inline bool HeadSurfReverseBrake = false; // "endpoint braking": off = no brake / reverse at a lip end
 	inline bool HeadSurfAdvanced = false;     // "advanced": head surf + texturebug seam solver race per cmd
 	inline float HeadSurfAdvancedMs = 9.f;    // "CPU allowance" 1 .. 50
+	inline bool HeadSurfDuckPose = false;     // the leg surf engine's head mode may duck (user: opt-in, default off)
 }
 
 namespace MoveVars

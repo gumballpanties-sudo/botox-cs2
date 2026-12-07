@@ -148,6 +148,8 @@
     <ClCompile Include="core\features\movement\ground\edge_stop.cpp" />
     <ClCompile Include="core\features\movement\ground\quick_stop.cpp" />
     <ClCompile Include="core\features\movement\ground\slow_walk.cpp" />
+    <ClCompile Include="core\features\movement\ground\block_bot.cpp" />
+    <ClCompile Include="core\features\movement\head_surf\head_engine.cpp" />
     <ClCompile Include="core\features\movement\head_surf\head_lips.cpp" />
     <ClCompile Include="core\features\movement\head_surf\head_surf.cpp" />
     <ClCompile Include="core\features\movement\jump\air_auto_duck.cpp" />

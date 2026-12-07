@@ -753,9 +753,6 @@ void n_esp::render_commands( ImDrawList* list, const std::vector< esp_draw_cmd_t
 			list->AddText( font, size, cmd.p1, cmd.col1, cmd.str.c_str( ) );
 			break;
 		}
-		case e_cmd_type::inner_glow:
-			render_inner_glow( list, cmd );
-			break;
 		}
 	}
 }

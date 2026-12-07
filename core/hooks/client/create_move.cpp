@@ -94,5 +94,4 @@ void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 	// what the cmd carries as it goes out, after every module and lua: where the next tick starts
 	Movement::NoteSent(pUserCmd);
 
-	Prediction::RestoreAfterMove();
 }

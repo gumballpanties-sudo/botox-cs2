@@ -416,15 +416,17 @@ namespace MovementInternal
 
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
 		CCSPlayerController* pController = Globals::LocalPlayerController;
-		// the tb bind = the leg surf engine (leg + bounce); the old texturebug only for the air stuck bind
+		// the tb bind = the leg surf engine (leg; bounce = its own bind, joins this call); the old texturebug only for the air stuck bind
 		const bool texture_active = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive();
 		const bool airstuck_active = AirStuckVars::Enabled && AirStuckVars::Key.IsActive();
 		if (AirStuckVars::Enabled)
 			AirStuckCore::scan_air_stuck_lips(pCommand);
-		if (pCommand && !airstuck_active && LegSurfRanCommand != pCommand->CommandNumber)
+		// hs bind without the tb bind: the head surf slot makes this cmd's engine call
+		const bool head_bind = Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive();
+		if (pCommand && !airstuck_active && LegSurfRanCommand != pCommand->CommandNumber && (texture_active || !head_bind))
 		{
-			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, texture_active);
-			if (LegSurfHitCommand + 1 == pCommand->CommandNumber)
+			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, texture_active && LegSurfHeadWanted);
+			if (LegSurfHitCommand + 1 == pCommand->CommandNumber && !LegSurfLastHead)
 				TextureBugHitAt = GetTickCount64();
 		}
 		if (!airstuck_active || !pCommand || !pCommand->CSGOUserCmd.BaseUserCmd || !pPawn || !pController || !pPawn->IsEntityAlive())
@@ -467,7 +469,7 @@ namespace MovementInternal
 	// the published input again over what ran after the texturebug (later frames of a command: ReplayCurrent)
 	bool WriteTextureBug(CUserCmd* pCommand)
 	{
-		if (!TextureBugActive || !pCommand || !(Variables::Misc::TextureBug || AirStuckVars::Enabled))
+		if (!TextureBugActive || !pCommand || !(Variables::Misc::TextureBug || Variables::Misc::Bounce || AirStuckVars::Enabled))
 			return false;
 		if (LegSurfWrite(pCommand))
 			return true;

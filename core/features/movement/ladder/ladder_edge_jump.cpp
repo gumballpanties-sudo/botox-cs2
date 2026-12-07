@@ -24,7 +24,8 @@ namespace MovementInternal
 	// and the jump goes where it is a real one: this tick when the ladder ends inside it on ground, else at the landing on the top.
 	bool LadderEdgeJump(CUserCmd* pCommand, const PreState& pre, bool enabled)
 	{
-		constexpr uint32_t TOP_WAIT = 24;
+		// climb exit vz 150..290 comes back to feet height 24..46 ticks later (24 sent every top past 150 u/s to the side push)
+		constexpr uint32_t TOP_WAIT = 64;
 		static uint32_t jumpCommand = 0;
 		static uint32_t topCommand = 0;
 		if (!enabled)
@@ -73,26 +74,48 @@ namespace MovementInternal
 		else if (command > lastLadderCommand + 2)
 			lastLadderCommand = 0;
 
+		// 12-07 log: 3 of 6 armed tops stood on the lip with no jump: the ground tap waited on a trial that never agreed
+		static uint32_t topSeen = 0, topGaps = 0, topAir = 0;
 		if (topCommand && !onLadder)
 		{
-			if (command > topCommand + TOP_WAIT || (pre.Buttons & IN_JUMP))
+			if (topSeen && command > topSeen + 1)
+				topGaps += command - topSeen - 1;
+			topSeen = command;
+
+			if (pre.Buttons & IN_JUMP)
 			{
+				MESSAGE_INFO("[ladder] edge jump: cmd %u over the top, %u after the ladder: you pressed jump yourself, top jump dropped", command, command - topCommand);
+				topCommand = 0;
+				return false;
+			}
+			if (command > topCommand + TOP_WAIT)
+			{
+				MESSAGE_INFO("[ladder] edge jump: top jump from cmd %u gave up at cmd %u: %u air cmds without a landing, %u cmds not seen (key let go or another trick had them)",
+					topCommand, command, topAir, topGaps);
 				topCommand = 0;
 				return false;
 			}
 
+			// on the ground a jump at 0 always runs: no trial to agree first
 			float when = 0.f;
-			TrialPlayer probe;
-			const bool ground = pre.OnGround && TrialJumpAt(pCommand, 0.f, probe);
-			if (!ground && !(LandingJumpAt(pCommand, when) && TrialJumpAt(pCommand, when, probe)))
-				return false;
+			const bool ground = pre.OnGround;
+			if (!ground)
+			{
+				TrialPlayer probe;
+				if (!(LandingJumpAt(pCommand, when) && TrialJumpAt(pCommand, when, probe)))
+				{
+					topAir++;
+					return false;
+				}
+			}
 
 			tap(ground ? 0.f : when);
-			MESSAGE_INFO("[ladder] edge jump: cmd %u over the top, %u after the ladder: jump %s at %.4f (vz after %.1f)", command, command - topCommand,
-				ground ? "on the ground" : "at the landing", ground ? 0.f : when, probe.Velocity.z);
+			MESSAGE_INFO("[ladder] edge jump: cmd %u over the top, %u after the ladder: jump %s at %.4f (%u air cmds, %u not seen)", command, command - topCommand,
+				ground ? "on the ground" : "at the landing", when, topAir, topGaps);
 			topCommand = 0;
 			return true;
 		}
+		topSeen = topGaps = topAir = 0;
 
 		if (!onLadder || (pre.Buttons & IN_JUMP))
 			return false;
@@ -103,7 +126,7 @@ namespace MovementInternal
 		if (!TrialTick(pCommand, start, after) || start.MoveType != MOVETYPE_LADDER || after.MoveType == MOVETYPE_LADDER)
 			return false;
 
-		// "over the top" = still climbing, not moving off the face, and your keys land you at feet height or above within 24 ticks.
+		// "over the top" = still climbing, not moving off the face, and your keys land you at feet height or above within TOP_WAIT ticks.
 		// A side end or a ladder ending in the air lands lower or never: that one gets the ladder push below
 		const Vector3D normal = LadderNormal();
 		bool landed = false;
@@ -129,7 +152,7 @@ namespace MovementInternal
 		}
 		if (rising)
 			MESSAGE_INFO("[ladder] edge jump: cmd %u leaves a side / open end climbing (vz after %.1f, %s z %.1f from %.1f): ladder push now", command,
-				after.Velocity.z, landed ? "lands at" : "no landing in 24 ticks,", landZ, pre.Origin.z);
+				after.Velocity.z, landed ? "lands at" : "no landing in 64 ticks,", landZ, pre.Origin.z);
 
 		// the cmd as it goes out (no move keys) with the jump at 0 has to take you off as well
 		const uint64_t keys = pCommand->ButtonState.Value & MOVE_KEYS;

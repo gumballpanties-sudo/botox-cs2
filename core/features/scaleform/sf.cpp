@@ -10,8 +10,9 @@
 #include <string>
 #include <thread>
 
-/* scaleform hud = USELESSSRCCODE\scaleform-hud-cs2-main 1:1. its js ( js/*.js, packed by tools/sf_pack.py ) restyles the stock cs2 hud
-   in the CSGOHud context; art loads through its file://{hud}/ ParseImageURL hook from C:\botox-cs2\scaleform, filled from botox-assets */
+/* scaleform hud = USELESSSRCCODE\scaleform-hud-cs2-main + csgo moi v2 art / hint / spectator weapon ( tools/sf_moi_art.py ). its js
+   ( js/*.js, packed + off-tracked by tools/sf_pack.py ) restyles the stock cs2 hud in the CSGOHud context; art loads through its
+   file://{hud}/ ParseImageURL hook from C:\botox-cs2\scaleform, filled from botox-assets */
 namespace
 {
 	constexpr const char* k_scheme  = "file://{hud}/";
@@ -62,7 +63,21 @@ namespace
 		void* m_pending = nullptr;
 		std::uint64_t m_seen_at = 0;
 		bool m_art_logged = false, m_blocked_logged = false;
+		/* scripts ran and SfOff didn't yet. NOT m_loaded: the hud panel + its js outlive leaving a game ( chud_level_init ),
+		   so off in the main menu must still undo them */
+		std::atomic< bool > m_js_live{ false };
 	} g{ };
+
+	/* game thread. js/_track.js: every module write on a stock panel undone, own panels deleted, loops + events muted.
+	   run now, not queued: f_view drops queued js outside a game */
+	void unload_scripts( const char* why )
+	{
+		const bool ran = n_view::run_hud_script_now(
+			"try { if (typeof SfOff === 'function') SfOff(); } catch (error) { $.Msg('[f_sf] SfOff: ' + error); }" );
+		MESSAGE_INFO( "[f_sf] off ( %s ): %s", why, ran ? "stock hud restored" : "no hud panel, js gone with it" );
+		g.m_js_live = false;
+		g.m_loaded = g.m_pending = nullptr;
+	}
 
 	void load_scripts( )
 	{
@@ -92,15 +107,17 @@ void f_sfmoi::shutdown( )
 	/* a detached download still runs dll code */
 	for ( int i = 0; i < 500 && g_art.load( ) == art_fetching; ++i )
 		Sleep( 20 );
+	/* SfOff must run before the ParseImageURL hook goes ( game thread, next paint ) */
+	for ( int i = 0; i < 100 && g.m_js_live; ++i )
+		Sleep( 10 );
 }
 
 /* game thread. donor followHudPanel: load once per hud panel, after it stayed the same k_load_delay */
 void f_sfmoi::on_paint( )
 {
-	if ( g_ctx.m_unloading )
-		return;
-	if ( !game_ready( ) ) {
-		g.m_loaded = g.m_pending = nullptr;
+	if ( g_ctx.m_unloading ) {
+		if ( g.m_js_live )
+			unload_scripts( "eject" );
 		return;
 	}
 
@@ -111,10 +128,10 @@ void f_sfmoi::on_paint( )
 		MESSAGE_INFO( "[f_sf] scaleform hud waits: chud / minecraft hud is on" );
 	g.m_blocked_logged = wanted && blocked;
 
-	if ( !wanted || blocked ) {
-		/* ponytail: donor has no undo, its restyle lives in the hud panel until cs2 rebuilds it; per-module restore if off mid-map matters */
-		if ( g.m_loaded )
-			MESSAGE_INFO( "[f_sf] off: restyle stays until cs2 rebuilds the hud ( reconnect / map change )" );
+	if ( ( !wanted || blocked ) && g.m_js_live )
+		unload_scripts( blocked ? "chud / minecraft hud on" : "menu" );
+
+	if ( !game_ready( ) || !wanted || blocked ) {
 		g.m_loaded = g.m_pending = nullptr;
 		return;
 	}
@@ -149,7 +166,8 @@ void f_sfmoi::on_paint( )
 	if ( now - g.m_seen_at < k_load_delay )
 		return;
 	load_scripts( );
-	g.m_loaded = panel;
+	g.m_loaded  = panel;
+	g.m_js_live = true;
 }
 
 void f_sfmoi::on_frame_stage( int ) { }

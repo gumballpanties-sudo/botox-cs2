@@ -55,6 +55,9 @@ namespace MovementInternal
 	void EdgeJump(CUserCmd* pCommand, const PreState& pre);
 	void EdgeStop(CUserCmd* pCommand, const PreState& pre);
 	void FastLadder(CUserCmd* pCommand);
+	// blockbot wrote this cmd's move: the strafers keep out
+	void BlockBot(CUserCmd* pCommand, const PreState& pre);
+	extern uint32_t BlockBotCommand;
 
 	// ---- jump\ ----
 

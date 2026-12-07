@@ -408,6 +408,12 @@
     <ClCompile Include="core\features\movement\ground\slow_walk.cpp">
       <Filter>core\features\movement\ground</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\movement\ground\block_bot.cpp">
+      <Filter>core\features\movement\ground</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\head_surf\head_engine.cpp">
+      <Filter>core\features\movement\head_surf</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\movement\head_surf\head_lips.cpp">
       <Filter>core\features\movement\head_surf</Filter>
     </ClCompile>

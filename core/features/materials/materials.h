@@ -99,6 +99,13 @@ namespace n_materials
 	void chams_frame( bool restore );
 	// esp preview agent + occluded twin entity index ( -1 = none ), hidden = twin's weapon etc ( up to 4 )
 	void chams_set_preview( int vis, int occ, const int* hidden = nullptr, int n_hidden = 0 );
+	// esp players with internal glow ( game thread, every paint, n = 0 clears ): pawn entity index, esp visibility, distance fade
+	struct inner_glow_target_t {
+		int index;
+		bool visible;
+		float fade;
+	};
+	void chams_inner_glow( const inner_glow_target_t* targets, int n );
 	/* render workers: owner = scene object owner entity index. true = drew the object's layers ( caller skips its own generate ) */
 	bool chams_generate( fn_generate_t original, void* desc, void* object, void* view, output_buffer_t* buffer, int owner, void*& result );
 

@@ -1008,87 +1008,6 @@ namespace
 			push_hitboxes( out, eye, s.shapes, std::clamp( ( duration - ( now - s.time ) ) / fade, 0.f, 1.f ) );
 	}
 
-	/* body thickness at a bone, fraction of the torso radius */
-	float inner_glow_bone_radius( const int bone )
-	{
-		switch ( bone ) {
-		case BONE_HEAD_0: return 0.75f;
-		case BONE_NECK_0: return 0.45f;
-		case BONE_SPINE_3: return 0.95f;
-		case BONE_SPINE_2: return 1.f;
-		case BONE_SPINE_1: return 0.95f;
-		case BONE_SPINE_0:
-		case BONE_PELVIS: return 0.9f;
-		case BONE_CLAVICLE_L:
-		case BONE_CLAVICLE_R: return 0.55f;
-		case BONE_ARM_UPPER_L:
-		case BONE_ARM_UPPER_R: return 0.5f;
-		case BONE_ARM_LOWER_L:
-		case BONE_ARM_LOWER_R: return 0.38f;
-		case BONE_HAND_L:
-		case BONE_HAND_R: return 0.3f;
-		case BONE_LEG_UPPER_L:
-		case BONE_LEG_UPPER_R: return 0.7f;
-		case BONE_LEG_LOWER_L:
-		case BONE_LEG_LOWER_R: return 0.5f;
-		case BONE_ANKLE_L:
-		case BONE_ANKLE_R: return 0.38f;
-		default: return 0.55f;
-		}
-	}
-
-	/* internal glow: body shape ( bones = tapered capsules, smooth union ) or box, lit from its edge inward. one shader quad per player,
-	   so overlaps never stack. glow layout = esp.cpp k_inner_ps cbuffer */
-	void push_inner_glow( std::vector< n_esp::esp_draw_cmd_t >& out, const n_esp::esp_player_t& player, const n_esp::w2s_fn& w2s = w2s_live )
-	{
-		constexpr int k_max_segs = 24;
-		const c_color col = player.visible ? GET_VARIABLE( g_variables.m_inner_glow_vis_color, c_color ) : GET_VARIABLE( g_variables.m_inner_glow_invis_color, c_color );
-		const float intensity = GET_VARIABLE( g_variables.m_inner_glow_intensity, float );
-
-		n_esp::esp_draw_cmd_t c;
-		c.type = n_esp::e_cmd_type::inner_glow;
-		c.col1 = col.get_u32( std::clamp( player.alpha, 0.f, 1.f ) );
-
-		if ( !GET_VARIABLE( g_variables.m_inner_glow_bones, bool ) ) {
-			if ( player.box.width < 2.f || player.box.height < 2.f )
-				return;
-			const float size = GET_VARIABLE( g_variables.m_inner_glow_size, float );
-			c.p1   = ImVec2( player.box.left, player.box.top );
-			c.p2   = ImVec2( player.box.right, player.box.bottom );
-			c.glow = { ImVec4( 0.f, 1.f, ( std::max )( size / 3.f, 0.5f ), 0.f ), ImVec4( 0.f, intensity, 0.f, 0.f ), ImVec4( c.p1.x, c.p1.y, c.p2.x, c.p2.y ) };
-			out.push_back( std::move( c ) );
-			return;
-		}
-
-		// px per unit from the hull ( crouch shrinks both ), 100% = natural 7u torso radius
-		const float hull_h = player.has_obb ? player.obb_maxs.z - player.obb_mins.z : 72.f;
-		const float torso  = player.box.height / ( std::max )( hull_h, 1.f ) * 7.f * GET_VARIABLE( g_variables.m_inner_glow_bone_width, float ) / 100.f;
-		if ( torso < 0.75f || player.skeleton_edges.empty( ) )
-			return;
-
-		c.glow.reserve( 2 + 2 * k_max_segs );
-		c.glow.resize( 2 );
-		float l = FLT_MAX, t = FLT_MAX, r = -FLT_MAX, b = -FLT_MAX;
-		for ( const auto& e : player.skeleton_edges ) {
-			Vector2D a{ }, p{ };
-			if ( static_cast< int >( c.glow.size( ) ) >= 2 + 2 * k_max_segs || !w2s( e.child_pos, a ) || !w2s( e.parent_pos, p ) )
-				continue;
-			const float ra = torso * inner_glow_bone_radius( e.child ), rp = torso * inner_glow_bone_radius( e.parent );
-			c.glow.emplace_back( a.x, a.y, p.x, p.y );
-			c.glow.emplace_back( ra, rp, 0.f, 0.f );
-			l = ( std::min )( { l, a.x - ra, p.x - rp } ), r = ( std::max )( { r, a.x + ra, p.x + rp } );
-			t = ( std::min )( { t, a.y - ra, p.y - rp } ), b = ( std::max )( { b, a.y + ra, p.y + rp } );
-		}
-		const int n = ( static_cast< int >( c.glow.size( ) ) - 2 ) / 2;
-		if ( n == 0 )
-			return;
-		c.glow[ 0 ] = ImVec4( static_cast< float >( n ), 0.f, torso * 0.45f, torso * 0.2f );
-		c.glow[ 1 ] = ImVec4( 0.15f, intensity, 0.f, 0.f );
-		c.p1        = ImVec2( l - 2.f, t - 2.f );
-		c.p2        = ImVec2( r + 2.f, b + 2.f );
-		out.push_back( std::move( c ) );
-	}
-
 	/* ---- wallbang flag: the game's own bullet walk ( velocity shared::penetration ). client 0x180883380 fills the hit list along
 	        start + delta ( vectors by pointer, filter by pointer ), 0x1808859b0 then spends damage through it. tools/esp_wallbang_sig_check.py ---- */
 	struct alignas( 8 ) bullet_trace_t {
@@ -1128,7 +1047,7 @@ namespace
 	using fn_bullet_spend_t = void( __fastcall* )( bullet_trace_t*, float, float, float, int, int, std::uintptr_t );
 
 	struct bullet_weapon_t {
-		float damage = 0.f, penetration = 0.f, range_modifier = 0.f, range = 0.f;
+		float damage = 0.f, penetration = 0.f, range_modifier = 0.f, range = 0.f, headshot_multiplier = 4.f;
 	};
 
 	struct bullet_fns_t {
@@ -1213,6 +1132,8 @@ namespace
 		out.penetration    = read_schema< float >( vdata, "CCSWeaponBaseVData", "m_flPenetration" );
 		out.range_modifier = read_schema< float >( vdata, "CCSWeaponBaseVData", "m_flRangeModifier" );
 		out.range          = read_schema< float >( vdata, "CCSWeaponBaseVData", "m_flRange" );
+		if ( const float hs = read_schema< float >( vdata, "CCSWeaponBaseVData", "m_flHeadshotMultiplier" ); hs > 0.f )
+			out.headshot_multiplier = hs;
 		return out.damage > 0.f && out.penetration > 0.f && out.range > 0.f; // knives / grenades / taser = no
 	}
 
@@ -1252,7 +1173,7 @@ namespace
 	}
 
 	void collect_players( C_CSPlayerPawn* local_pawn, CCSPlayerController* local_ctrl, const std::vector< Cache::Entities >& entities,
-	                      std::vector< n_esp::esp_draw_cmd_t >& out )
+	                      std::vector< n_esp::esp_draw_cmd_t >& out, std::vector< n_materials::inner_glow_target_t >& inner )
 	{
 		const bool esp_on  = esp_bind_active( GET_VARIABLE( g_variables.m_players_key, key_bind_t ) );
 		const bool glow_on = GET_VARIABLE( g_variables.m_glow_enable, bool );
@@ -1342,6 +1263,10 @@ namespace
 
 			if ( !esp_on )
 				continue;
+
+			// before the box: the model pass needs no projection, so it holds up close / half off screen
+			if ( GET_VARIABLE( g_variables.m_inner_glow, bool ) )
+				inner.push_back( { EntitySystem::GetEntityIndex( pawn ), player.visible, alpha } );
 
 			player.alpha    = alpha;
 			player.distance = dist;
@@ -1435,8 +1360,6 @@ namespace
 			player.los_start = head_pos;
 			player.los_end   = head_pos + fwd * 120.f;
 
-			if ( GET_VARIABLE( g_variables.m_inner_glow, bool ) )
-				push_inner_glow( out, player );
 			if ( hitboxes_live && read_hitboxes( pawn, shapes ) )
 				push_hitboxes( out, local_eye, shapes, alpha );
 
@@ -1673,7 +1596,7 @@ std::uint32_t n_esp::hitbox_centers( void* pawn, const char* const* bones, const
 
 bool n_esp::hitbox_capsules( void* pawn, std::vector< esp_hitbox_t >& out ) { return read_hitboxes( pawn, out ); }
 
-float n_esp::wall_damage( C_CSPlayerPawn* local, const Vector3D& eye, const Vector3D& point, const int target_index )
+float n_esp::wall_damage( C_CSPlayerPawn* local, const Vector3D& eye, const Vector3D& point, const int target_index, const int hitgroup )
 {
 	bullet_weapon_t weapon{ };
 	if ( !local || !local_bullet_weapon( local, weapon ) )
@@ -1686,9 +1609,18 @@ float n_esp::wall_damage( C_CSPlayerPawn* local, const Vector3D& eye, const Vect
 	float damage        = 0.f;
 	const Vector3D delta = ( point - eye ).Normalize( ) * weapon.range;
 	// damage on reaching the target, wall or not ( reaches_through's return = "went through a wall" only )
-	if ( !seh_bullet_trace( &trace, eye, delta, &filter, weapon, local->GetTeamNum( ) ) )
-		return 0.f;
-	bullet_reaches_through( trace, target_index, &damage );
+	const bool traced = seh_bullet_trace( &trace, eye, delta, &filter, weapon, local->GetTeamNum( ) );
+	const bool thru   = traced && bullet_reaches_through( trace, target_index, &damage );
+	// raw hit damage = before hitgroup scale ( velocity scale_damage; armor ignored )
+	if ( hitgroup == 1 )
+		damage *= weapon.headshot_multiplier;
+	else if ( hitgroup == 3 )
+		damage *= 1.25f;
+	static ULONGLONG last_log = 0;
+	if ( const ULONGLONG now = GetTickCount64( ); now - last_log > 1000 ) {
+		last_log = now;
+		MESSAGE_INFO( "[aimbot] autowall traced %d hits %d thru %d dmg %.1f group %d target %d", traced, trace.num_hits, thru, damage, hitgroup, target_index );
+	}
 	return damage;
 }
 
@@ -1746,9 +1678,7 @@ bool n_esp::preview_agent( preview_agent_t& out )
 
 void n_esp::draw_preview_extras( const esp_player_t& player, const preview_agent_t* live, const w2s_fn& w2s, std::vector< esp_draw_cmd_t >& out )
 {
-	if ( GET_VARIABLE( g_variables.m_inner_glow, bool ) )
-		push_inner_glow( out, player, w2s );
-	if ( live && !live->hitboxes.empty( ) && GET_VARIABLE( g_variables.m_players_hitboxes, bool ) )
+	if ( live &&!live->hitboxes.empty( ) && GET_VARIABLE( g_variables.m_players_hitboxes, bool ) )
 		push_hitboxes( out, live->cam_origin, live->hitboxes, player.alpha, w2s );
 }
 
@@ -1797,43 +1727,6 @@ float4 main(PS_INPUT i) : SV_Target
 }
 )";
 
-	/* internal glow: signed distance to the body ( smooth union of tapered capsules ) or box, alpha = edge falloff inward.
-	   h0 = count, mode ( 1 = box in s[ 0 ] ), falloff px, smooth px; h1 = fill, intensity; s = ( a, b ) then ( ra, rb ) per capsule */
-	constexpr const char* k_inner_ps = R"(
-cbuffer inner_cb : register(b0) { float4 h0; float4 h1; float4 s[48]; };
-struct PS_INPUT { float4 pos : SV_POSITION; float4 col : COLOR0; float2 uv : TEXCOORD0; };
-float capsule(float2 p, float4 seg, float2 r)
-{
-    float2 pa = p - seg.xy, ba = seg.zw - seg.xy;
-    float h = saturate(dot(pa, ba) / max(dot(ba, ba), 1e-4));
-    return length(pa - ba * h) - lerp(r.x, r.y, h);
-}
-float smin(float a, float b, float k)
-{
-    float h = saturate(0.5 + 0.5 * (b - a) / k);
-    return lerp(b, a, h) - k * h * (1.0 - h);
-}
-float4 main(PS_INPUT i) : SV_Target
-{
-    float2 p = i.pos.xy;
-    float d = 1e5;
-    if (h0.y > 0.5) {
-        float2 c = (s[0].xy + s[0].zw) * 0.5, e = (s[0].zw - s[0].xy) * 0.5;
-        float2 q = abs(p - c) - e;
-        d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-    } else {
-        int n = (int)h0.x;
-        [loop] for (int k = 0; k < 24; ++k) {
-            if (k >= n) break;
-            d = smin(d, capsule(p, s[2 * k], s[2 * k + 1].xy), max(h0.w, 0.01));
-        }
-    }
-    float inside = saturate(0.5 - d);
-    float rim = exp(-max(-d, 0.0) / max(h0.z, 0.01));
-    return float4(i.col.rgb, i.col.a * inside * saturate((h1.x + (1.0 - h1.x) * rim) * h1.y));
-}
-)";
-
 	/* render thread. one compiled pixel shader + cbuffer, swapped into the backend for the draws between on / off callbacks */
 	struct custom_ps_t {
 		const char* src;
@@ -1844,7 +1737,6 @@ float4 main(PS_INPUT i) : SV_Target
 		bool failed           = false;
 	};
 	custom_ps_t g_outline{ k_outline_ps, 16, "preview outline" };
-	custom_ps_t g_inner{ k_inner_ps, 50 * 16, "inner glow" };
 	ID3D11PixelShader* g_ps_saved[ 2 ]{ };
 
 	bool ps_ready( dx11_backend_t* bd, custom_ps_t& s )
@@ -1915,33 +1807,6 @@ float4 main(PS_INPUT i) : SV_Target
 		const float params[ 4 ] = { static_cast< float >( reinterpret_cast< std::intptr_t >( cmd->UserCallbackData ) ) / 100.f, 0.f, 0.f, 0.f };
 		ps_on( g_outline, params, sizeof( params ) );
 	}
-
-	/* user data = cbuffer copy, alive until the frame after ( callbacks run in this frame's RenderDrawData ) */
-	std::deque< std::array< ImVec4, 50 > > g_inner_data;
-	int g_inner_frame = -1;
-
-	void inner_on( const ImDrawList*, const ImDrawCmd* cmd )
-	{
-		ps_on( g_inner, cmd->UserCallbackData, sizeof( std::array< ImVec4, 50 > ) );
-	}
-}
-
-void n_esp::render_inner_glow( ImDrawList* list, const esp_draw_cmd_t& cmd )
-{
-	// no shader = the quad would draw as a solid block
-	if ( !list || cmd.glow.size( ) < 3 || !ps_ready( backend( ), g_inner ) )
-		return;
-	if ( g_inner_frame != ImGui::GetFrameCount( ) ) {
-		g_inner_frame = ImGui::GetFrameCount( );
-		g_inner_data.clear( );
-	}
-	auto& data = g_inner_data.emplace_back( );
-	data.fill( ImVec4( 0.f, 0.f, 0.f, 0.f ) );
-	std::copy_n( cmd.glow.begin( ), ( std::min )( cmd.glow.size( ), data.size( ) ), data.begin( ) );
-	list->AddCallback( inner_on, data.data( ) );
-	list->AddRectFilled( cmd.p1, cmd.p2, cmd.col1 );
-	list->AddCallback( ps_off, nullptr );
-	list->AddCallback( ImDrawCallback_ResetRenderState, nullptr );
 }
 
 void n_esp::draw_preview_glow( ImDrawList* list, void* texture, const ImVec2 min, const ImVec2 max, const bool visible )
@@ -1971,6 +1836,7 @@ void f_esp::on_paint( )
 	// publish, not clear: g_glow_next may hold the menu preview pair ( main menu = not in game )
 	if ( g_ctx.m_unloading || !Interfaces::pEngineClient || !Interfaces::pEngineClient->IsInGame( ) ) {
 		n_esp::reset_grenades( );
+		n_materials::chams_inner_glow( nullptr, 0 );
 		publish_glow( );
 		std::lock_guard lock( g_esp_mutex );
 		g_esp_cmds.clear( );
@@ -1981,6 +1847,7 @@ void f_esp::on_paint( )
 	CCSPlayerController* local_ctrl  = CCSPlayerController::GetLocalPlayer( );
 	if ( !local_pawn ) {
 		n_esp::reset_grenades( );
+		n_materials::chams_inner_glow( nullptr, 0 );
 		publish_glow( );
 		std::lock_guard lock( g_esp_mutex );
 		g_esp_cmds.clear( );
@@ -1991,7 +1858,9 @@ void f_esp::on_paint( )
 	std::vector< n_esp::esp_draw_cmd_t > cmds;
 	cmds.reserve( 256 );
 
-	collect_players( local_pawn, local_ctrl, entities, cmds );
+	std::vector< n_materials::inner_glow_target_t > inner;
+	collect_players( local_pawn, local_ctrl, entities, cmds, inner );
+	n_materials::chams_inner_glow( inner.data( ), static_cast< int >( inner.size( ) ) );
 	collect_edicts( local_pawn, entities, cmds );
 	n_esp::collect_grenades( cmds );
 	publish_glow( );

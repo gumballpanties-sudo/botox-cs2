@@ -19,8 +19,6 @@ var MoneyBase = {
 	iconGap: 26,
 };
 
-var PlateAlpha = 'f6';
-var PlateGradient = 'gradient( linear, 100% 0%, 0% 0%, from( #00000000 ), color-stop( 0.25, #000000' + PlateAlpha + ' ), to( #000000' + PlateAlpha + ' ) )';
 var MoneyPlate = $.CreatePanel('Panel', Root, 'Money');
 
 MoneyPlate.style.horizontalAlign = 'left';
@@ -29,22 +27,14 @@ MoneyPlate.style.marginLeft = MoneyBase.left + 'px';
 MoneyPlate.style.marginTop = MoneyBase.top + 'px';
 MoneyPlate.style.width = MoneyBase.width + 'px';
 MoneyPlate.style.height = MoneyBase.height + 'px';
-MoneyPlate.style.backgroundColor = PlateGradient;
+PaintArt(MoneyPlate, 'moneyplate', {opacity: ArtPlateAlpha()});
 MoneyPlate.style.visibility = 'collapse';
 
 var MoneyApplyAlpha = function (alpha) {
 	if (typeof alpha !== 'number' || !isFinite(alpha) || !MoneyPlate)
 		return false;
 	alpha = Math.max(0, Math.min(1, alpha));
-	var scaled = Math.round(parseInt(PlateAlpha, 16) * alpha);
-	var hex = ('0' + scaled.toString(16)).slice(-2);
-	var gradient = 'gradient( linear, 100% 0%, 0% 0%, from( #00000000 ), color-stop( 0.25, #000000'
-		+ hex + ' ), to( #000000' + hex + ' ) )';
-	if (MoneyPlate.Gradient === gradient)
-		return true;
-	MoneyPlate.Gradient = gradient;
-	MoneyPlate.style.backgroundColor = gradient;
-	return true;
+	return PaintArt(MoneyPlate, 'moneyplate', {opacity: String(alpha)});
 };
 
 var MoneyRow = $.CreatePanel('Panel', MoneyPlate, 'MoneyRow');

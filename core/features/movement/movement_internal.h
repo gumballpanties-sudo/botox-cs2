@@ -261,6 +261,12 @@ namespace MovementInternal
 
 	void HeadSurf(CUserCmd* pCommand, const PreState& pre);
 	bool WriteHeadSurf(CUserCmd* pCommand);
+
+	// ---- defined in head_surf\head_engine.cpp (hybrid: the leg surf engine's head mode on cmds the head surf does not steer) ----
+
+	bool HeadEngineWanted(uint32_t command); // before HeadSurfActive is cleared for the cmd
+	void HeadSurfEngine(CUserCmd* pCommand, const PreState& pre);
+	bool WriteHeadSurfRide(CUserCmd* pCommand);
 	void DrawHeadSurf();
 
 	// ---- defined in edgebug\edgebug.cpp ----
@@ -276,7 +282,8 @@ namespace MovementInternal
 	void PixelSurfRide(CUserCmd* pCommand, const PreState& pre);
 	bool WritePixelSurfRide(CUserCmd* pCommand);
 	extern uint32_t LegSurfRanCommand; // the engine already searched this cmd (ps slot): the tb slot does not again
-	bool LegSurfBindRun(CUserCmd* pCommand, const PreState& pre, bool leg, bool bounce); // true: the engine owns the cmd
+	bool LegSurfBindRun(CUserCmd* pCommand, const PreState& pre, bool leg, bool head, bool bounce = true); // true: the engine owns the cmd; bounce = the bounce bind may join
+	extern bool LegSurfHeadWanted; // this cmd's ps / tb engine call searches the head too (hs bind, the old head surf not holding)
 
 	// ---- defined in texturebug\ ----
 

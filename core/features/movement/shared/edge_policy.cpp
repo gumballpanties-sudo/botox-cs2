@@ -637,6 +637,35 @@ namespace
 	// hangs on the last bits (about one in ten), so they are run until one does and is as good as the plan's best.
     double LevelSide(const Input& in,const Rail& rail);
 
+	// Live 12-07: rides end where the server drops a catch the trial made (31 in a row, then a 0.19 u correction), and which approach
+	// catches hangs on the last bits. A catch that also holds from starts 1 ulp off is worth more than one that does not.
+	constexpr double FRAGILE = 1.0;
+	int FragileMask(const Input& in, const Rail& rail, const Move& move, void* pContext)
+	{
+		const auto nudge = [](Vec v, float to) { return Vec{ std::nextafter(v.x, to), std::nextafter(v.y, to), std::nextafter(v.z, to) }; };
+		int mask = 0;
+		for (int k = 0; k < 6; ++k)
+		{
+			const float to = (k & 1) ? HUGE_VALF : -HUGE_VALF;
+			Outcome start{ in.Origin, in.Velocity, in.Remainder };
+			if (k < 2)
+				start.Origin = nudge(in.Origin, to);
+			else if (k < 4)
+				start.Velocity = nudge(in.Velocity, to);
+			else
+				start.Remainder += (k & 1) ? 0x1p-26 : -0x1p-26;
+
+			Outcome outcome;
+			if (!in.EvaluateAt(pContext, move, start, outcome))
+				return -1;
+			const Vec moved{ outcome.Origin.x - start.Origin.x, outcome.Origin.y - start.Origin.y, outcome.Origin.z - start.Origin.z };
+			const double gap = GapOf(in, outcome.Origin);
+			if (std::fabs(Dot(moved, rail.Out)) > SAME_ACROSS || outcome.Velocity.z < start.Velocity.z - 2.0 * in.HalfFall + 0.5 || gap < 0.0003 || gap >= WINDOW)
+				mask |= 1 << k;
+		}
+		return mask;
+	}
+
 	bool OnEdge(const Input& in, const Rail& rail, EvaluateFn evaluate, void* pContext, Output& out)
 	{
 		const double closing = Closing(in, in.Velocity);
@@ -763,7 +792,8 @@ namespace
 
 		bool have = false;
         bool bestProgress=false;
-		double best = -1e9;
+		double best = -1e9, bestScore = -1e9;
+		bool bestRobust = true;
 		bool back = false;
 		out.Ideal = plan.Best(now, DEPTH, &back);
         if(protect)back=false;
@@ -818,22 +848,31 @@ namespace
 				else if (ahead.Crosses && ahead.Rails < AHEAD_ENOUGH)
 					value -= THIN;
 
+				// catch against catch only: against a hold the catch keeps its value
+				const int fragile = in.EvaluateAt ? FragileMask(in, rail, move, pContext) : -1;
+				out.Fragile += fragile > 0;
+				out.Robust += fragile == 0;
+				const double score = value - (fragile > 0 ? FRAGILE : 0.0);
+
 				const bool goodProgress=preserves(outcome);
-				if (!have || (goodProgress!=bestProgress?goodProgress:value>best))
+				if (!have || (goodProgress!=bestProgress?goodProgress:score>bestScore))
 				{
 					have = true;
                     bestProgress=goodProgress;
 					best = value;
+					bestScore = score;
+					bestRobust = fragile <= 0;
 					out.Ahead = ahead.Crosses ? ahead.Rails : -1;
 					out.AheadTried = ahead.Tried;
 					out.Move = move;
 					out.Result = outcome;
 					out.Step = steps[which];
 					out.InsideAfter = inside;
+					out.FragileMask = fragile;
 				}
 
 				// as good as the plan's best, or a few to choose from
-				if ((bestProgress&&best >= out.Ideal - 0.08) || out.Catches >= (in.Trace ? 24 : 10))
+				if ((bestProgress&&bestRobust&&best >= out.Ideal - 0.08) || out.Catches >= (in.Trace ? 24 : 10))
 					break;
 
 				// a hold is better than this, and nothing much better is to be had
@@ -858,6 +897,7 @@ namespace
 
 		out.ProgressLost=!holdProgress;
 		out.What = Kind::Hold;
+		out.FragileMask = -1;
 		out.Ahead = holdAhead.Crosses ? holdAhead.Rails : -1;
 		out.AheadTried = holdAhead.Tried;
 		out.Move = holdMove;

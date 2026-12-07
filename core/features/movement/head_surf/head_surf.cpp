@@ -137,6 +137,7 @@ namespace
 		bool Ok = false;
 		bool Catch = false;
 		Vector3D Origin, Velocity;
+		int Fragile = -1;
 		char Steps[320] = {};
 		uint32_t DiffLogged = 0;
 	};
@@ -164,8 +165,27 @@ namespace
 		}
 	}
 
+	int HeadPlanFragile = -1; // the rail catch written: EdgePolicy::Output::FragileMask, -1 unchecked / not a rail catch
+	int FragileSeen[4] = {};  // checked rail catches since the last surf over: kept robust, kept fragile, lost robust, lost fragile
+
+	const char* FragileText(int mask, char (&out)[24])
+	{
+		if (mask < 0)
+			return "unchecked";
+		if (!mask)
+			return "no";
+		static constexpr const char* KIND[] = { "o-", "o+", "v-", "v+", "r-", "r+" };
+		out[0] = 0;
+		for (int k = 0; k < 6; ++k)
+			if (mask & (1 << k))
+				strcat_s(out, KIND[k]);
+		return out;
+	}
+
 	void NotePlanned(CUserCmd* pCommand, bool caught)
 	{
+		Planned.Fragile = HeadPlanFragile;
+		HeadPlanFragile = -1;
 		Planned.Command = pCommand->CommandNumber;
 		Planned.Ok = head_audit::picked_ok;
 		Planned.Catch = caught;
@@ -220,6 +240,8 @@ namespace
 		double MostMs = 0.0;
 		int Mismatches = 0;
 		int Refused = 0;
+		int PickRobust = 0, PickFragile = 0;    // rail catches written, checked from starts 1 ulp off
+		int TriedRobust = 0, TriedFragile = 0;  // every checked catch of the searches
 		float StartZ = 0.f;
 		float LastZ = 0.f;
 		float LipZ = 0.f;
@@ -230,6 +252,7 @@ namespace
 	bool Steered = false;            // the last command was steered to a lip that is still to come
 	ULONGLONG ComingOff = 0;
 	ULONGLONG RailLog = 0;
+	ULONGLONG RailTimeLog = 0;
 	ULONGLONG FaceLog = 0;
 	ULONGLONG PhaseLog = 0;
 	uint32_t ScannedCommand = 0;
@@ -259,10 +282,16 @@ namespace
 		if (Surf.Catches > 0)
 			MESSAGE_INFO("[headsurf] surf held: gap %.5f .. %.5f, top %.4f .. %.4f over the lip, %d catches with no approach of the next command known to hold; the last catch: %d of %d tries caught in %.2f ms, the next command's approaches %d of %d",
 				Surf.GapLow, Surf.GapHigh, Surf.InsideLow, Surf.InsideHigh, Surf.DeadAhead, Surf.LastCatches, Surf.LastTries, Surf.LastMs, Surf.LastAhead, Surf.LastAheadTried);
+		MESSAGE_INFO("[headsurf] surf fragility: written %d robust / %d fragile (of %d / %d catches tried); the game kept %d robust, %d fragile, lost %d robust, %d fragile",
+			Surf.PickRobust, Surf.PickFragile, Surf.TriedRobust, Surf.TriedFragile, FragileSeen[0], FragileSeen[1], FragileSeen[2], FragileSeen[3]);
+		std::fill(std::begin(FragileSeen), std::end(FragileSeen), 0);
 	}
+
+	bool RunEndedSinceStage = false;
 
 	void EndRun(const char* reason)
 	{
+		RunEndedSinceStage = true;
 		RunState& run = State.Run;
 		if (run.Held > 0)
 			MESSAGE_INFO("[headsurf] run over after %d held commands (the game held %d of them, %d in a row at most): %s", run.Held, run.LiveHeld, run.LiveMost, reason);
@@ -1159,6 +1188,7 @@ namespace
 		double Until = 0.0;
 		const char* Refused = nullptr;
 		int JumpTick = 0;
+		bool TimedOut = false;
 	};
 
 	HeadPlan RailPlan(const Search& search, const EdgePolicy::Move& move)
@@ -1174,7 +1204,7 @@ namespace
 	{
 		RailSearch& rail = *static_cast<RailSearch*>(pContext);
 		Search& search = *rail.pSearch;
-		if ((HeadSearchDeadline<1e29&&AirModel::Clock()>=HeadSearchDeadline)||ElapsedMs(search) >= (std::min)(rail.Until,HeadSearchLimit)){return false;}
+		if ((HeadSearchDeadline<1e29&&AirModel::Clock()>=HeadSearchDeadline)||ElapsedMs(search) >= (std::min)(rail.Until,HeadSearchLimit)){rail.TimedOut=true;return false;}
 
 		const HeadPlan plan = RailPlan(search, move);
 		if (rail.pCall)
@@ -1199,6 +1229,25 @@ namespace
 			out.Origin.z -= 1000.f;
 			out.Velocity = EdgePolicy::Vec{ 0.f, 0.f, -2000.f };
 		}
+		return true;
+	}
+
+	// the probe only: a whole trial per nudge costs too much
+	bool EvaluateRailAt(void* pContext, const EdgePolicy::Move& move, const EdgePolicy::Outcome& start, EdgePolicy::Outcome& out)
+	{
+		RailSearch& rail = *static_cast<RailSearch*>(pContext);
+		Search& search = *rail.pSearch;
+		if (!rail.pCall || (HeadSearchDeadline < 1e29 && AirModel::Clock() >= HeadSearchDeadline) || ElapsedMs(search) >= (std::min)(rail.Until, HeadSearchLimit))
+			return false;
+
+		const HeadPlan plan = RailPlan(search, move);
+		const float origin[3] = { start.Origin.x, start.Origin.y, start.Origin.z };
+		const float velocity[3] = { start.Velocity.x, start.Velocity.y, start.Velocity.z };
+		AirProbe::Result result;
+		rail.pCall->RunFrom(origin, velocity, static_cast<float>(start.Remainder), plan.Yaw, plan.Left, result);
+		out.Origin = EdgePolicy::Vec{ result.Origin[0], result.Origin[1], result.Origin[2] };
+		out.Velocity = EdgePolicy::Vec{ result.Velocity[0], result.Velocity[1], result.Velocity[2] };
+		out.Remainder = result.Remainder;
 		return true;
 	}
 
@@ -1663,6 +1712,7 @@ namespace
 		in.Seed = search.Command->CommandNumber;
 		in.MaxTries = RAIL_TRIES;
 		in.Trace = TraceRail;
+		in.EvaluateAt = EvaluateRailAt;
 		in.KeepSpeed = 0.6;
         in.PreserveProgress=true;in.AllowEndBrake=Variables::Misc::HeadSurfReverseBrake;
 		in.HoldCeil = head_policy::HOLD_CEIL;
@@ -1740,7 +1790,15 @@ namespace
 		out.Ms = ElapsedMs(search) - started;
 		if (rail.Output.What == EdgePolicy::Kind::None || !out.Result.Ok || out.Result.Landed)
 		{
-			why = rail.Output.What == EdgePolicy::Kind::None ? "nothing to do at the lip" : "the move lands";
+			const bool late = rail.Output.What == EdgePolicy::Kind::None && rail.TimedOut;
+			why = rail.Output.What == EdgePolicy::Kind::None ? (late ? "out of time at the lip" : "nothing to do at the lip") : "the move lands";
+			if (late)
+			{
+				search.BudgetCut = true;
+				if (Surf.Active && Every(RailTimeLog, 250))
+					MESSAGE_INFO("[headsurf] rail out of time: %.2f ms in (rail until %.2f, head allowance %.2f), %d tries, inside %.4f, gap %.5f, vz %.1f",
+						ElapsedMs(search), rail.Until, HeadSearchLimit < 1e29 ? HeadSearchLimit : -1.0, rail.Output.Tries, in.Rails.empty() ? 0.0 : in.Rails[0].Inside, out.Gap, search.Velocity.z);
+			}
 			return false;
 		}
 
@@ -1924,6 +1982,9 @@ namespace
 			}
 		}
 
+		// the catch EdgePolicy picked goes out as it is (no rescue cut replaced it)
+		const int picked = caught && out.What == EdgePolicy::Kind::Catch && !moved && !(out.ProgressLost && !out.EndpointBraking) ? out.FragileMask : -1;
+
 		if (caught && !Surf.Active)
 		{
 			Surf = RailRun{};
@@ -1955,6 +2016,10 @@ namespace
 			Surf.Catches += caught;
 			Surf.Moved += moved;
 			Surf.MoveAsked += moveAsked;
+			Surf.TriedRobust += out.Robust;
+			Surf.TriedFragile += out.Fragile;
+			if (picked >= 0)
+				++(picked ? Surf.PickFragile : Surf.PickRobust);
 			if (caught && pRail)
 			{
 				const double gapAfter = in.NormalX * result.Origin.x + in.NormalY * result.Origin.y - in.Face;
@@ -2000,7 +2065,7 @@ namespace
             const double offset=in.AlongX*in.Origin.x+in.AlongY*in.Origin.y-pRail->Position;
             contact.from=pRail->From+offset;contact.to=pRail->To+offset;
         }
-        HeadPlanCatch=caught;
+        HeadPlanCatch=caught;HeadPlanFragile=picked;
         head_audit::selected(plan,cut,result,out.EndpointBraking?"Verified endpoint braking":caught?"Native rail catch with forward progress":"Rail approach / hold");
 		Steered = !Surf.Active;
 		LastLipCaught = false;
@@ -2569,9 +2634,13 @@ namespace MovementInternal
 			const Vector3D d(search.Origin.x - Planned.Origin.x, search.Origin.y - Planned.Origin.y, search.Origin.z - Planned.Origin.z);
 			const Vector3D dv(search.Velocity.x - Planned.Velocity.x, search.Velocity.y - Planned.Velocity.y, search.Velocity.z - Planned.Velocity.z);
 			const float off = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+			char fragile[24];
 			if (Planned.Catch || (off > 0.002f && Every(PlanLog, 100)))
-				MESSAGE_INFO("[headsurf] plan check: cmd %u starts %.5f u from cmd %u's trial end (%.5f %.5f %.5f), velocity off %.3f %.3f %.3f, %s, ping %d ms",
-					pCommand->CommandNumber, off, Planned.Command, d.x, d.y, d.z, dv.x, dv.y, dv.z, Planned.Catch ? "that cmd was a catch" : "approach", Ping(pController));
+				MESSAGE_INFO("[headsurf] plan check: cmd %u starts %.5f u from cmd %u's trial end (%.5f %.5f %.5f), velocity off %.3f %.3f %.3f, %s, fragile %s, ping %d ms",
+					pCommand->CommandNumber, off, Planned.Command, d.x, d.y, d.z, dv.x, dv.y, dv.z, Planned.Catch ? "that cmd was a catch" : "approach",
+					FragileText(Planned.Fragile, fragile), Ping(pController));
+			if (Planned.Catch && Planned.Fragile >= 0)
+				++FragileSeen[(off > 0.002f ? 2 : 0) + (Planned.Fragile ? 1 : 0)];
 		}
 
 		State.StartForward = startForward;
@@ -2716,6 +2785,7 @@ namespace MovementInternal
 		HeadBefore = { State, Surf, RailCommand, Steered, ObservedHeadCatch, HeadPlanCatch, HeadSurfActive, LastLipCaught, ComingOff,
 			RootCommand, LastLipApproach, SurfCaught, SurfCommands, Planned };
 		HeadStaged = true;
+		RunEndedSinceStage = false;
 	}
 	void resolve_head(bool selected)
 	{
@@ -2727,6 +2797,7 @@ namespace MovementInternal
 		// what the player really did (FollowLive) and what was already logged stay: rolling them back replayed the hit
 		// sound / detection and the "on" lines every cmd the seam owned
 		const RunState seen = State.Run;
+		const RailRun ended = Surf;
 		State = HeadBefore.state; Surf = HeadBefore.surf; RailCommand = HeadBefore.rail; Steered = HeadBefore.steered;
 		ObservedHeadCatch = HeadBefore.observed; HeadPlanCatch = HeadBefore.caught; HeadSurfActive = HeadBefore.active; LastLipCaught = HeadBefore.last_caught;
 		ComingOff = HeadBefore.coming_off; RootCommand = HeadBefore.root_command; LastLipApproach = HeadBefore.approach;
@@ -2735,6 +2806,12 @@ namespace MovementInternal
 		run.Live = seen.Live; run.HaveLast = seen.HaveLast; run.LastProcessed = seen.LastProcessed; run.LastOrigin = seen.LastOrigin;
 		run.LastVelocity = seen.LastVelocity; run.LastDucked = seen.LastDucked; run.HitLogged = seen.HitLogged;
 		run.LiveHeld = seen.LiveHeld; run.LiveMost = seen.LiveMost;
+		// a run the search ended stays ended: rolled back, it ended again every cmd the seam owned (log 19:12 "game held 0" x157)
+		if (RunEndedSinceStage)
+		{
+			run = seen;
+			Surf = ended;
+		}
 	}
 
 	// advanced head surf = the head surf and a texturebug seam solver both search the cmd
@@ -2798,14 +2875,12 @@ namespace MovementInternal
 		const unsigned sequence = pCommand->CommandNumber;
 		Advanced.budget.begin(actor, sequence, std::clamp(static_cast<double>(Variables::Misc::HeadSurfAdvancedMs), 1.0, 50.0));
 
-		Controller warm = Controller::none;
-		if (Advanced.preferred_command + 1 == number && Advanced.preferred_quality >= 2)
-		{
-			if (Advanced.preferred == Controller::texture && tb::edgesurf_continuation(actor, sequence))
-				warm = Controller::texture;
-			else if (Advanced.preferred == Controller::head && State.Run.Holding)
-				warm = Controller::head;
-		}
+		// head first unless the seam rides: the seam burns its whole allowance, so seam-first (odd) cmds left the head ~1 ms
+		// (log 21:28: 24 head misses "time budget cut", class A runs lost the hold cmd after the catch)
+		Controller warm = Controller::head;
+		if (Advanced.preferred_command + 1 == number && Advanced.preferred_quality >= 2 && Advanced.preferred == Controller::texture &&
+			tb::edgesurf_continuation(actor, sequence))
+			warm = Controller::texture;
 
 		CommandSave original, headCommand;
 		if (!original.Save(pCommand, pre.ViewAngles.y))

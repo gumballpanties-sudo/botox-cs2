@@ -67,6 +67,8 @@ namespace n_view
 	void panorama_round_reset( );
 	bool panorama_restored( );
 	void run_hud_script( const char* script );
+	/* game thread only: runs on the hud panel right now, in a game or not ( the hud panel outlives a map ). false = no panel */
+	bool run_hud_script_now( const char* script );
 	bool hud_script_ready( );
 	/* CSGOHud root panel, nullptr while unresolved; changes when the hud context is rebuilt */
 	void* hud_root( );

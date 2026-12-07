@@ -1,12 +1,15 @@
 var ArtFiles = {
-	noticebar: 'notice_bar.png', topleft: 'topleft.png',
+	noticebar: 'notice_bar.png', topleft: 'moi_topleft.png',
 	alivect: 'alive_ct.png', alivet: 'alive_t.png', aliveskull: 'alive_skull.png',
 	teamct: 'team_ct.png', teamt: 'team_t.png',
-	weaponplate: 'weapon_plate.png', ammoplate: 'ammo_plate.png',
-	hpplate: 'hp_plate.png', hpredplate: 'hp_red.png', armorplate: 'armor_plate.png',
+	weaponplate: 'moi_weapon_plate.png', ammoplate: 'moi_ammo_plate.png',
+	hpplate: 'moi_hp_plate.png', hpredplate: 'moi_hp_red.png', armorplate: 'moi_armor_plate.png',
 	hpicon: 'hp_icon.png', armoricon: 'armor_icon.png', helmeticon: 'helmet_icon.png',
 	killbadge: 'kill_badge.png', winpanelct: 'win_ct.png', winpanelt: 'win_t.png',
-	alerticon: 'alert_icon.png', yesvote: 'yesvote.png', novote: 'novote.png',
+	alerticon: 'moi_alert.png', alertinfo: 'moi_alertinfo.png', alertflash: 'moi_alertflash.png',
+	moneyplate: 'moi_money.png', kfheadshot: 'moi_headshot.png', kfpenetrate: 'moi_penetrate.png',
+	kfkiller: 'moi_killer.png', kfvictim: 'moi_victim.png',
+	yesvote: 'yesvote.png', novote: 'novote.png',
 	defuseicon: 'defuse_icon.png', joinplate: 'fade.png',
 	gotvct: 'gotv_ct.png', gotvt: 'gotv_t.png',
 	killicon: 'kill_icon.png', killiconhs: 'kill_icon_headshot.png',
@@ -39,6 +42,11 @@ var WpnIconFiles = {
 
 var ArtNonce = (typeof ArtNonce === 'undefined' ? 1 : ArtNonce);
 var ArtPainted = (typeof ArtPainted === 'undefined' ? [] : ArtPainted);
+
+/* one opacity for every plate ( moi alphachanger.js ): cl_hud_radar_background_alpha, read by settings.js */
+var ArtPlateAlpha = function () {
+	return (typeof PlateAlphaValue === 'number' && isFinite(PlateAlphaValue)) ? String(PlateAlphaValue) : '1.0';
+};
 
 var ArtUrl = function (token) {
 	return 'file://{hud}/' + (ArtFiles[token] || token);
@@ -83,15 +91,47 @@ var PaintArt = function (panel, token, extra) {
 };
 
 
-var WpnIconFile = function (weaponName) {
+var KfIcons = ['ak47', 'armor', 'armor_helmet', 'aug', 'awp', 'bayonet', 'bizon', 'cz75a', 'deagle', 'decoy', 'defuser', 'domination', 'elite', 'famas', 'fiveseven', 'flashbang', 'g3sg1', 'galil', 'galilar', 'glock', 'grenade', 'headshot', 'hegrenade', 'hkp2000', 'incgrenade', 'inferno', 'knife', 'knife_butterfly', 'knife_canis', 'knife_cord', 'knife_css', 'knife_ct', 'knife_default_ct', 'knife_default_t', 'knife_falchion', 'knife_flip', 'knife_gut', 'knife_karambit', 'knife_m9_bayonet', 'knife_push', 'knife_survival_bowie', 'knife_t', 'knife_tactical', 'knife_ursus', 'm249', 'm3', 'm4a1', 'm4a1_s', 'm4a1_silencer', 'm4a1_silencer_off', 'mac10', 'mag7', 'molotov', 'mp5sd', 'mp7', 'mp9', 'negev', 'nova', 'p228', 'p250', 'p90', 'penetrate', 'revenge', 'revolver', 'sawedoff', 'scar17', 'scar20', 'scout', 'sg550', 'sg552', 'sg556', 'smokegrenade', 'ssg08', 'suicide', 'taser', 'tec9', 'tmp', 'ump45', 'usp_silencer', 'usp_silencer_off', 'weapon_ak47', 'weapon_aug', 'weapon_awp', 'xm1014'];
+var SelIcons = ['ak47', 'aug', 'awp', 'bayonet', 'bizon', 'c4', 'c4_', 'cz75a', 'deagle', 'decoy', 'elite', 'eq_taser', 'famas', 'firebomb', 'fiveseven', 'flashbang', 'frag_grenade', 'g3sg1', 'galilar', 'glock', 'hegrenade', 'hkp2000', 'incgrenade', 'knife', 'knife_bowie', 'knife_butterfly', 'knife_ct', 'knife_flip', 'knife_gut', 'knife_karambit', 'knife_m9_bayonet', 'knife_push', 'knife_survival_bowie', 'knife_t', 'knife_tactical', 'm249', 'm4a1', 'm4a1_silencer', 'm4a1_silencer_off', 'mac10', 'mag7', 'molotov', 'mp5sd', 'mp7', 'mp9', 'negev', 'nova', 'p2000', 'p250', 'p90', 'revolver', 'sawedoff', 'scar20', 'sg556', 'smokegrenade', 'ssg08', 'tec9', 'ump45', 'usp_silencer', 'usp_silencer_off', 'xm1014'];
+var KfAlias = {p2000: 'hkp2000', eq_taser: 'taser', zeus: 'taser', frag_grenade: 'hegrenade', firebomb: 'molotov', knife_bowie: 'knife_survival_bowie'};
+var SelAlias = {taser: 'eq_taser', zeus: 'eq_taser', galil: 'galilar', planted_c4: 'c4'};
+
+var WpnKey = function (weaponName) {
 	if (!weaponName)
 		return null;
-	var key = String(weaponName).toLowerCase()
-		.replace(/^weapon_/, '').replace(/^item_/, '');
+	var key = String(weaponName).toLowerCase().replace(/^weapon_/, '').replace(/^item_/, '');
+	return /^(kf|sel|wpn)_/.test(key) ? null : key;
+};
+
+/* moi icon name for a cs2 weapon: exact, alias, else any knife -> the plain knife */
+var WpnPick = function (list, alias, key) {
+	if (list.indexOf(key) !== -1)
+		return key;
+	if (alias[key] && list.indexOf(alias[key]) !== -1)
+		return alias[key];
+	return /^(knife|bayonet)/.test(key) ? 'knife' : null;
+};
+
+var WpnDonorFile = function (key) {
 	var token = WpnIconFiles[key];
-	if (!token)
+	return token ? token + '.png' : null;
+};
+
+/* killfeed / generic: moi killfeed png, donor wpn_ art for what moi lacks ( c4 ) */
+var WpnIconFile = function (weaponName) {
+	var key = WpnKey(weaponName);
+	if (!key)
 		return null;
-	return token + '.png';
+	var moi = WpnPick(KfIcons, KfAlias, key);
+	return moi ? 'kf_' + moi + '.png' : WpnDonorFile(key);
+};
+
+var WpnSelectFile = function (weaponName) {
+	var key = WpnKey(weaponName);
+	if (!key)
+		return null;
+	var moi = WpnPick(SelIcons, SelAlias, key);
+	return moi ? 'sel_' + moi + '.png' : WpnIconFile(weaponName);
 };
 
 var PaintWeapon = function (panel, weaponName, extra) {

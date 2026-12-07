@@ -34,11 +34,12 @@ namespace LegSurf
 			Plan P;
 			TickRec R;
 			Score S;
+			bool Head = false;
 		};
 
 		struct Memo
 		{
-			bool Duck = false;
+			bool Head = false;
 			Vector3D Origin;
 			float Vx = 0.f, Vy = 0.f, Vz = 0.f, Aux = 0.f;
 			double Value = 0.0;
@@ -97,16 +98,21 @@ namespace LegSurf
 			return !m.Ok || m.P.OnGround || !m.Walk || m.P.Velocity.z > RISE_VZ;
 		}
 
-		void LegFlags(Sit& s)
+		// solver L162-209 / 823b0 / LookAhead: leg and head mode of a sit; true = the search may run
+		bool Flags(Sit& s, bool leg, bool head)
 		{
-			s.LegFlag = s.HasLeg || (!s.MeshPlane && !s.GroundFound);
-			s.HeadFlag = false;
+			const bool noGeom = !s.MeshPlane && !s.GroundFound;
+			s.LegFlag = leg && (s.HasLeg || noGeom);
+			s.HeadFlag = head && (s.HasHead || noGeom) && s.Gap < BAND;
+			return s.HeadFlag || (s.LegFlag && (s.Gap < BAND || (s.MeshPlane ? s.Gap < MESH_GATE : s.GroundFound)));
 		}
 
-		bool LegGo(const Sit& s)
+		// LookAhead per-tick switches: p5 / p6, p10 (sit+0x2b0 = the solver's along speed)
+		struct Look
 		{
-			return s.LegFlag && (s.Gap < BAND || (s.MeshPlane ? s.Gap < MESH_GATE : s.GroundFound));
-		}
+			bool Leg = false, Head = false;
+			float VRef = 0.f;
+		};
 
 		// one game tick of the plan from the sit's start (the live body when S is the duck twin)
 		Body Run(const World& w, const Sit& s, Plan p, TickRec* rec = nullptr)
@@ -143,7 +149,7 @@ namespace LegSurf
 		}
 
 		// 487170: up to 5 ticks on from m, each with a nested search; 1 - i = a hold i ticks later, 0.5 = a catch only, -5 = dead
-		double Future(const World& w, Body m, const Plan* first, int& work, int& budget, bool& indirect, bool& inconclusive, const KeepGoing& keepGoing)
+		double Future(const World& w, Body m, const Plan* first, bool isHead, const Look& look, int& work, int& budget, bool& indirect, bool& inconclusive, const KeepGoing& keepGoing)
 		{
 			double best = 0.0;
 			bool followed = false;
@@ -166,41 +172,53 @@ namespace LegSurf
 				work += 2;
 				budget -= ACQUIRE_COST;
 				const bool ok = Acquire(w, k);
+				k.VRef = look.VRef;
 				double got = 0.0;
 				bool partial = false, complete = false, found = false;
 				Plan foundPlan;
 				// unsure: a tick where no gate passes is read as "no catch, filler" (the decomp keeps stale locals there)
-				if (ok)
+				if (ok && Flags(k, look.Leg, look.Head))
 				{
-					LegFlags(k);
-					if (LegGo(k))
+					const bool mesh = k.MeshPlane;
+					double pre = 0.0;
+					if (k.HeadFlag && mesh && ((isHead && i == 0) || !k.LegFlag))
 					{
-						const int cap = (std::min)(NESTED_CAP, budget);
+						Budget pb;
+						pb.Limit[0] = pb.Limit[1] = 0;
+						Candidates(w, k, nullptr, [](const Cand&) { return false; }, pb, true, &pre);
+					}
+					const bool want = (k.LegFlag || (k.HeadFlag && !mesh)) && pre < 1.0;
+					const int cap = (std::min)(NESTED_CAP, budget);
+					int used = 0;
+					if (want && budget > 0)
+					{
+						Sit k2 = k;
+						k2.HeadFlag = k.HeadFlag && !mesh;
 						const Plan* seed = i == 0 ? first : (followed ? &prevFound : nullptr);
 						Budget nb;
 						nb.Limit[0] = nb.Limit[1] = cap;
 						// unsure: nested finder rules are obfuscated; first emitted = the catch followed, a hold stops it
-						Candidates(w, k, seed, [&](const Cand& c) -> bool
+						Candidates(w, k2, seed, [&](const Cand& c) -> bool
 							{
 								if (!found)
 								{
 									found = true;
 									foundPlan = c.P;
 								}
-								if (!IsHold(k, c.R))
+								if (!IsHold(k2, c.R))
 									return false;
 								complete = true;
 								foundPlan = c.P;
 								return true;
 							}, nb, true);
-						const int used = nb.Used[0] + nb.Used[1];
-						const int before = budget;
-						budget -= used;
-						got = complete ? 1.0 : (found ? 0.5 : 0.0);
+						used = nb.Used[0] + nb.Used[1];
+						pre = (std::max)(pre, complete ? 1.0 : (found ? 0.5 : 0.0));
 						partial = found && !complete;
-						if (!inconclusive)
-							inconclusive = used >= cap && before < NESTED_CAP && !complete && i == 0;
 					}
+					if (!inconclusive)
+						inconclusive = want && !complete && used >= cap && budget < NESTED_CAP && i == 0;
+					budget -= used;
+					got = (std::max)(pre, 0.0);
 				}
 
 				if (got >= 1.0 || (got > 0.0 && !partial))
@@ -232,7 +250,7 @@ namespace LegSurf
 		}
 
 		// 823b0: a catch from this body this tick (acquire, leg gate, a nested search)
-		bool TrySurf(const World& w, const Body& at, int& work, int& budget)
+		bool TrySurf(const World& w, const Body& at, bool leg, bool head, int& work, int& budget)
 		{
 			if (budget <= 0)
 				return false;
@@ -241,8 +259,7 @@ namespace LegSurf
 			budget -= ACQUIRE_COST;
 			if (!Acquire(w, st))
 				return false;
-			LegFlags(st);
-			if (!LegGo(st))
+			if (!Flags(st, leg, head))
 				return false;
 			Budget nb;
 			nb.Limit[0] = nb.Limit[1] = (std::min)(budget, NESTED_CAP);
@@ -257,14 +274,14 @@ namespace LegSurf
 		}
 
 		// 482060: ticks of commit hold until a catch is there (9 = never within 8)
-		int TicksUntilCatch(const World& w, const Body& start, int& work, int& budget, Body& at)
+		int TicksUntilCatch(const World& w, const Body& start, bool leg, bool head, int& work, int& budget, Body& at)
 		{
 			at = start;
 			for (int t = 1; t < NEVER; ++t)
 			{
 				if (budget < 1 || Dead(at))
 					return NEVER;
-				if (TrySurf(w, at, work, budget))
+				if (TrySurf(w, at, leg, head, work, budget))
 					return t;
 				Sit st = MakeSit(&at, nullptr);
 				work += 2;
@@ -284,6 +301,7 @@ namespace LegSurf
 			float RefSpeed = 0.f;
 			double UlpTol = 0.0;
 			bool Flat = true;
+			Look Lk;
 			int Count = 0, Evals = 0, Skipped = 0, LookBudget = SEARCH_BUDGET, Work = 0;
 			std::vector<Entry> Queue;
 			std::vector<Memo> Memos;
@@ -319,12 +337,12 @@ namespace LegSurf
 			}
 
 			// ad870: memo of 32 end states, else a 5-tick future
-			void Lookahead(const Plan& p, const TickRec& r, Score& s)
+			void Lookahead(const Plan& p, const TickRec& r, bool isHead, Score& s)
 			{
 				const Memo* hit = nullptr;
 				for (const Memo& m : Memos)
 				{
-					if (m.Duck == p.Duck && m.Origin.x == r.Origin.x && m.Origin.y == r.Origin.y && m.Origin.z == r.Origin.z && m.Vx == r.Vx && m.Vy == r.Vy && m.Vz == r.Vz && m.Aux == r.Aux)
+					if (m.Head == isHead && m.Origin.x == r.Origin.x && m.Origin.y == r.Origin.y && m.Origin.z == r.Origin.z && m.Vx == r.Vx && m.Vy == r.Vy && m.Vz == r.Vz && m.Aux == r.Aux)
 					{
 						hit = &m;
 						break;
@@ -342,12 +360,12 @@ namespace LegSurf
 					++Evals;
 					++Work;
 					const Body start = Run(W, Ctx, p);
-					s.Value = Future(W, start, &p, Work, LookBudget, s.Indirect, s.Inconclusive, [&](double ub) { return CanBeat(s, ub); });
+					s.Value = Future(W, start, &p, isHead, Lk, Work, LookBudget, s.Indirect, s.Inconclusive, [&](double ub) { return CanBeat(s, ub); });
 					B.Stop = B.Stop || (Evals >= 4 && LookBudget < 1);
 					if (static_cast<int>(Memos.size()) < MEMO_SLOTS)
 					{
 						Memo m;
-						m.Duck = p.Duck;
+						m.Head = isHead;
 						m.Origin = r.Origin;
 						m.Vx = r.Vx;
 						m.Vy = r.Vy;
@@ -397,12 +415,12 @@ namespace LegSurf
 				{
 					if (lazy && !held && Evals > 3)
 					{
-						Queue.push_back({ c.P, r, s });
+						Queue.push_back({ c.P, r, s, c.Head });
 						++Count;
 						return false;
 					}
 					if (!held)
-						Lookahead(c.P, r, s);
+						Lookahead(c.P, r, c.Head, s);
 					if (++Count == 1)
 					{
 						Take(c, s);
@@ -424,12 +442,13 @@ namespace LegSurf
 				{
 					if (!Better(e.S, Best))
 						break;
-					Lookahead(e.P, e.R, e.S);
+					Lookahead(e.P, e.R, e.Head, e.S);
 					if (Better(e.S, Best))
 					{
 						Cand c;
 						c.P = e.P;
 						c.R = e.R;
+						c.Head = e.Head;
 						Take(c, e.S);
 					}
 					if (Perfect() || LookBudget < 1)
@@ -441,21 +460,20 @@ namespace LegSurf
 		bool SolveLeg(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out, Sit* outSit, bool probe)
 		{
 			Sit ctx = MakeSit(&prim, sec);
-			if (!sw.Leg || !Acquire(w, ctx))
+			if (!(sw.Leg || sw.Head) || !Acquire(w, ctx))
 			{
 				out.Why = "no wall";
 				return false;
 			}
 
-			LegFlags(ctx);
-			if (!ctx.LegFlag)
+			bool go = Flags(ctx, sw.Leg, sw.Head);
+			if (!ctx.LegFlag && !ctx.HeadFlag)
 			{
 				if (outSit)
 					*outSit = ctx;
-				out.Why = "no leg line";
+				out.Why = sw.Leg ? "no leg line" : "no head line";
 				return false;
 			}
-			bool go = LegGo(ctx);
 			if (outSit)
 				*outSit = ctx;
 
@@ -478,8 +496,15 @@ namespace LegSurf
 			Search s(w, prim, ctx);
 			s.RefSpeed = ctx.SlideOk ? ctx.VAlong : ctx.Speed2D;
 			s.UlpTol = 64.0 * ctx.HalfUlpN;
-			for (int i = 0; i < ctx.LegCount; ++i)
-				s.Flat = s.Flat && ctx.Leg[i].ZLo == ctx.Leg[i].ZHi;
+			s.Lk.Leg = sw.Leg;
+			s.Lk.Head = sw.Head;
+			s.Lk.VRef = ctx.VAlong;
+			if (ctx.HeadFlag)
+				for (int i = 0; i < ctx.HeadCount; ++i)
+					s.Flat = s.Flat && ctx.Head[i].ZLo == ctx.Head[i].ZHi;
+			if (ctx.LegFlag)
+				for (int i = 0; i < ctx.LegCount; ++i)
+					s.Flat = s.Flat && ctx.Leg[i].ZLo == ctx.Leg[i].ZHi;
 			LastSolve.RefSpeed = s.RefSpeed;
 
 			const Plan* seed = Seed.Valid && Seed.Tick + 1 == ctx.Tick ? &Seed.P : nullptr;
@@ -520,7 +545,7 @@ namespace LegSurf
 				const Body held = Run(w, ctx, hold);
 				int budget = SEARCH_BUDGET;
 				Body at;
-				const int t = TicksUntilCatch(w, held, s.Work, budget, at);
+				const int t = TicksUntilCatch(w, held, sw.Leg, sw.Head, s.Work, budget, at);
 				LastSolve.CatchIn = t;
 				const float keep = (std::max)(s.Best.Speed, 0.f) * 32.f;
 				const float wait = t < NEVER ? hypotf(at.P.Velocity.x, at.P.Velocity.y) * static_cast<float>(32 - t) : 0.f;
@@ -557,7 +582,7 @@ namespace LegSurf
 				const Body after = Run(w, ctx, s.BestRec.P);
 				int budget = SEARCH_BUDGET;
 				bool indirect = false, inconclusive = false;
-				positive = Future(w, after, &s.BestRec.P, s.Work, budget, indirect, inconclusive, [](double) { return true; }) > 0.0;
+				positive = Future(w, after, &s.BestRec.P, s.BestRec.Head, s.Lk, s.Work, budget, indirect, inconclusive, [](double) { return true; }) > 0.0;
 			}
 			stats();
 			if (probe && !positive)
@@ -571,7 +596,7 @@ namespace LegSurf
 			out.Type = Kind::Surf;
 			out.P = s.BestRec.P;
 			out.Pred = s.BestRec.R;
-			out.Head = false;
+			out.Head = s.BestRec.Head;
 			out.Duck = prim.P.Ducked;
 			out.LineValid = true;
 			out.Nx = ctx.Nx;
@@ -596,14 +621,14 @@ namespace LegSurf
 		return ok;
 	}
 
-	bool GateKeep(const World& w, const Result& r, const Sit& so, int& work)
+	bool GateKeep(const World& w, const Result& r, const Sit& so, const Switches& sw, int& work)
 	{
 		if (r.Type == Kind::None || !so.S)
 			return false;
 		++work;
 		const Body end = Run(w, so, r.P);
 		int budget = SEARCH_BUDGET;
-		return TrySurf(w, end, work, budget);
+		return TrySurf(w, end, sw.Leg, sw.Head, work, budget);
 	}
 
 	void DropSeed()

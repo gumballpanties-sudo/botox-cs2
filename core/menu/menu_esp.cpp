@@ -344,11 +344,6 @@ void esp_ui::draw_page( )
 				[ & ]( ) {
 					ImGui::ColorEdit4( "player visible##inner glow vis color", &GET_VARIABLE( g_variables.m_inner_glow_vis_color, c_color ), color_picker_alpha_flags );
 					ImGui::ColorEdit4( "player invisible##inner glow invis color", &GET_VARIABLE( g_variables.m_inner_glow_invis_color, c_color ), color_picker_alpha_flags );
-					ImGui::Checkbox( "follow bones##inner glow", &GET_VARIABLE( g_variables.m_inner_glow_bones, bool ) );
-					if ( GET_VARIABLE( g_variables.m_inner_glow_bones, bool ) )
-						ImGui::SliderFloat( "width##inner glow", &GET_VARIABLE( g_variables.m_inner_glow_bone_width, float ), 10.f, 150.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp );
-					else
-						ImGui::SliderFloat( "size##inner glow", &GET_VARIABLE( g_variables.m_inner_glow_size, float ), 2.f, 30.f, "%.0f px", ImGuiSliderFlags_AlwaysClamp );
 					ImGui::SliderFloat( "intensity##inner glow", &GET_VARIABLE( g_variables.m_inner_glow_intensity, float ), 0.25f, 4.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp );
 				},
 				ImVec2( 220.f, -1.f ) );

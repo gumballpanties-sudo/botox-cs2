@@ -21,11 +21,15 @@ namespace LegSurf
 	struct Switches
 	{
 		bool Leg = false;
-		bool Bounce = false;
+		bool Head = false;
+		bool Bounce = false;     // Leg Bounce (sw[2])
+		bool HeadBounce = false; // Head Bounce (sw[3])
 		bool DuckPose = false;
 		bool Accel = false;
 		float AssistFov = 0.f;
 		int MaxTicks = 0;
+
+		bool AnyBounce() const { return Bounce || HeadBounce; }
 	};
 
 	// player state the clone moves (MoveState)
@@ -107,6 +111,7 @@ namespace LegSurf
 		float SlideYaw = 0.f, Side = 1.f;
 		float VMax = 30.f, AccelTick = 0.f;
 		float HalfUlpN = 0.f, TolF = 0.f, Support = 16.f;
+		float VRef = 0.f;
 
 		float GapAt(float x, float y) const { return Gap + Nx * (x - S->P.Origin.x) + (y - S->P.Origin.y) * Ny; }
 		float T(float x, float y) const { return -Ny * x + Nx * y; }
@@ -183,7 +188,7 @@ namespace LegSurf
 	bool SolveTwoPiece(const Sit& s, int n, double gapAtCut, double endGap, Plan& out);
 
 	// candidates.cpp (487b50 + records 4939f0 / 4924b0)
-	void Candidates(const World& w, const Sit& s, const Plan* prev, const Emit& emit, Budget& b, bool nested);
+	void Candidates(const World& w, const Sit& s, const Plan* prev, const Emit& emit, Budget& b, bool nested, double* prepass = nullptr);
 
 	// commit.cpp (486bf0, 49c6a0)
 	bool Commit(const World& w, const Sit& s, Cand& io);
@@ -192,7 +197,7 @@ namespace LegSurf
 	// out is written only on true (Why on false); false also drops the next tick's seed
 	bool Solve(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out, Sit* outSit, bool probe = false);
 	// the found result re-run from so's start, then a catch searched one tick on (search gate 4a6f30)
-	bool GateKeep(const World& w, const Result& r, const Sit& so, int& work);
+	bool GateKeep(const World& w, const Result& r, const Sit& so, const Switches& sw, int& work);
 	// the kept-check rejected the tick: no seed from it
 	void DropSeed();
 	struct SolveStats
@@ -205,6 +210,9 @@ namespace LegSurf
 
 	// bounce.cpp (49d440 + a2980 / a3da0 / a4b00 / a3d20)
 	bool Bounce(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out);
+	// live tick only (null otherwise): the bounce candidate through the game's own movement, false = the game does not bounce it
+	// 1 = game keeps it, 0 = game refuses, -1 = no trials left
+	extern int (*BounceGameCheck)(const Result& r);
 
 	// accel.cpp (498700), assist.cpp (49ea30)
 	int AccelVariants(const World& w, const Sit& s, const Cand& best, Plan out[16]);

@@ -44,6 +44,8 @@ namespace EdgePolicy
 
 	// runs a move of this command. False: no more of them (out of time).
 	using EvaluateFn = bool (*)(void* pContext, const Move& move, Outcome& out);
+	// the same move from another start (start.Origin / Velocity / Remainder). False: cannot (no probe, no time).
+	using EvaluateAtFn = bool (*)(void* pContext, const Move& move, const Outcome& start, Outcome& out);
 
 	// The trace of a move: the hull from start to end.
 	enum class Met
@@ -75,6 +77,7 @@ namespace EdgePolicy
 		bool PreserveProgress = false; // head surf opts in, the risebug keeps its policy
 		bool AllowEndBrake = true;
 		double HoldCeil = 0.0;               // > 0 (head surf): a hold / catch ending farther off the wall than this costs, and is pulled back
+		EvaluateAtFn EvaluateAt = nullptr;   // set (head surf): a catch is run again from starts 1 ulp off, one that drops there costs
 		std::vector<Rail> Rails;            // those that go up the Along way, by Inside
 	};
 
@@ -102,6 +105,9 @@ namespace EdgePolicy
 		bool Missed = false;    // could pass the edge, no try caught
 		int Ahead = -1;         // of the next command's approaches, how many give the edge (-1: it does not pass it)
 		int AheadTried = 0;
+		int Fragile = 0;        // catches that dropped from a start 1 ulp off
+		int Robust = 0;         // catches checked that held from all of them
+		int FragileMask = -1;   // the picked catch: bit 0/1 origin -/+, 2/3 velocity -/+, 4/5 remainder -/+ dropped (-1: not checked)
 	};
 
 	Output Decide(const Input& in, EvaluateFn evaluate, void* pContext);

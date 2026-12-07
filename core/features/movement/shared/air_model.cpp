@@ -132,6 +132,8 @@ namespace
 			float counted = fraction;
 			if (all == 0.f && counted < 1.f && CLIP <= speed * left && counted * speed * left < CLIP)
 				counted = 0.f;
+			if (AirModel::Debug && AirModel::Debug->Count < 12)
+				AirModel::Debug->B[AirModel::Debug->Count++] = { o, end, trace.Normal, fraction, counted, StartSolid(trace), player.Ducked };
 
 			if (CLIP < counted * size)
 			{
@@ -233,6 +235,8 @@ namespace
 
 namespace AirModel
 {
+	BumpLog* Debug = nullptr;
+
 	void Build(uintptr_t pawn, uintptr_t services, Rules& out)
 	{
 		out = Rules{};

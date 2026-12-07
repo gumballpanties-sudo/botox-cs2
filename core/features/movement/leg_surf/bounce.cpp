@@ -176,6 +176,41 @@ namespace LegSurf
 			return CoastSpeed(c, p2, end, o);
 		}
 
+		constexpr int ROBUST_POOL = 16;
+		constexpr int NUDGES = 6;
+
+		// nudged re-traces of the tick's first contact sweep that hit the same plane (game floats differ at the ulp / 1/64 level)
+		int Robust(const World& w, const AirModel::BumpLog& d)
+		{
+			int k = 0;
+			while (k < d.Count && d.B[k].Fraction >= 1.f)
+				++k;
+			if (k == d.Count)
+				return NUDGES;
+			const AirModel::Bump& b = d.B[k];
+			const Vector3D maxs(w.Rules.Maxs.x, w.Rules.Maxs.y, b.Ducked ? 54.f : 72.f);
+			static constexpr float dz[NUDGES] = { 1.f / 256.f, -1.f / 256.f, 1.f / 64.f, -1.f / 64.f, 0.f, 0.f };
+			static constexpr float ulp[NUDGES] = { 0.f, 0.f, 0.f, 0.f, 1.f, -1.f };
+			int score = 0;
+			for (int i = 0; i < NUDGES; i++)
+			{
+				Vector3D from = b.From, to = b.To;
+				from.z += dz[i];
+				to.z += dz[i];
+				if (ulp[i] != 0.f)
+				{
+					from.x = std::nextafter(from.x, ulp[i] * FLT_MAX);
+					from.y = std::nextafter(from.y, ulp[i] * FLT_MAX);
+				}
+				CGameTrace t{};
+				if (!TraceHull(w, from, to, w.Rules.Mins, maxs, t) || TrickCore::StartSolid(t) || !(t.Fraction < 1.f))
+					continue;
+				const float dot = t.Normal.x * b.Normal.x + t.Normal.y * b.Normal.y + t.Normal.z * b.Normal.z;
+				score += fabsf(t.Fraction - b.Fraction) < 0.02f && dot > 0.95f;
+			}
+			return score;
+		}
+
 		bool Search(Ctx& c, const Sit& p, int budget, bool next, Result& out)
 		{
 			const float cs = cosf(DEG2RAD * p.SlideYaw), sn = sinf(DEG2RAD * p.SlideYaw);
@@ -187,7 +222,7 @@ namespace LegSurf
 			Candidates(c.W, p, nullptr, [&](const Cand& k)
 			{
 				const bool head = HeadOrLeg(p, k.R);
-				if (head || !c.Sw.Bounce)
+				if (head ? !c.Sw.HeadBounce : !c.Sw.Bounce)
 					return false;
 				const float spd = p.SlideOk ? k.R.Vx * cs + k.R.Vy * sn : hypotf(k.R.Vx, k.R.Vy);
 				if (ref + -3.f > spd)
@@ -200,13 +235,51 @@ namespace LegSurf
 			std::vector<TickRec> tried;
 			bool altDone = false;
 			float altSpd = 0.f;
-			for (const Entry& e : v)
+			const bool check = !next && BounceGameCheck;
+
+			// game-checked: the game's float path flips fragile contacts, so robust catches get the trials first
+			struct Pooled
 			{
+				const Entry* E;
+				Body Post;
+				int Score;
+			};
+			std::vector<Pooled> pool;
+			if (check)
+			{
+				for (const Entry& e : v)
+				{
+					if (static_cast<int>(pool.size()) >= ROBUST_POOL)
+						break;
+					if (std::any_of(pool.begin(), pool.end(), [&](const Pooled& q) { return Same(q.E->R, e.R); }))
+						continue;
+					AirModel::BumpLog dbg;
+					AirModel::Debug = &dbg;
+					Body post;
+					Run(c.W, p, e.P, &post);
+					AirModel::Debug = nullptr;
+					c.R.Work++;
+					pool.push_back({ &e, post, Robust(c.W, dbg) });
+				}
+				std::stable_sort(pool.begin(), pool.end(), [](const Pooled& a, const Pooled& b) { return a.Score > b.Score; });
+			}
+
+			int tries = 0, keptScore = -1;
+			bool found = false;
+			const size_t count = check ? pool.size() : v.size();
+			for (size_t i = 0; i < count; i++)
+			{
+				const Entry& e = check ? *pool[i].E : v[i];
 				if (std::any_of(tried.begin(), tried.end(), [&](const TickRec& t) { return Same(t, e.R); }))
 					continue;
 				Body post;
-				Run(c.W, p, e.P, &post);
-				c.R.Work++;
+				if (check)
+					post = pool[i].Post;
+				else
+				{
+					Run(c.W, p, e.P, &post);
+					c.R.Work++;
+				}
 				TickRec tr = e.R;
 				const float spd = CoastSpeed(c, p, post, tr);
 				const bool ok = !(0.5f * ref > spd) || !(ref >= 10.f);
@@ -228,28 +301,53 @@ namespace LegSurf
 					out.Ny = p.Ny;
 					out.Gap = p.Gap;
 					out.Why = next ? "bounce next" : "bounce";
-					return true;
+					// the clone's edge clip is not always the game's: the next candidate when the game rises past it
+					// out of trials = unchecked; the keep check would drop it and the approach with it
+					const int game = check ? BounceGameCheck(out) : 1;
+					tries += check;
+					found = game > 0;
+					if (found && check)
+						keptScore = pool[i].Score;
+					if (game != 0)
+						break;
+					tried.push_back(e.R);
+					continue;
 				}
 				tried.push_back(e.R);
 			}
-			return false;
+			if (check && !pool.empty())
+			{
+				static ULONGLONG last = 0;
+				if (MovementInternal::LogEvery(last, 300))
+				{
+					char scores[96] = {};
+					int n = 0;
+					for (size_t i = 0; i < pool.size() && n >= 0 && n < static_cast<int>(sizeof(scores)) - 4; i++)
+						n += snprintf(scores + n, sizeof(scores) - n, "%d ", pool[i].Score);
+					MESSAGE_INFO("[bounce] robust order: pool %d scores %s(of %d nudges), %d game tries, kept %s score %d", static_cast<int>(pool.size()), scores, NUDGES, tries,
+						found ? "yes" : "no", keptScore);
+				}
+			}
+			return found;
 		}
 
 		void Log(const char* what, const Result& r, float a, float b)
 		{
 			static ULONGLONG last = 0;
 			if (MovementInternal::LogEvery(last, 300))
-				MESSAGE_INFO("[leg surf] %s type=%d vz=%.2f a=%.2f b=%.2f work=%d", what, (int)r.Type, r.Pred.Vz, a, b, r.Work);
+				MESSAGE_INFO("[bounce] %s type=%d%s vz=%.2f a=%.2f b=%.2f work=%d", what, (int)r.Type, r.Head ? " head" : " leg", r.Pred.Vz, a, b, r.Work);
 		}
 	}
+
+	int (*BounceGameCheck)(const Result& r) = nullptr;
 
 	bool Bounce(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out)
 	{
 		const Body& live = sec ? *sec : prim;
 		out = Result{};
 		out.Duck = live.P.Ducked;
-		// unsure: Head Bounce and the Duck Pose alternatives are not ported, Leg Bounce only
-		if (!sw.Bounce)
+		// unsure: the Duck Pose alternatives (a4b00) are not ported
+		if (!sw.AnyBounce())
 			return false;
 
 		const bool transition = sec != nullptr;
@@ -267,10 +365,10 @@ namespace LegSurf
 
 		if (acqRise)
 		{
-			P.LegFlag = P.HasLeg;
-			P.HeadFlag = false;
+			P.LegFlag = sw.Bounce && P.HasLeg;
+			P.HeadFlag = sw.HeadBounce && P.HasHead;
 			Result bres;
-			if (P.LegFlag && GATE_GAP > P.Gap && Search(c, P, 2000, false, bres))
+			if ((P.LegFlag || P.HeadFlag) && GATE_GAP > P.Gap && Search(c, P, 2000, false, bres))
 			{
 				if (!CommitLazy(c))
 				{
@@ -289,9 +387,9 @@ namespace LegSurf
 					Result res2;
 					if (Acquire(w, P2) && P2.Rising)
 					{
-						P2.LegFlag = P2.HasLeg;
-						P2.HeadFlag = false;
-						if (P2.LegFlag && GATE_GAP > P2.Gap && Search(c, P2, 600, true, res2))
+						P2.LegFlag = sw.Bounce && P2.HasLeg;
+						P2.HeadFlag = sw.HeadBounce && P2.HasHead;
+						if ((P2.LegFlag || P2.HeadFlag) && GATE_GAP > P2.Gap && Search(c, P2, 600, true, res2))
 						{
 							const float s2 = Along(P2, res2.Pred.Vx, res2.Pred.Vy);
 							const float s1 = Along(P, bres.Pred.Vx, bres.Pred.Vy) + 3.f;
@@ -315,7 +413,7 @@ namespace LegSurf
 
 		// no bounce this tick: walk the rest of the rise on the approach plan, gates only
 		const bool status = CommitLazy(c);
-		const bool surfOn = sw.Leg;
+		const bool surfOn = sw.Leg || sw.Head;
 		// unsure: gravity scale is not on Body, sign of sv_gravity alone decides
 		const bool gravity = w.Rules.Gravity > 0.f;
 		const bool look = gravity && status && !surfOn;
@@ -344,7 +442,7 @@ namespace LegSurf
 					found = false;
 					break;
 				}
-				found = ok && PL.HasLeg && GATE_GAP > PL.Gap;
+				found = ok && ((sw.Bounce && PL.HasLeg) || (sw.HeadBounce && PL.HasHead)) && GATE_GAP > PL.Gap;
 				cur = Coast();
 				Cand io;
 				if (ok && !found && PL.MeshPlane && PL.SlideOk && Commit(w, PL, io))

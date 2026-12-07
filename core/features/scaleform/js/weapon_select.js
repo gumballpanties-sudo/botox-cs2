@@ -5,7 +5,6 @@ var Ws = {
 	iconDim: '#606060',
 	iconLit: '#ffffff',
 
-	plateOpacity: '0.58',
 
 	plateWidth: '216px',
 	plateRight: 0,
@@ -39,12 +38,20 @@ for (var WsAt = WsAlways || WsList; WsAt; WsAt = WsAt.GetParent())
 	}
 
 var WsRarityConvar = 'cl_weapon_selection_rarity_color';
+var WsRarityRestore = (typeof WsRarityRestore === 'function') ? WsRarityRestore : function () {
+	GameInterfaceAPI.ConsoleCommand(WsRarityConvar + ' ' + WsRarityOrig);
+	WsRarityOrig = null;
+};
 try {
 	var WsRarityWas = GameInterfaceAPI.GetSettingString(WsRarityConvar);
+	/* first load's value: later loads read our own 1 */
+	var WsRarityOrig = (typeof WsRarityOrig === 'undefined' || WsRarityOrig === null) ? WsRarityWas : WsRarityOrig;
 	if (WsRarityWas === '1') {
 	} else {
 		GameInterfaceAPI.ConsoleCommand(WsRarityConvar + ' 1');
 	}
+	if (WsRarityOrig !== '1' && WsRarityOrig !== null && WsRarityOrig !== undefined && SfOffHooks.indexOf(WsRarityRestore) === -1)
+		SfOffHooks.push(WsRarityRestore);
 } catch (WsRarityError) {
 	}
 
@@ -193,7 +200,7 @@ var WsRow = function (row) {
 			panel.style.width = Ws.plateWidth;
 			panel.style.horizontalAlign = 'right';
 			panel.style.marginRight = Ws.plateRight + 'px';
-			PaintArt(panel, 'weaponplate', {size: '100% 100%', opacity: Ws.plateOpacity});
+			PaintArt(panel, 'weaponplate', {size: '100% 100%', opacity: ArtPlateAlpha()});
 		});
 
 	for (var number of row.FindChildrenWithClassTraverse('weapon-row-number')) {
@@ -229,16 +236,21 @@ var WsRow = function (row) {
 
 		for (var icon of item.FindChildrenWithClassTraverse('weapon-selection-item-icon-main')) {
 			var wpnName = '';
+			var iconSrc = '';
 			try {
-				var iconSrc = String(icon.src || '');
+				iconSrc = String(icon.src || '');
 				if (iconSrc) {
 					wpnName = iconSrc.substring(iconSrc.lastIndexOf('/') + 1)
 						.replace(/\.(vsvg|vtex|svg|png|vsvg_c|vtex_c)$/i, '');
 				}
 			} catch (wsErr) {
 			}
-			var wpnFile = (typeof WpnIconFile === 'function') ? WpnIconFile(wpnName) : null;
-			if (wpnFile && icon.WpnSrc !== wpnFile) {
+			var wpnFile = (typeof WpnSelectFile === 'function') ? WpnSelectFile(wpnName) : null;
+			/* stock src back after ours was seen = stock re-set the icon ( same gun too ): paint again */
+			if (iconSrc && iconSrc.indexOf('{hud}') !== -1)
+				icon.WpnSeenOurs = true;
+			if (wpnFile && (icon.WpnSrc !== wpnFile || icon.WpnSeenOurs)) {
+				icon.WpnSeenOurs = false;
 				icon.WpnSrc = wpnFile;
 				icon.SetImage(ArtUrl(wpnFile));
 			}

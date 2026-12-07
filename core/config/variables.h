@@ -526,10 +526,7 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_inner_glow, false );
 		ADD_VARIABLE( c_color, m_inner_glow_vis_color, c_color( 255, 255, 255, 200 ) );
 		ADD_VARIABLE( c_color, m_inner_glow_invis_color, c_color( 114, 155, 221, 200 ) );
-		ADD_VARIABLE( float, m_inner_glow_size, 12.f );
 		ADD_VARIABLE( float, m_inner_glow_intensity, 1.5f );
-		ADD_VARIABLE( bool, m_inner_glow_bones, true );
-		ADD_VARIABLE( float, m_inner_glow_bone_width, 100.f );
 		ADD_VARIABLE( bool, m_players_preview, false );
 		ADD_VARIABLE( bool, m_players_avatar, false );
 		ADD_VARIABLE( float, m_players_avatar_size, 14.f );
@@ -956,6 +953,8 @@ namespace n_variables
 		ADD_VARIABLE( float, m_mv_slow_walk_speed, 33.f );
 		ADD_VARIABLE( bool, m_mv_quick_stop, false );
 		ADD_VARIABLE( bool, m_mv_quick_stop_on_land, false );
+		ADD_VARIABLE( bool, m_mv_blockbot, false );
+		ADD_VARIABLE( key_bind_t, m_mv_blockbot_key, key_bind_t( 0, 1 ) );
 		ADD_VARIABLE( bool, m_mv_edge_jump_ladder, false );
 		ADD_VARIABLE( bool, m_mv_jump_bug_standing, true );
 		ADD_VARIABLE( bool, m_mv_jump_bug_crouching, true );
@@ -1872,6 +1871,15 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_movement_rec_take_over_rec, false ); /* stopped playback goes on recording */
 		ADD_VARIABLE( key_bind_t, m_movement_rec_keyfakeview, key_bind_t( 0, 0 ) ); /* style 0 = always on */
 		ADD_VARIABLE( float, m_movement_rec_fake_blend, 0.25f );
+		ADD_VARIABLE( bool, m_mv_head_surf_duck_pose, false ); /* appended: hs engine "use duck pose", opt-in */
+		/* appended: bounce bind (leg / head bounce, split off the texture bug) */
+		ADD_VARIABLE( bool, m_mv_bounce, false );
+		ADD_VARIABLE( key_bind_t, m_mv_bounce_key, key_bind_t( 0, 1 ) );
+		ADD_VARIABLE( bool, m_mv_bounce_leg, true );
+		ADD_VARIABLE( bool, m_mv_bounce_head, true );
+		ADD_VARIABLE( bool, m_mv_bounce_duck_pose, true );
+		ADD_VARIABLE( float, m_mv_bounce_assist_fov, 30.f );
+		ADD_VARIABLE( int, m_mv_bounce_assist_ticks, 32 );
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

@@ -1,21 +1,39 @@
 #include "../leg_surf/leg_surf.h"
 #include "../leg_surf/knobs.h"
 
-// ---- pixelsurf: the ps bind on the leg surf engine (leg only, plus bounce while the tb bind is held too) ----
+// ---- pixelsurf: the ps bind on the leg surf engine (leg only, plus bounce while the bounce bind is held too) ----
 
 namespace MovementInternal
 {
 	uint32_t LegSurfRanCommand = 0;
+	bool LegSurfHeadWanted = false;
 
-	bool LegSurfBindRun(CUserCmd* pCommand, const PreState& pre, bool leg, bool bounce)
+	bool LegSurfBindRun(CUserCmd* pCommand, const PreState& pre, bool leg, bool head, bool bounce)
 	{
+		// the bounce bind rides along on whichever slot makes the cmd's engine call
+		const bool bounceBind = bounce && Variables::Misc::Bounce && Variables::Misc::BounceKey.IsActive();
 		LegSurf::Switches sw;
 		sw.Leg = leg;
-		sw.Bounce = bounce;
-		sw.DuckPose = LegSurfVars::DuckPose;
+		sw.Head = head;
+		sw.Bounce = bounceBind && Variables::Misc::BounceLeg;
+		sw.HeadBounce = bounceBind && Variables::Misc::BounceHead;
 		sw.Accel = LegSurfVars::Accel;
-		sw.AssistFov = LegSurfVars::AssistFov;
-		sw.MaxTicks = LegSurfVars::AssistTicks;
+		// a rising tick only searches bounces: the bounce bind's own duck pose / assist
+		if (sw.AnyBounce() && (pre.Velocity.z > LegSurf::RISE_VZ || (!leg && !head)))
+		{
+			sw.DuckPose = Variables::Misc::BounceDuckPose;
+			sw.AssistFov = Variables::Misc::BounceAssistFov;
+			sw.MaxTicks = Variables::Misc::BounceAssistTicks;
+		}
+		// the head surf bind alone: its own duck pose option, no surf assists
+		else if (head && !leg)
+			sw.DuckPose = Variables::Misc::HeadSurfDuckPose;
+		else
+		{
+			sw.DuckPose = LegSurfVars::DuckPose && (!head || Variables::Misc::HeadSurfDuckPose);
+			sw.AssistFov = LegSurfVars::AssistFov;
+			sw.MaxTicks = LegSurfVars::AssistTicks;
+		}
 		bool owns = false;
 		LegSurfRun(pCommand, pre, sw, owns);
 		LegSurfRanCommand = pCommand->CommandNumber;
@@ -45,8 +63,7 @@ namespace MovementInternal
 
 		if (!Variables::Misc::PixelSurf || !Variables::Misc::PixelSurfKey.IsActive())
 			return;
-		const bool tb = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive();
-		if (LegSurfBindRun(pCommand, pre, true, tb))
+		if (LegSurfBindRun(pCommand, pre, true, LegSurfHeadWanted))
 			PixelSurfActive = PixelRecodeActive = true;
 	}
 

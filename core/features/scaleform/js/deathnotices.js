@@ -7,9 +7,21 @@ var NoticeTextShadow = '1px 1px 0px #000000';
 var NoticeGap = '4px';
 var VignetteOpacity = '0.76';
 var VignetteHeight = '95%';
-var KillerBar = '#000000e6';
-var VictimBar = '#a81313ff';
+var NoticeCt = '#6f9ce6';
+var NoticeT = '#eabe54';
+var KillerArt = {token: 'kfkiller', opacity: '0.65'};
+var VictimArt = {token: 'kfvictim', opacity: '0.7'};
+var MoiExtraIcons = {HeadShot: 'kfheadshot', Penetrate: 'kfpenetrate'};
 var NoticeRoot = null;
+
+/* moi row plates: direct writes, notices die fast ( PaintArt keeps every panel it painted ) */
+var NoticePlate = function (border, art) {
+	border.style.backgroundColor = '#00000000';
+	border.style.backgroundImage = art ? ArtCss(art.token) : 'none';
+	border.style.backgroundSize = '100% 100%';
+	border.style.backgroundRepeat = 'no-repeat';
+	border.style.backgroundImgOpacity = art ? art.opacity : '1.0';
+};
 
 var NoticeWeaponName = function (icon) {
 	var src = '';
@@ -57,6 +69,12 @@ var StyleOneNotice = function (notice, force) {
 			icon.style.height = ExtraIconHeight;
 			icon.style.transform = 'translateY(0px)';
 			icon.style.uiScale = '100%';
+			var moiIcon = MoiExtraIcons[icon.id];
+			if (moiIcon && icon.WpnSrc !== moiIcon) {
+				icon.WpnSrc = moiIcon;
+				icon.SetImage(ArtUrl(moiIcon));
+				icon.style.washColor = '#ffffff';
+			}
 		}
 	}
 
@@ -68,9 +86,9 @@ var StyleOneNotice = function (notice, force) {
 	}
 
 	for (var t of notice.FindChildrenWithClassTraverse('DeathNoticeTColor'))
-		t.style.color = '#e8c56f';
+		t.style.color = NoticeT;
 	for (var ct of notice.FindChildrenWithClassTraverse('DeathNoticeCTColor'))
-		ct.style.color = '#83a5de';
+		ct.style.color = NoticeCt;
 
 	for (var blurred of notice.FindChildrenWithClassTraverse('DeathNoticeBG'))
 		blurred.style.visibility = 'collapse';
@@ -86,16 +104,9 @@ var StyleOneNotice = function (notice, force) {
 
 	for (var border of notice.FindChildrenWithClassTraverse('DeathNoticeBGBorder')) {
 		border.style.boxShadow = 'inset #00000000 0px 0px 0px 0px;';
-		border.style.backgroundImage = 'none';
-		border.style.borderRadius = '5px';
-		border.style.border = isKiller ? '1.5px solid #b3070d' : '1.5px solid #00000000';
-		if (isKiller) {
-			border.style.backgroundColor = KillerBar;
-		} else if (isVictim) {
-			border.style.backgroundColor = VictimBar;
-		} else {
-			border.style.backgroundColor = '#00000000';
-		}
+		border.style.borderRadius = '0px';
+		border.style.border = '0px solid #00000000';
+		NoticePlate(border, isKiller ? KillerArt : (isVictim ? VictimArt : null));
 	}
 };
 

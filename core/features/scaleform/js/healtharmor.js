@@ -37,7 +37,6 @@ var HaBox = {
 	textShadow: '0px 0px 3px 0.0 #000000DD',
 	criticalShadow: '0px 0px 9px 2.5 #DD0000',
 	criticalAt: 25,
-	criticalPlateOpacity: '0.92',
 	criticalFill: '#ff0000',
 
 	barWidth: 82,
@@ -303,7 +302,7 @@ var HaShow = function (parts, value, max, critical) {
 			parts.group.SetHasClass('ha-critical', lit);
 			PaintArt(parts.group, lit ? 'hpredplate' : parts.token, {
 				size: parts.bgSize,
-				opacity: lit ? HaBox.criticalPlateOpacity : HaPlateOpacity(),
+				opacity: HaPlateOpacity(),
 			});
 		}
 	}

@@ -44,6 +44,14 @@ void MoveVars::Sync( )
 	TextureBug = On( g_variables.m_mv_texture_bug );
 	Bind( TextureBugKey, g_variables.m_mv_texture_bug_key );
 
+	Bounce     = On( g_variables.m_mv_bounce );
+	Bind( BounceKey, g_variables.m_mv_bounce_key );
+	BounceLeg  = On( g_variables.m_mv_bounce_leg );
+	BounceHead = On( g_variables.m_mv_bounce_head );
+	BounceDuckPose    = On( g_variables.m_mv_bounce_duck_pose );
+	BounceAssistFov   = Flt( g_variables.m_mv_bounce_assist_fov, 0.f, 90.f );
+	BounceAssistTicks = Int( g_variables.m_mv_bounce_assist_ticks, 0, 64 );
+
 	LegSurfVars::DuckPose    = On( g_variables.m_mv_leg_surf_duck_pose );
 	LegSurfVars::Accel       = On( g_variables.m_mv_leg_surf_accel );
 	LegSurfVars::AssistFov   = Flt( g_variables.m_mv_leg_surf_assist_fov, 0.f, 90.f );
@@ -65,6 +73,7 @@ void MoveVars::Sync( )
 	HeadSurfReverseBrake = On( g_variables.m_mv_head_surf_reverse_brake );
 	HeadSurfAdvanced     = On( g_variables.m_mv_head_surf_advanced );
 	HeadSurfAdvancedMs   = Flt( g_variables.m_mv_head_surf_advanced_ms, 1.f, 50.f );
+	HeadSurfDuckPose     = On( g_variables.m_mv_head_surf_duck_pose );
 	AirStuckVars::Type = std::clamp( GET_VARIABLE( g_variables.m_mv_air_strafe_type, int ), 0, 1 );
 
 	AirStuckVars::Enabled         = On( g_variables.m_mv_air_stuck );

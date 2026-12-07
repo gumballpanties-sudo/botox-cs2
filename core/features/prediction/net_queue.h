@@ -35,12 +35,15 @@ namespace net_queue
 		return executed < lastChecked || executed - lastChecked > 128 ? executed + 1 : lastChecked + 1;
 	}
 
-	// automatic queue length (0..2 ticks, the server's cap): up at once, down one step per quiet minute
+	// automatic queue length (0..2 ticks, the server's cap): up at once, down one step per quiet window; a step down that
+	// substitutes undo within the window doubles it (19:17-19:25 log: 2 -> 1 at ping 59 came back 3-34 s later, 3 times)
 	struct Auto
 	{
 		int Level = 0;
 		double LastRaise = -1e9;   // s
 		double LastTrouble = -1e9; // s: last raise or substitute
+		double LastDrop = -1e9;    // s
+		double Quiet = 60.0;       // s
 	};
 
 	// round trip -> ticks: jitter grows with distance; 1 tick = 15.6 ms on top of the engine's 5 ms margin
@@ -63,13 +66,15 @@ namespace net_queue
 			want = 2;
 		if (want > a.Level)
 		{
+			if (substituted && now - a.LastDrop < a.Quiet)
+				a.Quiet = a.Quiet * 2.0 < 960.0 ? a.Quiet * 2.0 : 960.0;
 			a.Level = want;
 			a.LastRaise = a.LastTrouble = now;
 		}
-		else if (want < a.Level && now - a.LastTrouble >= 60.0)
+		else if (want < a.Level && now - a.LastTrouble >= a.Quiet)
 		{
 			--a.Level;
-			a.LastTrouble = now;
+			a.LastTrouble = a.LastDrop = now;
 		}
 		return a.Level;
 	}

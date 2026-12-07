@@ -25,6 +25,11 @@ var Sp = {
 
 	fade: 0.2,
 	park: -3000,
+
+	itemWidth: 96,
+	itemHeight: 72,
+	itemRight: 10,
+	itemTop: 2,
 };
 
 var SpBorrow = {id: 'HudSpecplayer__Avatar'};
@@ -154,7 +159,7 @@ var SpBuild = function (owner) {
 	SpNameLabel.hittest = false;
 	SpNameLabel.AddClass('additive');
 	SpSet(SpNameLabel, 'width', '100%');
-	SpSet(SpNameLabel, 'maxWidth', (Sp.width - Sp.nameLeft - Sp.nameRight) + 'px');
+	SpSet(SpNameLabel, 'maxWidth', (Sp.width - Sp.nameLeft - Sp.nameRight - Sp.itemWidth) + 'px');
 	SpSet(SpNameLabel, 'height', (Sp.nameSize + 4) + 'px');
 	SpSet(SpNameLabel, 'horizontalAlign', 'left');
 	SpSet(SpNameLabel, 'verticalAlign', 'center');
@@ -185,7 +190,27 @@ var SpBuild = function (owner) {
 	SpSet(SpWeaponLabel, 'color', Sp.nameNone);
 	SpSet(SpWeaponLabel, 'textOverflow', 'ellipsis');
 
+	/* moi spectatorweapon.js: econ image ( skin ) of the spectated player's active weapon */
+	var SpItem = $.CreatePanel('ItemImage', plate, 'SpecItem', {scaling: 'stretch-to-fit-preserve-aspect'});
+	SpItem.hittest = false;
+	SpSet(SpItem, 'width', Sp.itemWidth + 'px');
+	SpSet(SpItem, 'height', Sp.itemHeight + 'px');
+	SpSet(SpItem, 'horizontalAlign', 'right');
+	SpSet(SpItem, 'verticalAlign', 'top');
+	SpSet(SpItem, 'marginRight', Sp.itemRight + 'px');
+	SpSet(SpItem, 'marginTop', Sp.itemTop + 'px');
+	SpSet(SpItem, 'visibility', 'collapse');
+
 	return plate;
+};
+
+var SpItemId = function () {
+	try {
+		var id = GameStateAPI.GetPlayerActiveWeaponItemId(GameStateAPI.GetHudPlayerXuid());
+		return (id && String(id) !== '0') ? String(id) : '';
+	} catch (error) {
+		return '';
+	}
 };
 
 var SpRead = function (owner, want) {
@@ -291,6 +316,15 @@ var SpWatch = function () {
 		if (weaponLabel && weaponLabel.SpWeaponText !== weapon) {
 			weaponLabel.SpWeaponText = weapon;
 			weaponLabel.text = weapon;
+		}
+
+		var item = plate.FindChildTraverse('SpecItem');
+		var itemId = SpItemId();
+		if (item && item.SpItem !== itemId) {
+			item.SpItem = itemId;
+			if (itemId)
+				item.itemid = itemId;
+			SpSet(item, 'visibility', itemId ? 'visible' : 'collapse');
 		}
 
 		if (plate.SpSide !== team) {

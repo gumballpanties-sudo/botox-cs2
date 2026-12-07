@@ -6,7 +6,6 @@ var Msg = {
 	fade: '0.2s',
 	park: -3000,
 	bg: 'gradient( linear, 0% 0%, 100% 0%, from( #000000BB ), color-stop( 0.7, #000000BB ), to( #00000000 ) )',
-	bgStart: 'gradient( linear, 0% 0%, 100% 0%, from( #000000BB ), color-stop( 0.2, #00000000 ), to( #00000000 ) )',
 
 	icon: 108,
 	iconLeft: -54,
@@ -24,6 +23,12 @@ var Msg = {
 
 	chatBottom: 54,
 	chatBg: '#00000099',
+
+	growTime: '0.07s',
+	growDelay: '0.11s',
+	flashChance: 0.35,
+	flashTime: 0.08,
+	alertWords: ['drop', 'picked', 'killed', 'planted'],
 };
 
 var MsgOnce = function (panel, marker, write) {
@@ -67,22 +72,36 @@ var MsgOldBar = contextPanel.FindChildTraverse('Hint');
 if (MsgOldBar)
 	MsgOldBar.DeleteAsync(0);
 
-var MsgBar = $.CreatePanel('Panel', contextPanel, 'Hint');
-MsgBar.hittest = false;
-MsgBar.style.width = Msg.width + 'px';
-MsgBar.style.height = Msg.height + 'px';
-MsgBar.style.flowChildren = 'right';
-MsgBar.style.horizontalAlign = 'center';
-MsgBar.style.verticalAlign = 'bottom';
-MsgBar.style.marginBottom = Msg.raise + 'px';
-MsgBar.style.marginLeft = Msg.nudge + 'px';
-MsgBar.style.backgroundColor = Msg.bgStart;
-MsgBar.style.overflow = 'noclip';
-MsgBar.style.opacity = '0.0';
+var MsgHost = $.CreatePanel('Panel', contextPanel, 'Hint');
+MsgHost.hittest = false;
+MsgHost.style.width = Msg.width + 'px';
+MsgHost.style.height = Msg.height + 'px';
+MsgHost.style.horizontalAlign = 'center';
+MsgHost.style.verticalAlign = 'bottom';
+MsgHost.style.marginBottom = Msg.raise + 'px';
+MsgHost.style.marginLeft = Msg.nudge + 'px';
+MsgHost.style.overflow = 'noclip';
+MsgHost.style.opacity = '0.0';
 
-MsgBar.style.transitionProperty = 'background-color';
-MsgBar.style.transitionDuration = Msg.fade;
-MsgBar.style.transitionTimingFunction = 'ease-in-out';
+/* moi alert.js: the plate grows in behind the hint ( width 0 -> full ), text + icon show at once */
+var MsgBg = $.CreatePanel('Panel', MsgHost, 'HintBg');
+MsgBg.hittest = false;
+MsgBg.style.width = '0px';
+MsgBg.style.height = '100%';
+MsgBg.style.horizontalAlign = 'left';
+MsgBg.style.backgroundColor = Msg.bg;
+MsgBg.style.opacity = '0.01';
+MsgBg.style.transitionProperty = 'width, opacity';
+MsgBg.style.transitionDuration = Msg.growTime + ', ' + Msg.growTime;
+MsgBg.style.transitionDelay = Msg.growDelay + ', ' + Msg.growDelay;
+MsgBg.style.transitionTimingFunction = 'cubic-bezier(0.42, 0, 0.58, 1)';
+
+var MsgBar = $.CreatePanel('Panel', MsgHost, 'HintRow');
+MsgBar.hittest = false;
+MsgBar.style.width = '100%';
+MsgBar.style.height = '100%';
+MsgBar.style.flowChildren = 'right';
+MsgBar.style.overflow = 'noclip';
 
 var MsgIcon = $.CreatePanel('Panel', MsgBar, 'HintIcon');
 MsgIcon.hittest = false;
@@ -198,10 +217,22 @@ var MsgWatch = function () {
 	}
 
 	var shown = live ? 1 : 0;
-	if (MsgBar.Shown !== shown) {
-		MsgBar.Shown = shown;
-		MsgBar.style.opacity = shown ? '1.0' : '0.0';
-		MsgBar.style.backgroundColor = shown ? Msg.bg : Msg.bgStart;
+	var edge = MsgHost.Shown !== shown;
+	if (edge) {
+		MsgHost.Shown = shown;
+		MsgHost.style.opacity = shown ? '1.0' : '0.0';
+		if (shown) {
+			/* csgo probe 09-30: a grow started the frame the hint appears tweens from a 0 layout and snaps. one frame later */
+			$.Schedule(0.001, function () {
+				if (MsgHost.Shown !== 1 || !MsgAlive(MsgBg))
+					return;
+				MsgBg.style.width = Msg.width + 'px';
+				MsgBg.style.opacity = '1.0';
+			});
+		} else {
+			MsgBg.style.width = '0px';
+			MsgBg.style.opacity = '0.01';
+		}
 	}
 	if (!live)
 		return;
@@ -209,6 +240,34 @@ var MsgWatch = function () {
 	if (MsgLabel.Text !== text) {
 		MsgLabel.Text = text;
 		MsgLabel.text = text;
+	}
+	MsgDressIcon(text, edge);
+};
+
+/* moi alert.js: alert icon + ALERT label for drop / pickup / kill / plant hints, info icon otherwise, 35% short flash on show */
+var MsgDressIcon = function (text, edge) {
+	var lower = text.toLowerCase();
+	var alert = false;
+	for (var word of Msg.alertWords)
+		if (lower.indexOf(word) !== -1)
+			alert = true;
+	var token = alert ? 'alerticon' : 'alertinfo';
+	if (alert !== MsgIcon.Alert || edge) {
+		MsgIcon.Alert = alert;
+		MsgAlert.style.visibility = alert ? 'visible' : 'collapse';
+	}
+	if (edge && Math.random() < Msg.flashChance) {
+		MsgIcon.Flash = (MsgIcon.Flash || 0) + 1;
+		var mine = MsgIcon.Flash;
+		PaintArt(MsgIcon, 'alertflash', {size: 'contain'});
+		$.Schedule(Msg.flashTime, function () {
+			if (MsgIcon.Flash !== mine || !MsgAlive(MsgIcon))
+				return;
+			MsgIcon.Flash = 0;
+			PaintArt(MsgIcon, MsgIcon.Alert ? 'alerticon' : 'alertinfo', {size: 'contain'});
+		});
+	} else if (!MsgIcon.Flash) {
+		PaintArt(MsgIcon, token, {size: 'contain'});
 	}
 };
 

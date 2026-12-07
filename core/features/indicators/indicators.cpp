@@ -618,7 +618,7 @@ namespace
 		const bool ls_bounce = ls_hit && MovementInternal::LegSurfHitType == 4;
 		const bool tb_like = ( tb_face && !ls_ps ) || ( pinned && ls_tb );
 
-		const bool tb_phys = ( tb_like && prev_ok && d.m_prev_vz < 0.f ) || ( ls_bounce && ls_tb );
+		const bool tb_phys = ( tb_like && prev_ok && d.m_prev_vz < 0.f ) || ls_bounce;
 		if ( fresh( tb_phys, d.m_tb_off ) ) {
 			d.m_fired_tb++;
 			print_detection( detect_tb, "texturebugged", pick_prefix( ) );
@@ -634,7 +634,7 @@ namespace
 				MESSAGE_INFO( "[mvfx] as vz=%.3f tick=%d", vz, tick );
 		}
 
-		const bool ps_phys = ( pinned && prev_pinned && speed > 0.f && !as_phys && !tb_like ) || ( ls_bounce && ls_ps && !ls_tb );
+		const bool ps_phys = pinned && prev_pinned && speed > 0.f && !as_phys && !tb_like;
 		if ( ps_phys )
 			d.m_units_trick_tick = tick;
 		if ( fresh( ps_phys, d.m_ps_off ) ) {

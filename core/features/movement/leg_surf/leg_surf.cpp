@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -42,6 +43,18 @@ namespace LegSurf
 			Vector3D From;
 		} follow;
 
+		// "[leg surf] head" = the head surf bind's own engine call
+		const char* Tag = "[leg surf]";
+
+		const char* HeadPart(int heads)
+		{
+			static char text[32];
+			if (heads <= 0)
+				return "";
+			std::snprintf(text, sizeof(text), ", %d head", heads);
+			return text;
+		}
+
 		// per-cmd cost split for the slow cmd line
 		double trialMs = 0.0;
 		int trials = 0;
@@ -55,7 +68,7 @@ namespace LegSurf
 		struct Ride
 		{
 			bool On = false;
-			int Cmds = 0, Held = 0, Solved = 0, Commits = 0, Bounces = 0, Assists = 0, Loose = 0;
+			int Cmds = 0, Held = 0, Solved = 0, Commits = 0, Bounces = 0, Assists = 0, Loose = 0, Heads = 0;
 			float Z0 = 0.f, Z1 = 0.f, S0 = 0.f, S1 = 0.f, Low = 0.f;
 		} ride;
 
@@ -83,8 +96,8 @@ namespace LegSurf
 		{
 			if (ride.On)
 			{
-				MESSAGE_INFO("[leg surf] ride over: %d cmds (%d held z, %d solved, %d commit, %d bounce, %d assist, %d kept on tolerance), z %.3f -> %.3f, %.1f -> %.1f u/s (lowest %.1f): %s",
-					ride.Cmds, ride.Held, ride.Solved, ride.Commits, ride.Bounces, ride.Assists, ride.Loose, ride.Z0, ride.Z1, ride.S0, ride.S1, ride.Low, why);
+				MESSAGE_INFO("%s ride over: %d cmds (%d held z, %d solved, %d commit, %d bounce, %d assist, %d kept on tolerance%s), z %.3f -> %.3f, %.1f -> %.1f u/s (lowest %.1f): %s",
+					Tag, ride.Cmds, ride.Held, ride.Solved, ride.Commits, ride.Bounces, ride.Assists, ride.Loose, HeadPart(ride.Heads), ride.Z0, ride.Z1, ride.S0, ride.S1, ride.Low, why);
 			}
 			ride = Ride{};
 		}
@@ -97,8 +110,8 @@ namespace LegSurf
 				ride.On = true;
 				ride.Z0 = body.P.Origin.z;
 				ride.S0 = ride.Low = hypotf(body.P.Velocity.x, body.P.Velocity.y);
-				MESSAGE_INFO("[leg surf] ride start: type %d (%s), z %.3f, %.1f u/s, vz %.2f, gap %.5f, wall %.3f %.3f, %d cands %d lookaheads %d queued, score %.3f, ref %.1f, work %d, %.2f ms",
-					static_cast<int>(r.Type), r.Why, body.P.Origin.z, ride.S0, body.P.Velocity.z, r.Gap, r.Nx, r.Ny, LastSolve.Cands, LastSolve.Evals, LastSolve.Queued, LastSolve.Score,
+				MESSAGE_INFO("%s ride start: type %d%s (%s), z %.3f, %.1f u/s, vz %.2f, gap %.5f, wall %.3f %.3f, %d cands %d lookaheads %d queued, score %.3f, ref %.1f, work %d, %.2f ms",
+					Tag, static_cast<int>(r.Type), r.Head ? " head" : "", r.Why, body.P.Origin.z, ride.S0, body.P.Velocity.z, r.Gap, r.Nx, r.Ny, LastSolve.Cands, LastSolve.Evals, LastSolve.Queued, LastSolve.Score,
 					LastSolve.RefSpeed, r.Work, ms);
 			}
 			++ride.Cmds;
@@ -108,6 +121,7 @@ namespace LegSurf
 			ride.Bounces += r.Type == Kind::Bounce;
 			ride.Assists += r.Type == Kind::Assist;
 			ride.Loose += !exact;
+			ride.Heads += r.Head;
 			ride.Z1 = a.Origin.z;
 			ride.S1 = speed;
 			ride.Low = (std::min)(ride.Low, speed);
@@ -132,7 +146,7 @@ namespace LegSurf
 			std::string text;
 			for (int i = 0; i < miss.Count; ++i)
 				text += (i ? "; " : "") + std::string(miss.Reason[i]) + " x" + std::to_string(miss.Times[i]);
-			MESSAGE_INFO("[leg surf] not caught (%d airborne cmds): %s", miss.Total, text.c_str());
+			MESSAGE_INFO("%s not caught (%d airborne cmds): %s", Tag, miss.Total, text.c_str());
 			const ULONGLONG last = miss.Last;
 			miss = Misses{};
 			miss.Last = last;
@@ -310,12 +324,14 @@ namespace LegSurf
 			ap.Base = &body;
 			ap.Tick = body.Tick;
 			r.Work += 2;
-			if (!Acquire(w, ap) || !(pc.Transition || ap.HasLeg))
+			if (!Acquire(w, ap) || !(pc.Transition || (sw.Leg && ap.HasLeg)))
 				return why;
-			if (GateKeep(w, r, so, r.Work))
+			if (GateKeep(w, r, so, sw, r.Work))
 				return nullptr;
 			const char* keptWhy = r.Why;
-			if (Solve(w, twin, &body, sw, r, &ap, !pc.Transition))
+			Switches alt2 = sw;
+			alt2.Head = sw.Head && pc.Transition;
+			if (Solve(w, twin, &body, alt2, r, &ap, !pc.Transition))
 				return nullptr;
 			r.Why = keptWhy;
 			if (!pc.Transition)
@@ -360,12 +376,91 @@ namespace LegSurf
 				return nullptr;
 			if (!airWalk)
 				return "kept check: landed";
-			if (a.Ducked != r.Duck)
+			// approach holds nothing: duck held while the game still ducks in (sim hull is instant) is fine
+			if (a.Ducked != r.Duck && r.Type != Kind::Approach)
 				return "kept check: duck differs";
 			const bool holdType = r.Type == Kind::Surf || r.Type == Kind::Bounce;
 			if (holdType && !(std::fabs(a.Velocity.z - q.Vz) < 1.f && std::fabs(a.Origin.z - q.Origin.z) < 0.02f))
 				return "kept check: z / vz off";
 			return nullptr;
+		}
+
+		// bounce candidates of the live tick through the game's movement (BounceGameCheck), a few trials a cmd
+		struct LiveCheck
+		{
+			CUserCmd* Cmd = nullptr;
+			float ViewYaw = 0.f, Fwd = 0.f, Left = 0.f;
+			bool InDuck = false;
+			int Budget = 0, Checked = 0, Refused = 0;
+			bool Out = false;
+			const char* FirstWhy = nullptr;
+			const World* W = nullptr;
+			const Body* B = nullptr;
+			Vector3D FirstD;
+			float FirstVz = 0.f, FirstPredVz = 0.f;
+		} live;
+
+		constexpr int BOUNCE_TRIALS = 20;
+		constexpr double BOUNCE_TRIAL_MS = 2.5;
+
+		int GameKeepsBounce(const Result& r)
+		{
+			if (!live.Cmd || live.Budget <= 0 || trialMs > BOUNCE_TRIAL_MS)
+			{
+				live.Out = true;
+				return -1;
+			}
+			--live.Budget;
+			TrickCore::CommandSave save;
+			if (!save.Save(live.Cmd, live.ViewYaw))
+				return -1;
+			const CommandRecord record = Record;
+			Result q = r;
+			q.Duck = r.Duck || live.InDuck;
+			Plan plan = q.P;
+			plan.Duck = q.Duck;
+			After a;
+			bool exact = false;
+			const char* why = nullptr;
+			if (!WritePlan(live.Cmd, plan, live.ViewYaw, live.Fwd, live.Left))
+				why = "not writable";
+			else if (!Trial(live.Cmd, a))
+				why = "no trial";
+			else
+				why = KeepRule(q, a, exact);
+			save.Restore(live.Cmd);
+			Record = record;
+			++live.Checked;
+			if (why && !live.FirstWhy)
+			{
+				live.FirstWhy = why;
+				live.FirstD = a.Origin - q.Pred.Origin;
+				live.FirstVz = a.Velocity.z;
+				live.FirstPredVz = q.Pred.Vz;
+				// the model's sweeps for the tick the game refused
+				static ULONGLONG bumpLog = 0;
+				if (live.W && live.B && TrickCore::Every(bumpLog, 300))
+				{
+					AirModel::BumpLog dbg;
+					AirModel::Debug = &dbg;
+					const TickRec re = SimPlan(*live.W, *live.B, plan);
+					AirModel::Debug = nullptr;
+					const Body& s = *live.B;
+					char text[2048];
+					int n = snprintf(text, sizeof(text), "[bounce] refused sweeps: start %.4f %.4f %.4f v %.3f %.3f %.3f ducked %d held duck %d, rerun z %.4f vz %.3f (cand z %.4f vz %.3f), game z %.4f v %.3f %.3f %.3f ducked %d:",
+						s.P.Origin.x, s.P.Origin.y, s.P.Origin.z, s.P.Velocity.x, s.P.Velocity.y, s.P.Velocity.z, s.P.Ducked ? 1 : 0, (s.Held & IN_DUCK) ? 1 : 0, re.Origin.z, re.Vz,
+						q.Pred.Origin.z, q.Pred.Vz, a.Origin.z, a.Velocity.x, a.Velocity.y, a.Velocity.z, a.Ducked ? 1 : 0);
+					for (int i = 0; i < dbg.Count && n > 0 && n < static_cast<int>(sizeof(text)); i++)
+					{
+						const AirModel::Bump& b = dbg.B[i];
+						n += snprintf(text + n, sizeof(text) - n, " | #%d %.4f %.4f %.4f -> %.4f %.4f %.4f f %.5f c %.5f n %.3f %.3f %.3f solid %d duck %d", i, b.From.x, b.From.y, b.From.z, b.To.x,
+							b.To.y, b.To.z, b.Fraction, b.Counted, b.Normal.x, b.Normal.y, b.Normal.z, b.Solid ? 1 : 0, b.Ducked ? 1 : 0);
+					}
+					MESSAGE_INFO("%s", text);
+				}
+			}
+			live.Refused += why != nullptr;
+			return why ? 0 : 1;
 		}
 	}
 
@@ -378,8 +473,8 @@ namespace LegSurf
 	{
 		const bool inDuck = (body.Held & IN_DUCK) != 0;
 		if (body.P.Velocity.z > RISE_VZ)
-			return sw.Bounce ? BouncePath(cmd, w, body, sw, inDuck, r) : "rising";
-		return sw.Leg ? SurfPath(cmd, w, body, sw, inDuck, r) : "falling, leg surf off";
+			return sw.AnyBounce() ? BouncePath(cmd, w, body, sw, inDuck, r) : "rising";
+		return (sw.Leg || sw.Head) ? SurfPath(cmd, w, body, sw, inDuck, r) : "falling, leg surf off";
 	}
 }
 
@@ -413,10 +508,11 @@ namespace MovementInternal
 		Last.Valid = false;
 
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
-		if (!(sw.Leg || sw.Bounce) || !pPawn || !Globals::LocalPlayerController || !pPawn->IsEntityAlive())
+		Tag = sw.Head && !sw.Leg ? "[leg surf] head" : "[leg surf]";
+		if (!(sw.Leg || sw.Head || sw.AnyBounce()) || !pPawn || !Globals::LocalPlayerController || !pPawn->IsEntityAlive())
 			return RideEnd("switched off");
 
-		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || TextureBugActive || EdgeAssistMoves(command) || (RunHeld && !ownedLast))
+		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || TextureBugActive || EdgeAssistMoves(command) || (RunHeld && !ownedLast && (sw.Leg || sw.AnyBounce())))
 		{
 			static ULONGLONG ownerLog = 0;
 			if (TrickCore::Every(ownerLog, 1000))
@@ -469,8 +565,32 @@ namespace MovementInternal
 		LastSolve = SolveStats{};
 		const int runs0 = CandRuns;
 		if (body.P.Velocity.z > RISE_VZ)
-			why = sw.Bounce ? BouncePath(pCommand, w, body, sw, inDuck, r) : "rising";
-		else if (sw.Leg)
+		{
+			if (sw.AnyBounce())
+			{
+				live = LiveCheck{};
+				live.Cmd = pCommand;
+				live.ViewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : pre.ViewAngles.y;
+				live.Fwd = body.FwdNow;
+				live.Left = body.LeftNow;
+				live.InDuck = inDuck;
+				live.Budget = BOUNCE_TRIALS;
+				live.W = &w;
+				live.B = &body;
+				BounceGameCheck = GameKeepsBounce;
+				why = BouncePath(pCommand, w, body, sw, inDuck, r);
+				BounceGameCheck = nullptr;
+				live.Cmd = nullptr;
+				static ULONGLONG checkLog = 0;
+				if (live.Checked && TrickCore::Every(checkLog, 300))
+					MESSAGE_INFO("[bounce] game check: %d candidates tried, %d the game does not bounce%s, now type %d (%s)%s, %.2f ms trials; first refused: %s, game - predicted d %.4f %.4f %.4f, vz %.2f (predicted %.2f), gap %.5f",
+						live.Checked, live.Refused, live.Out ? ", out of trials" : "", static_cast<int>(r.Type), r.Why ? r.Why : "", r.Head ? " head" : "", trialMs,
+						live.FirstWhy ? live.FirstWhy : "none", live.FirstD.x, live.FirstD.y, live.FirstD.z, live.FirstVz, live.FirstPredVz, r.Gap);
+			}
+			else
+				why = "rising";
+		}
+		else if (sw.Leg || sw.Head)
 			why = SurfPath(pCommand, w, body, sw, inDuck, r);
 		else
 			why = "falling, leg surf off";
@@ -497,7 +617,9 @@ namespace MovementInternal
 		{
 			const Stopwatch assistClock;
 			Result steer;
-			if (Assist(w, body, sw, r, CandRuns != runs0, steer))
+			Switches legOnly = sw;
+			legOnly.Head = false;
+			if (Assist(w, body, legOnly, r, CandRuns != runs0, steer))
 				r = steer;
 			assistMs = assistClock.Ms();
 		}
@@ -580,7 +702,7 @@ namespace MovementInternal
 			follow.Ny = r.Ny;
 			follow.Gap = r.Gap;
 			follow.From = body.P.Origin;
-			MESSAGE_INFO("[leg surf] catch kept (%s): z %.4f -> %.4f predicted, vz %.3f -> %.3f, gap %.5f -> %.5f, live z %.4f vz %.3f", r.Why, body.P.Origin.z, r.Pred.Origin.z,
+			MESSAGE_INFO("%s catch kept (%s%s): z %.4f -> %.4f predicted, vz %.3f -> %.3f, gap %.5f -> %.5f, live z %.4f vz %.3f", Tag, r.Why, r.Head ? ", head" : "", body.P.Origin.z, r.Pred.Origin.z,
 				body.P.Velocity.z, r.Pred.Vz, r.Gap, r.Gap + r.Nx * (r.Pred.Origin.x - body.P.Origin.x) + r.Ny * (r.Pred.Origin.y - body.P.Origin.y), a.Origin.z, a.Velocity.z);
 		}
 	}

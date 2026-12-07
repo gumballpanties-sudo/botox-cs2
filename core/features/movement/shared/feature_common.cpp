@@ -26,6 +26,7 @@ namespace MovementInternal
 			on(g_variables.m_mv_edge_jump, g_variables.m_mv_edge_jump_key) ||
 			on(g_variables.m_mv_edge_stop, g_variables.m_mv_edge_stop_key) ||
 			on(g_variables.m_mv_slow_walk, g_variables.m_mv_slow_walk_key) ||
+			on(g_variables.m_mv_blockbot, g_variables.m_mv_blockbot_key) ||
 			on(g_variables.m_mv_long_jump, g_variables.m_mv_long_jump_key) ||
 			on(g_variables.m_mv_mini_jump, g_variables.m_mv_mini_jump_key) ||
 			on(g_variables.m_mv_crouch_bug, g_variables.m_mv_crouch_bug_key) ||
