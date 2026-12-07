@@ -1,0 +1,363 @@
+#include "leg_surf_internal.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <vector>
+
+namespace LegSurf
+{
+	namespace
+	{
+		constexpr float DEG2RAD = 0.0174532924f;
+		constexpr float GATE_GAP = 0.25f;
+		constexpr int LOOK_CAP = 512;
+
+		struct Entry
+		{
+			Plan P;
+			TickRec R;
+			bool Head = false;
+			float Speed = 0.f;
+		};
+
+		struct Ctx
+		{
+			const World& W;
+			const Switches& Sw;
+			const Body& Live;
+			const Sit& P;
+			bool Transition = false;
+			bool AcqRise = false;
+			Result& R;
+			Result Rcopy;
+			int Status = -1;
+		};
+
+		Plan Coast()
+		{
+			Plan p;
+			p.Yaw0 = p.Yaw1 = FLT_MIN;
+			return p;
+		}
+
+		Sit MakeSit(const Body* prim, const Body* sec, int tick)
+		{
+			Sit s;
+			s.S = prim;
+			s.Base = sec;
+			s.Tick = tick;
+			return s;
+		}
+
+		// the same user cmd rides every simulated tick
+		Body Next(const Body& end, const Body& live, int tick)
+		{
+			Body b = end;
+			b.Held = live.Held;
+			b.FwdNow = live.FwdNow;
+			b.LeftNow = live.LeftNow;
+			b.ViewYaw = live.ViewYaw;
+			b.Tick = tick;
+			return b;
+		}
+
+		TickRec Run(const World& w, const Sit& s, Plan p, Body* end)
+		{
+			const Body& start = s.Base ? *s.Base : *s.S;
+			p.Duck = (start.Held & IN_DUCK) != 0 || s.S->P.Ducked;
+			return SimPlan(w, start, p, end);
+		}
+
+		float Along(const Sit& s, float vx, float vy)
+		{
+			return s.SlideOk ? cosf(DEG2RAD * s.SlideYaw) * vx + sinf(DEG2RAD * s.SlideYaw) * vy : hypotf(vx, vy);
+		}
+
+		void Take(Result& out, const Result& src)
+		{
+			const int work = out.Work;
+			out = src;
+			out.Work = work;
+		}
+
+		bool Same(const TickRec& a, const TickRec& b)
+		{
+			return a.Origin.x == b.Origin.x && a.Origin.y == b.Origin.y && a.Origin.z == b.Origin.z && a.Vx == b.Vx && a.Vy == b.Vy && a.Vz == b.Vz && a.Aux == b.Aux;
+		}
+
+		// nearer line at the tick end: head line vs hull top, leg line vs feet
+		bool HeadOrLeg(const Sit& s, const TickRec& r)
+		{
+			const float h = s.S->P.Ducked ? 54.f : 72.f;
+			const float t = s.T(r.Origin.x, r.Origin.y);
+			const float lo = t - s.Support, hi = t + s.Support;
+			auto ends = [&](const Line& l, float& za, float& zb)
+			{
+				if ((std::max)(lo - BAND, l.TLo) > (std::min)(hi + BAND, l.THi))
+					return false;
+				const float dt = l.THi - l.TLo, dz = l.ZHi - l.ZLo;
+				za = zb = l.ZLo;
+				if (0.f < dt && dz != 0.f)
+				{
+					const float a = l.THi < lo ? l.THi : (std::max)(l.TLo, lo);
+					const float b = l.THi < hi ? l.THi : (std::max)(l.TLo, hi);
+					za = dz * ((a - l.TLo) / dt) + l.ZLo;
+					zb = dz * ((b - l.TLo) / dt) + l.ZLo;
+				}
+				return true;
+			};
+			float head = FLT_MAX, leg = FLT_MAX, za, zb;
+			for (int i = 0; i < s.HeadCount; i++)
+				if (ends(s.Head[i], za, zb))
+					head = (std::min)(head, fabsf((std::min)(za, zb) - (h + r.Origin.z)));
+			for (int i = 0; i < s.LegCount; i++)
+				if (ends(s.Leg[i], za, zb))
+					leg = (std::min)(leg, fabsf(r.Origin.z - (std::max)(za, zb)));
+			return head < leg;
+		}
+
+		bool CommitLazy(Ctx& c)
+		{
+			if (c.Status < 0)
+			{
+				c.Status = 0;
+				Cand io;
+				if (c.AcqRise && !c.Transition && c.P.MeshPlane && c.P.SlideOk && Commit(c.W, c.P, io))
+				{
+					c.Rcopy.Type = Kind::Approach;
+					c.Rcopy.P = io.P;
+					c.Rcopy.Pred = io.R;
+					c.Rcopy.Why = "approach";
+					c.Status = 1;
+				}
+			}
+			return c.Status > 0;
+		}
+
+		// speed after 4 more no-input ticks; `post` = body after the tested tick
+		float CoastSpeed(Ctx& c, const Sit& p, Body post, TickRec& tr)
+		{
+			for (int i = 1; i != 5; i++)
+			{
+				if (tr.Ended)
+					break;
+				const Body b = Next(post, c.Live, p.Tick + i);
+				const TickRec o = Run(c.W, MakeSit(&b, nullptr, p.Tick + i), Coast(), &post);
+				c.R.Work++;
+				if (!o.Ok)
+					return FLT_MAX;
+				if (o.Ended)
+					break;
+				tr = o;
+			}
+			return Along(p, tr.Vx, tr.Vy);
+		}
+
+		// "what if no bounce": first tick = approach plan (or coast) from the live pose
+		float NoBounceFirst(Ctx& c, const Sit& p)
+		{
+			const Plan ap = CommitLazy(c) ? c.Rcopy.P : Coast();
+			Body end;
+			TickRec at = Run(c.W, c.P, ap, &end);
+			c.R.Work++;
+			return CoastSpeed(c, p, end, at);
+		}
+
+		float NoBounceNext(Ctx& c, const Sit& p2)
+		{
+			Plan ap = Coast();
+			Cand io;
+			if (p2.MeshPlane && p2.SlideOk && Commit(c.W, p2, io))
+				ap = io.P;
+			Body end;
+			TickRec o = Run(c.W, p2, ap, &end);
+			c.R.Work++;
+			return CoastSpeed(c, p2, end, o);
+		}
+
+		bool Search(Ctx& c, const Sit& p, int budget, bool next, Result& out)
+		{
+			const float cs = cosf(DEG2RAD * p.SlideYaw), sn = sinf(DEG2RAD * p.SlideYaw);
+			const float ref = p.SlideOk ? p.VAlong : p.Speed2D;
+			std::vector<Entry> v;
+			Budget b;
+			b.Limit[0] = budget;
+			b.Limit[1] = budget + budget / 2;
+			Candidates(c.W, p, nullptr, [&](const Cand& k)
+			{
+				const bool head = HeadOrLeg(p, k.R);
+				if (head || !c.Sw.Bounce)
+					return false;
+				const float spd = p.SlideOk ? k.R.Vx * cs + k.R.Vy * sn : hypotf(k.R.Vx, k.R.Vy);
+				if (ref + -3.f > spd)
+					return false;
+				v.push_back({ k.P, k.R, head, spd });
+				return false;
+			}, b, false);
+			std::stable_sort(v.begin(), v.end(), [](const Entry& a, const Entry& e) { return a.Speed > e.Speed; });
+
+			std::vector<TickRec> tried;
+			bool altDone = false;
+			float altSpd = 0.f;
+			for (const Entry& e : v)
+			{
+				if (std::any_of(tried.begin(), tried.end(), [&](const TickRec& t) { return Same(t, e.R); }))
+					continue;
+				Body post;
+				Run(c.W, p, e.P, &post);
+				c.R.Work++;
+				TickRec tr = e.R;
+				const float spd = CoastSpeed(c, p, post, tr);
+				const bool ok = !(0.5f * ref > spd) || !(ref >= 10.f);
+				if (!ok && !altDone)
+				{
+					altSpd = next ? NoBounceNext(c, p) : NoBounceFirst(c, p);
+					altDone = true;
+				}
+				if (ok || (altDone && 0.5f * ref > altSpd))
+				{
+					out = Result{};
+					out.Type = Kind::Bounce;
+					out.P = e.P;
+					out.Pred = e.R;
+					out.Head = e.Head;
+					out.Duck = p.S->P.Ducked;
+					out.LineValid = true;
+					out.Nx = p.Nx;
+					out.Ny = p.Ny;
+					out.Gap = p.Gap;
+					out.Why = next ? "bounce next" : "bounce";
+					return true;
+				}
+				tried.push_back(e.R);
+			}
+			return false;
+		}
+
+		void Log(const char* what, const Result& r, float a, float b)
+		{
+			static ULONGLONG last = 0;
+			if (MovementInternal::LogEvery(last, 300))
+				MESSAGE_INFO("[leg surf] %s type=%d vz=%.2f a=%.2f b=%.2f work=%d", what, (int)r.Type, r.Pred.Vz, a, b, r.Work);
+		}
+	}
+
+	bool Bounce(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out)
+	{
+		const Body& live = sec ? *sec : prim;
+		out = Result{};
+		out.Duck = live.P.Ducked;
+		// unsure: Head Bounce and the Duck Pose alternatives are not ported, Leg Bounce only
+		if (!sw.Bounce)
+			return false;
+
+		const bool transition = sec != nullptr;
+		Sit P = MakeSit(&prim, sec, prim.Tick);
+		out.Work += transition ? 2 : 1;
+		const bool acqRise = Acquire(w, P) && P.Rising;
+		if (acqRise)
+		{
+			out.LineValid = true;
+			out.Nx = P.Nx;
+			out.Ny = P.Ny;
+			out.Gap = P.Gap;
+		}
+		Ctx c{ w, sw, live, P, transition, acqRise, out, out };
+
+		if (acqRise)
+		{
+			P.LegFlag = P.HasLeg;
+			P.HeadFlag = false;
+			Result bres;
+			if (P.LegFlag && GATE_GAP > P.Gap && Search(c, P, 2000, false, bres))
+			{
+				if (!CommitLazy(c))
+				{
+					Take(out, bres);
+					Log("bounce", out, P.Gap, 0.f);
+					return true;
+				}
+				Body post;
+				const TickRec tc = Run(w, P, c.Rcopy.P, &post);
+				out.Work++;
+				if (tc.Ok && !tc.Ended)
+				{
+					const Body b2 = Next(post, live, P.Tick + 1);
+					Sit P2 = MakeSit(&b2, nullptr, P.Tick + 1);
+					out.Work += 2;
+					Result res2;
+					if (Acquire(w, P2) && P2.Rising)
+					{
+						P2.LegFlag = P2.HasLeg;
+						P2.HeadFlag = false;
+						if (P2.LegFlag && GATE_GAP > P2.Gap && Search(c, P2, 600, true, res2))
+						{
+							const float s2 = Along(P2, res2.Pred.Vx, res2.Pred.Vy);
+							const float s1 = Along(P, bres.Pred.Vx, bres.Pred.Vy) + 3.f;
+							Take(out, s2 > s1 ? c.Rcopy : bres);
+							if (s2 > s1)
+							{
+								out.Parked = true;
+								out.ParkedVx = res2.Pred.Vx;
+								out.ParkedVy = res2.Pred.Vy;
+							}
+							Log(s2 > s1 ? "approach, bounce next tick" : "bounce, next tick slower", out, s1 - 3.f, s2);
+							return true;
+						}
+					}
+				}
+				Take(out, bres);
+				Log("bounce", out, P.Gap, 0.f);
+				return true;
+			}
+		}
+
+		// no bounce this tick: walk the rest of the rise on the approach plan, gates only
+		const bool status = CommitLazy(c);
+		const bool surfOn = sw.Leg;
+		// unsure: gravity scale is not on Body, sign of sv_gravity alone decides
+		const bool gravity = w.Rules.Gravity > 0.f;
+		const bool look = gravity && status && !surfOn;
+		bool found = !gravity;
+		if (look)
+		{
+			Body body = prim;
+			Sit PL = P;
+			Plan cur = c.Rcopy.P;
+			for (int i = 1; i < LOOK_CAP; i++)
+			{
+				Body end;
+				const TickRec t = Run(w, PL, cur, &end);
+				out.Work++;
+				if (!t.Ok || t.Ended)
+				{
+					found = false;
+					break;
+				}
+				body = Next(end, live, P.Tick + i);
+				PL = MakeSit(&body, nullptr, P.Tick + i);
+				out.Work += 2;
+				const bool ok = Acquire(w, PL);
+				if (!PL.Rising)
+				{
+					found = false;
+					break;
+				}
+				found = ok && PL.HasLeg && GATE_GAP > PL.Gap;
+				cur = Coast();
+				Cand io;
+				if (ok && !found && PL.MeshPlane && PL.SlideOk && Commit(w, PL, io))
+					cur = io.P;
+				if (found)
+					break;
+			}
+		}
+		if (status && (found || surfOn))
+		{
+			Take(out, c.Rcopy);
+			Log("approach", out, P.Gap, found ? 1.f : 0.f);
+		}
+		return out.Type != Kind::None;
+	}
+}

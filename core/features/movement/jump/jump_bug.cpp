@@ -32,6 +32,21 @@ namespace
 		return true;
 	}
 
+	// crouched in the air: a floor within this tick's fall + the whole duck delta (the unduck drops the feet). Cost gate only,
+	// the pulse trial decides
+	bool FloorInUnduckReach(const MovementInternal::PreState& pre)
+	{
+		const float drop = MovementInternal::STANDING_HEIGHT - pre.Maxs.z;
+		if (pre.DuckAmount <= 0.f || drop <= 0.f)
+			return false;
+
+		const float vz = pre.Velocity.z - pre.GravityScale * pre.Gravity * (1.f / 64.f) * 0.5f;
+		const Vector3D end(pre.Origin.x + pre.Velocity.x / 64.f, pre.Origin.y + pre.Velocity.y / 64.f, pre.Origin.z + vz / 64.f - drop - 2.f);
+		JumpBugHit hit;
+		return JumpBugTrace(pre.Origin, end, pre.Mins, pre.Maxs, hit) && !hit.StartSolid && std::isfinite(hit.Fraction) && hit.Fraction < 1.f &&
+			std::isfinite(hit.Normal[2]) && hit.Normal[2] >= ConVarFloat("sv_standable_normal", 0.7f);
+	}
+
 	// the cmd's jump / duck edges out (the rest of each step stays), the duck pressed at 0 and let go at `when`, the jump let
 	// go and pressed again there; the button words rebuilt from what the last cmd left held
 	void PublishJumpBug(CUserCmd* pCommand, float when, uint64_t previous)
@@ -130,11 +145,14 @@ namespace MovementInternal
 		const char* how = "swept hull";
 		if (landing.Trial)
 		{
-			// the trial is the game's own landing: the hull normal veto (walls hit falling along them, ramps < 0.985) is not asked
-			if (!landing.Lands)
+			// the trial is the game's own landing: the hull normal veto (walls hit falling along them, ramps < 0.985) is not asked.
+			// Crouched, the plain trial keeps the duck held: the unduck drops the feet, so the jb tick can come before that hull
+			// lands (no landing / no press jumps); there the pulse itself is searched while a floor is in the unduck's reach
+			const bool reach = !landing.Found && FloorInUnduckReach(pre);
+			if (!landing.Lands && !reach)
 				return;
 
-			if (!landing.Found)
+			if (!landing.Found && !reach)
 			{
 				static ULONGLONG lastMiss = 0;
 				if (LogEvery(lastMiss, 250))
@@ -143,18 +161,43 @@ namespace MovementInternal
 				return;
 			}
 
-			// the window came from a plain press; the cmd also ducks at 0 and unducks at `when`, which moves the hull's floor.
-			// First slot from the window's start where the game jumps with the whole pulse in the tick
-			// ponytail: 16 slots (1/4 tick) cap on trial runs; none jumps = the plain window's first slot, as before
-			const int first = static_cast<int>(landing.When * 64.f + 0.5f);
 			int slot = -1;
 			TrialPlayer probe;
-			for (int s = first; s <= (std::min)(first + 16, 63) && slot < 0; ++s)
-				if (TrialJumpAt(pCommand, static_cast<float>(s) / 64.f, probe, true, true))
-					slot = s;
+			if (landing.Found)
+			{
+				// the window came from a plain press; the cmd also ducks at 0 and unducks at `when`, which moves the hull's floor.
+				// First slot from the window's start where the game jumps with the whole pulse in the tick
+				// ponytail: 16 slots (1/4 tick) cap on trial runs; none jumps = the plain window's first slot, as before
+				const int first = static_cast<int>(landing.When * 64.f + 0.5f);
+				for (int s = first; s <= (std::min)(first + 16, 63) && slot < 0; ++s)
+					if (TrialJumpAt(pCommand, static_cast<float>(s) / 64.f, probe, true, true))
+						slot = s;
 
-			when = std::clamp(slot >= 0 ? static_cast<float>(slot) / 64.f : landing.When, 0.001f, 0.99f);
-			how = slot == first ? landing.How : slot > first ? "trial pulse search (moved later)" : "trial: pulse never jumped, plain window";
+				when = std::clamp(slot >= 0 ? static_cast<float>(slot) / 64.f : landing.When, 0.001f, 0.99f);
+				how = slot == first ? landing.How : slot > first ? "trial pulse search (moved later)" : "trial: pulse never jumped, plain window";
+			}
+			else
+			{
+				// no plain window: the whole tick 4 slots apart, then back to the run's first slot
+				// ponytail: <= 20 trials on the 1-2 cmds a floor is in reach; a jumping run shorter than 4 slots can be missed
+				for (int s = 3; s <= 63 && slot < 0; s += 4)
+					if (TrialJumpAt(pCommand, static_cast<float>(s) / 64.f, probe, true, true))
+						slot = s;
+				while (slot > 0 && TrialJumpAt(pCommand, static_cast<float>(slot - 1) / 64.f, probe, true, true))
+					--slot;
+
+				if (slot < 0)
+				{
+					static ULONGLONG lastReach = 0;
+					if (LogEvery(lastReach, 250))
+						MESSAGE_INFO("[jump] jumpbug miss: cmd %u crouched (duck %.2f), floor in unduck reach, %s, no pulse slot jumps (vz %.1f)", pCommand->CommandNumber,
+							pre.DuckAmount, landing.Lands ? landing.How : "plain trial does not land", pre.Velocity.z);
+					return;
+				}
+
+				when = std::clamp(static_cast<float>(slot) / 64.f, 0.001f, 0.99f);
+				how = landing.Lands ? "crouched pulse search (plain press never jumped)" : "crouched pulse search (before the crouched hull lands)";
+			}
 		}
 		else if (traced && hit.Normal[2] >= standable && hit.Normal[2] >= 0.985f) // floor: standable and flat
 			when = std::clamp(hit.Fraction, 0.001f, 0.99f);

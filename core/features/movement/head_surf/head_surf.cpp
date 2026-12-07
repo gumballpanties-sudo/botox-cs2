@@ -1,11 +1,8 @@
 #include "../shared/trick_plan.h"
 #include "head_lips.h"
 #include "../shared/edge_policy.h"
-#include "../shared/edge_route.h"
 #include "../shared/air_model.h"
 #include "../../prediction/air_probe.h"
-#include "../../prediction/prediction.h"
-#include "head_continuation.h"
 #include "head_policy.h"
 #include <cstring>
 #include "head_audit.h"
@@ -126,12 +123,8 @@ namespace
 		Vector3D Velocity;
 		float HalfX = 16.f;
 		float HalfY = 16.f;
-		bool ShownHit = false;        // +0xf4
-		ULONGLONG DrawUntil = 0;      // +0xf8
-		uint32_t PlannedCommand = 0;
-		Vector3D PlannedOrigin;
-		Vector3D PlannedVelocity;
-		const char* PlannedTag = "";
+		bool ShownHit = false;
+		ULONGLONG DrawUntil = 0;
 	};
 
 	HeadSurfState State;
@@ -539,8 +532,7 @@ namespace
 
 				out.Ok = ReadAfter(search.Pawn, search.Services, out);
 				return true;
-			}, false);
-		out.TraceId=head_audit::last_trial_id;
+			}, true);
 
 		search.Command->CommandNumber = number;
 		search.Save.Restore(search.Command);
@@ -585,7 +577,7 @@ namespace
     }
 
 	// the choice goes into the cmd
-	void Write(Search& search, const HeadPlan& plan, float cut, const TrialResult* pResult = nullptr, const char* tag = "")
+	void Write(Search& search, const HeadPlan& plan, float cut)
 	{
 		State.Move = plan;
 		State.Active = true;
@@ -593,17 +585,6 @@ namespace
 		State.Written = plan;
 		State.WrittenCut = cut;
 		State.WrittenDuckHeld = search.DuckHeld;
-		if (pResult && pResult->Ok)
-		{
-			State.PlannedCommand = search.Command->CommandNumber;
-			State.PlannedOrigin = pResult->Origin;
-			State.PlannedVelocity = pResult->Velocity;
-			State.PlannedTag = tag ? tag : "";
-		}
-		else
-		{
-			State.PlannedCommand = 0;
-		}
 		Apply(search.Command, State.StartForward, State.StartLeft, State.ViewYaw, plan, cut, search.DuckHeld);
 		NotePlanned(search.Command, HeadPlanCatch);
 	}
@@ -670,10 +651,6 @@ namespace
 		State.Written = plan;
 		State.WrittenCut = 0.f;
 		State.WrittenDuckHeld = search.DuckHeld;
-		State.PlannedCommand = search.LastResult.Ok ? search.Command->CommandNumber : 0;
-		State.PlannedOrigin = search.LastResult.Origin;
-		State.PlannedVelocity = search.LastResult.Velocity;
-		State.PlannedTag = "lock";
 		Apply(search.Command, State.StartForward, State.StartLeft, State.ViewYaw, plan, 0.f, search.DuckHeld);
 		NotePlanned(search.Command, false);
 		return true;
@@ -686,13 +663,11 @@ namespace
 		bool kick = false;
 		bool held = false;
 
-		if (run.HaveLast && processed > run.LastProcessed && processed - run.LastProcessed <= 4 && run.LastDucked == ducked)
+		if (run.HaveLast && run.LastProcessed + 1 == processed && run.LastDucked == ducked)
 		{
-			const uint32_t ticks = processed - run.LastProcessed;
-			const float dt = static_cast<float>(ticks) * TICK_F;
 			const float dz = origin.z - run.LastOrigin.z;
-			const float freeFall = (run.LastVelocity.z - halfFall * static_cast<float>(ticks)) * dt;
-			held = run.LastVelocity.z <= 0.f && velocity.z <= 0.f && dz >= -0.1f * static_cast<float>(ticks) && dz - freeFall >= 0.06f * static_cast<float>(ticks);
+			const float freeFall = (run.LastVelocity.z - halfFall) * TICK_F;
+			held = run.LastVelocity.z <= 0.f && velocity.z <= 0.f && dz >= -0.1f && dz - freeFall >= 0.06f;
 			if (held)
 			{
 				const uint64_t buttons = HeldButtons();
@@ -849,7 +824,7 @@ namespace
 
 		const float dz = result.Origin.z - search.Origin.z;
 		const double gap = (static_cast<double>(lip.NormalY) * static_cast<double>(result.Origin.y) + static_cast<double>(lip.NormalX) * static_cast<double>(result.Origin.x)) - lip.Face;
-		const float score = (std::max)(dz, 0.f) * -60.f + (std::max)(-dz, 0.f) * -4.f + 2.f + ((gap > 0.002 && gap < 0.02) ? 3.f : 0.f);
+		const float score = static_cast<float>(head_policy::lip_score(dz, gap));
 		if (score > lip.Score)
 		{
 			lip.Score = score;
@@ -1044,11 +1019,11 @@ namespace
 		{
 			MovePlan move;
 			bool planned = false;
-			if (lip.Gap <= 0.0285)
+			if (head_policy::approach_keeps(lip.Gap))
 				planned = lip.Planner.For(-lip.ClosingSpeed, move);
 			else
 			{
-				const double room = lip.Gap - 0.0276;
+				const double room = head_policy::approach_room(lip.Gap);
 				static constexpr double FACTORS[] = { 1.0, 0.75, 0.5, 0.35, 0.25, 0.12, 0.06, 0.03 };
 				for (double factor : FACTORS)
 				{
@@ -1168,8 +1143,7 @@ namespace
 		Picture(search, *pWall, lip.Have ? lip.Result.Velocity : search.Velocity);
         HeadPlanCatch=lip.Have;
         head_audit::selected(plan,0.f,lip.Result,lip.Have?"Native lip catch":"Native lip approach / recovery");
-		if(head_audit::enabled){head_audit::current.caught=lip.Have;head_audit::current.gap=lip.Gap;}
-		Write(search, plan, 0.f, lip.Have ? &lip.Result : nullptr, lip.Have ? "lip_catch" : "lip_approach");
+		Write(search, plan, 0.f);
 		return true;
 	}
 
@@ -1641,8 +1615,9 @@ namespace
 		const float nx = side.NormalX, ny = side.NormalY;
 		out.Side = side;
 		out.Gap = (static_cast<double>(ny) * static_cast<double>(search.Origin.y) + static_cast<double>(nx) * static_cast<double>(search.Origin.x)) - side.Face;
-		// A hair into the face (up to 1/32 overclip) is float/clipping error; clamp to 0.0004 instead of dropping the wall.
-		if (out.Gap < 0.0004 && out.Gap > -0.032)
+		// A hair into the face is float error, the hull is at it: from there the next command goes on (runs of 455 and 800 commands ended
+		// "in the face").
+		if (out.Gap < 0.0004 && out.Gap > -0.004)
 		{
 			out.Side.Face -= 0.0004 - out.Gap;
 			out.Gap = 0.0004;
@@ -1913,15 +1888,10 @@ namespace
         if(out.ProgressLost&&!out.EndpointBraking){
             const bool rescued=pRail&&InBudget(search)&&RescueRail(search,rail,*pRail,1,plan,cut,result);
             if(!rescued){
-				const bool keepsSafe=result.Ok&&!result.Landed&&result.Velocity.z>=search.HalfFall*-1.3f&&
-					head_policy::safe(search.Velocity.x,search.Velocity.y,result.Velocity.x,result.Velocity.y,nx,ny,0.8);
-				if(!keepsSafe){
-					head_audit::selected(plan,cut,result,"No safe forward continuation; input released");
-					if(head_audit::enabled){auto& a=head_audit::current;a.normal[0]=nx;a.normal[1]=ny;if(pRail){a.position=pRail->Position;a.from=pRail->From;a.to=pRail->To;a.length=pRail->Length;}}
-					EndRun("native rail result would brake/reverse away from an endpoint");return true;
-				}
+                head_audit::selected(plan,cut,result,"No safe forward continuation; input released");
+                EndRun("native rail result would brake/reverse away from an endpoint");return true;
             }
-            else{caught=true;++Surf.Rescued;}
+            caught=true;++Surf.Rescued;
         }
         else if (out.Missed && !caught && pRail && out.InsideAfter < 0.004)
 		{
@@ -2032,7 +2002,7 @@ namespace
 		shown.Normal = Vector3D(nx, ny, 0.f);
 		shown.Point = search.Origin;
 		Picture(search, shown, result.Velocity);
-		Write(search, plan, cut, &result, caught ? "rail_catch" : "rail_hold");
+		Write(search, plan, cut);
 		return true;
 	}
 
@@ -2122,74 +2092,6 @@ namespace
 			IntoWall(search.Walls[i], wx, wy);
 			for (float strength : STRENGTHS)
 				list.Add(wx, wy, strength, 0.f, 1);
-		}
-
-		// CS2 wall-seam / full-wall precision gap targeting: compute exact perpendicular delta-v to enter/stay in
-		// the [7/256 .. 1/32] surf band while preserving full tangential speed along the wall.
-		if (search.WallCount > 0 && search.pPlane && search.pPlane->Kind != 2)
-		{
-			AirPlanner planner;
-			AirMove(search.Services, planner.WishSpeed, planner.Accel);
-			planner.Velocity = search.ProbeVelocity;
-			planner.RefYaw = search.RefYaw;
-			planner.NothingForZero = false;
-
-			for (int i = 0; i < search.WallCount; ++i)
-			{
-				const float flat = Length2D(search.Walls[i]);
-				if (!(flat > 0.001f))
-					continue;
-				const float nx = search.Walls[i].x / flat;
-				const float ny = search.Walls[i].y / flat;
-				planner.NormalX = nx;
-				planner.NormalY = ny;
-				planner.AlongX = -ny;
-				planner.AlongY = nx;
-				const float wayX = heading ? search.HeadingX : search.Velocity.x;
-				const float wayY = heading ? search.HeadingY : search.Velocity.y;
-				if (wayY * nx - wayX * ny < 0.f)
-				{
-					planner.AlongX = -planner.AlongX;
-					planner.AlongY = -planner.AlongY;
-				}
-
-				const double closing = -(static_cast<double>(nx) * search.ProbeVelocity.x + static_cast<double>(ny) * search.ProbeVelocity.y);
-				const Vector3D startTrace(search.Origin.x + nx * 0.125f, search.Origin.y + ny * 0.125f, search.Origin.z);
-				const float reach = (std::max)(static_cast<float>(closing) * TICK_F, 0.f) + 4.125f;
-				const Vector3D endTrace(startTrace.x - nx * reach, startTrace.y - ny * reach, startTrace.z);
-				CGameTrace tr{};
-				TraceHull("head surf seam gap", startTrace, endTrace, search.Mins, search.Maxs, tr);
-				if (ValidHit(tr) && !StartSolid(tr) && tr.Fraction > 0.f)
-				{
-					const double hitX = (static_cast<double>(endTrace.x) - startTrace.x) * tr.Fraction + startTrace.x;
-					const double hitY = (static_cast<double>(endTrace.y) - startTrace.y) * tr.Fraction + startTrace.y;
-					const double gap = (static_cast<double>(nx) * search.Origin.x + static_cast<double>(ny) * search.Origin.y) - (static_cast<double>(nx) * hitX + static_cast<double>(ny) * hitY - 0.03125);
-					if (gap >= -0.02 && gap < 1.0)
-					{
-						const double posGap = (std::max)(gap, 0.002);
-						const double targets[] = {
-							posGap * 64.0 - closing,
-							posGap * 1.15 * 64.0 - closing,
-							posGap * 1.33 * 64.0 - closing,
-							(gap - 0.0276) * 64.0 - closing,
-							(gap + 0.0315) * 64.0 - closing,
-							-closing
-						};
-						for (double target : targets)
-						{
-							MovePlan move;
-							if (planner.For(target, move))
-							{
-								Candidate cand;
-								static_cast<MovePlan&>(cand.Move) = move;
-								cand.Cut = 0.f;
-								cand.Group = 1;
-								list.Items.push_back(cand);
-							}
-						}
-					}
-				}
-			}
 		}
 
 		for (int i = 0; i < 16; ++i)
@@ -2324,9 +2226,7 @@ namespace
 			float deepest = -0.2f;
 			if (!candidate.Move.Press)
 			{
-				// CS2 1/64 Z-grid rounding alternates -6.25/64 (-0.0977) between -6/64 (-0.09375) and -7/64 (-0.109375) every 3rd tick;
-				// allow one full grid step below halfFall * TICK_F so SurfPlane doesn't reject every 3rd tick.
-				deepest = -(search.HalfFall * TICK_F + 0.02f);
+				deepest = -0.1f;
 
 				// the next best thing when nothing holds
 				float score = lift;
@@ -2418,8 +2318,7 @@ namespace
 				HeadPlan plan = fallback.Move;
 				plan.Press = false;
                 head_audit::selected(plan,fallback.Cut,fallbackResult,steersAway?"Backward hold rejected; fallback emitted":"No hold; fallback emitted");
-				if(head_audit::enabled)head_audit::current.group=fallback.Group;
-				Write(search, plan, fallback.Cut, &fallbackResult, "plane_fallback");
+				Write(search, plan, fallback.Cut);
 			}
 			return;
 		}
@@ -2461,7 +2360,7 @@ namespace
 		KeepHeading(chosen.Velocity);
 		run.Contact={}; // a fresh native plane result supersedes the old lip
 		Picture(search, plane, chosen.Velocity);
-		Write(search, plan, chosen.Choice.Cut, &chosen.Result, hold.Ok ? "plane_hold" : "plane_recover");
+		Write(search, plan, chosen.Choice.Cut);
 	}
 }
 
@@ -2554,12 +2453,6 @@ namespace MovementInternal
 			Abort("no player");
 			return;
 		}
-
-		struct RestorePreGuard {
-			CUserCmd* Cmd;
-			explicit RestorePreGuard(CUserCmd* cmd) : Cmd(cmd) { Prediction::RestorePreEntity(Cmd); }
-			~RestorePreGuard() { Prediction::RestorePreEntity(Cmd); }
-		} restoreGuard(pCommand);
 
 		// the same cmd once more: from where its first pass started
 		const int64_t number = static_cast<int64_t>(pCommand->CommandNumber);
@@ -2663,35 +2556,18 @@ namespace MovementInternal
 			return;
 		}
 
-		if (State.PlannedCommand && State.PlannedCommand + 1 == pCommand->CommandNumber)
+		// 0 = the game ran the written cmd as the trial did; a hold lost with a non-zero difference = the root moved between plan and run
+		if (Planned.Ok && Planned.Command + 1 == pCommand->CommandNumber)
 		{
-			const float dzTrial = search.Origin.z - State.PlannedOrigin.z;
-			const float dvzTrial = search.Velocity.z - State.PlannedVelocity.z;
-			const float dxyTrial = Length2D(Vector3D(search.Origin.x - State.PlannedOrigin.x, search.Origin.y - State.PlannedOrigin.y, 0.f));
-			if (std::fabs(dzTrial) > 0.01f || std::fabs(dvzTrial) > 0.5f || dxyTrial > 0.05f)
-			{
-				const bool havePost = Prediction::Post.Valid && Prediction::PostCommand == State.PlannedCommand;
-				const Vector3D postOrg = havePost ? Prediction::Post.Origin : Vector3D(NAN, NAN, NAN);
-				const float postVz = havePost ? Prediction::Post.Velocity.z : NAN;
-				const Vector3D preOrg = Prediction::Pre.Valid ? Prediction::Pre.Origin : Vector3D(NAN, NAN, NAN);
-				const float preVz = Prediction::Pre.Valid ? Prediction::Pre.Velocity.z : NAN;
-				const Vector3D netVel = Read<Vector3D>(pawn, Field("C_BaseEntity", "m_vecVelocity"), Vector3D(NAN, NAN, NAN));
-				const uintptr_t node = Read<uintptr_t>(pawn, Field("C_BaseEntity", "m_pGameSceneNode"), 0);
-				const Vector3D absOrg = Read<Vector3D>(node, Field("CGameSceneNode", "m_vecAbsOrigin"), Vector3D(NAN, NAN, NAN));
-				const Vector3D predErr = Read<Vector3D>(pawn, Field("C_BasePlayerPawn", "m_vecPredictionError"), Vector3D(0.f, 0.f, 0.f));
-				CConVar* subtickCv = Interfaces::pConVar ? Interfaces::pConVar->GetConVar("sv_subtick_movement_view_angles") : nullptr;
-				const int subtick = subtickCv ? subtickCv->value.i1 : -1;
-				MESSAGE_INFO("[headsurf] desync %u->%u (%s): trial=(%.3f %.3f %.3f, vz %.2f) pre=(%.3f %.3f %.3f, vz %.2f) post=(%.3f %.3f %.3f, vz %.2f) actual=(%.3f %.3f %.3f, vz %.2f) netVz=%.2f absZ=%.3f err=(%.3f %.3f %.3f) aa=%.0f grav=%.0f subtick=%d",
-					State.PlannedCommand, pCommand->CommandNumber, State.PlannedTag,
-					State.PlannedOrigin.x, State.PlannedOrigin.y, State.PlannedOrigin.z, State.PlannedVelocity.z,
-					preOrg.x, preOrg.y, preOrg.z, preVz, postOrg.x, postOrg.y, postOrg.z, postVz,
-					search.Origin.x, search.Origin.y, search.Origin.z, search.Velocity.z,
-					netVel.z, absOrg.z, predErr.x, predErr.y, predErr.z, ConVarFloat("sv_airaccelerate", 12.f), Gravity(), subtick);
-			}
-			State.PlannedCommand = 0;
+			Planned.Ok = false;
+			const Vector3D d(search.Origin.x - Planned.Origin.x, search.Origin.y - Planned.Origin.y, search.Origin.z - Planned.Origin.z);
+			const Vector3D dv(search.Velocity.x - Planned.Velocity.x, search.Velocity.y - Planned.Velocity.y, search.Velocity.z - Planned.Velocity.z);
+			const float off = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+			if (Planned.Catch || (off > 0.002f && Every(PlanLog, 100)))
+				MESSAGE_INFO("[headsurf] plan check: cmd %u starts %.5f u from cmd %u's trial end (%.5f %.5f %.5f), velocity off %.3f %.3f %.3f, %s, ping %d ms",
+					pCommand->CommandNumber, off, Planned.Command, d.x, d.y, d.z, dv.x, dv.y, dv.z, Planned.Catch ? "that cmd was a catch" : "approach", Ping(pController));
 		}
-		const bool kick = FollowLive(pCommand->CommandNumber, search.Origin, search.Velocity, startDucked, search.HalfFall, State.ViewYaw, pBase->SideMove);
-		if(head_audit::enabled){head_audit::vector(head_audit::current.root,search.Origin);head_audit::vector(head_audit::current.velocity,search.Velocity);}
+
 		State.StartForward = startForward;
 		State.StartLeft = startLeft;
 		search.Ducked = startDucked;
@@ -3151,11 +3027,6 @@ void plan_air_stuck_head(CUserCmd* cmd,const MovementInternal::PreState& pre,uns
     auto* pawn=Globals::LocalPlayerPawn;auto* controller=Globals::LocalPlayerController;
     const auto services=Read<uintptr_t>(reinterpret_cast<uintptr_t>(pawn),Field("C_BasePlayerPawn","m_pMovementServices"),0);
     if(!cmd||!pawn||!controller||!services){work.reason="HeadSurf Wallbug native context missing";return;}
-    struct RestorePreGuard {
-        CUserCmd* Cmd;
-        explicit RestorePreGuard(CUserCmd* c) : Cmd(c) { Prediction::RestorePreEntity(Cmd); }
-        ~RestorePreGuard() { Prediction::RestorePreEntity(Cmd); }
-    } restoreGuard(cmd);
     struct StateScope {
         HeadSurfState state=State;RailRun surf=Surf;
         bool plan_catch=HeadPlanCatch;

@@ -8,6 +8,11 @@
 #include "../../features/aimbot/aimbot.h"
 #include <chrono>
 
+namespace n_practice
+{
+	void rec_begin_cmd(CUserCmd* cmd);
+}
+
 namespace {
 void FixCmdButtons(CUserCmd* pCmd, bool shouldCorrect)
 {
@@ -69,14 +74,14 @@ void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 
 	Prediction::RestoreBeforeMove(pUserCmd);
 
+	// before anything reads the cmd: your input snapshot, a playing route's frame goes on
+	n_practice::rec_begin_cmd(pUserCmd);
+
 	g_lua.on_create_move(reinterpret_cast<c_user_cmd*>(pUserCmd), nullptr, true);
 
 	Features::OnCreateMove(pUserCmd);
 
 	// phase 3 movement features go here; they edit pUserCmd (SetButton / SetMove / AddSubtickButton) before the predict below
-
-	// after every module's movement edit: the trial tick sees the cmd as it goes out
-	n_nospread::solve(pUserCmd);
 
 	Prediction::Run(pUserCmd);
 	FixCmdButtons(pUserCmd, true);

@@ -2,6 +2,7 @@
 #include "f_move_compat.h"
 
 #include "../../../menu/menu_deps.h"
+#include "../../practice/practice.h"
 
 #include <optional>
 
@@ -112,6 +113,8 @@ void f_move::on_create_move( CUserCmd* cmd )
 	if ( g_ctx.m_unloading || !cmd )
 		return;
 
+	/* recorder live replay: binds read in here come from a playing route, and are noted while recording */
+	n_practice::rec_feat_scope_t feat_scope;
 	MoveVars::Sync( );
 	Movement::Run( cmd );
 	Movement::RunPost( cmd );

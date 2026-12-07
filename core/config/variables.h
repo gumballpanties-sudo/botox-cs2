@@ -113,7 +113,6 @@ enum e_detection_types {
 	detect_es,
 	detect_hs,
 	detect_rb,
-	detect_ls,
 	detect_max
 };
 
@@ -390,24 +389,11 @@ namespace n_variables
 		/* general class: fov / smooth keep their old names so old cfgs load */
 		ADD_VARIABLE( float, m_aimbot_fov, 5.f );
 		ADD_VARIABLE( float, m_aimbot_smooth, 1.f );
-		ADD_VARIABLE( int, m_aimbot_smooth_mode, 4 );
-		ADD_VARIABLE( float, m_aimbot_humanize_stiffness, 50.f );
-		ADD_VARIABLE( float, m_aimbot_humanize_damping, 85.f );
-		ADD_VARIABLE( float, m_aimbot_humanize_curve, 35.f );
-		ADD_VARIABLE( bool, m_aimbot_humanize_tremor, true );
 		ADD_VARIABLE( bool, m_aimbot_rcs, true );
-		ADD_VARIABLE( bool, m_aimbot_rcs_standalone, false );
 		ADD_VARIABLE( float, m_aimbot_rcs_scale, 2.f );
 		ADD_VARIABLE( int, m_aimbot_hitbox, 0 );
-		ADD_VARIABLE_VECTOR( bool, 7, m_aimbot_hitboxes, true );
-		ADD_VARIABLE( int, m_aimbot_target_mode, 0 );
-		ADD_VARIABLE( bool, m_aimbot_multipoint, true );
-		ADD_VARIABLE( float, m_aimbot_multipoint_scale, 60.f );
-		ADD_VARIABLE( float, m_aimbot_hitchance, 0.f );
-		ADD_VARIABLE( int, m_aimbot_min_damage, 1 );
-		ADD_VARIABLE( bool, m_aimbot_backtrack, false );
-		ADD_VARIABLE( float, m_aimbot_backtrack_ms, 150.f );
 		ADD_VARIABLE( float, m_aimbot_general_rcs, 100.f );
+		ADD_VARIABLE_VECTOR( bool, 7, m_aimbot_hitboxes, true );
 		ADD_VARIABLE( bool, m_aimbot_lethal_body, false );
 		/* per class, aim_config order in aimbot.cpp: pistol, heavy pistol, rifle, smg, sniper, scout, heavy */
 		ADD_VARIABLE_VECTOR( bool, 7, m_aimbot_class_override, false );
@@ -416,31 +402,25 @@ namespace n_variables
 		ADD_VARIABLE_VECTOR( float, 7, m_aimbot_class_rcs, 100.f );
 		ADD_VARIABLE_VECTOR( bool, 49, m_aimbot_class_hitboxes, true );
 		ADD_VARIABLE_VECTOR( bool, 7, m_aimbot_class_lethal_body, false );
+		ADD_VARIABLE( float, m_aimbot_hitchance, 0.f );
 		ADD_VARIABLE_VECTOR( float, 7, m_aimbot_class_hitchance, 0.f );
 		ADD_VARIABLE( int, m_aimbot_rcs_start, 1 );
 		ADD_VARIABLE( float, m_aimbot_rcs_pitch, 100.f );
 		ADD_VARIABLE( float, m_aimbot_rcs_yaw, 100.f );
 		ADD_VARIABLE( bool, m_aimbot_rcs_only_with_aimbot, true );
 		ADD_VARIABLE( bool, m_aimbot_autoshoot, false );
-		ADD_VARIABLE( bool, m_aimbot_autostop, false );
 		ADD_VARIABLE( bool, m_aimbot_autoscope, false );
 		ADD_VARIABLE( bool, m_aimbot_nospread, false );
 		ADD_VARIABLE( bool, m_aimbot_teammates, false );
 		ADD_VARIABLE( bool, m_aimbot_vis_check, true );
 		ADD_VARIABLE( bool, m_aimbot_autowall, false );
 		ADD_VARIABLE( int, m_aimbot_min_damage, 1 );
-		ADD_VARIABLE( bool, m_aimbot_ignore_flash, false );
-		ADD_VARIABLE( bool, m_aimbot_ignore_smoke, false );
-		ADD_VARIABLE( int, m_aimbot_target_delay_ms, 0 );
 		ADD_VARIABLE( bool, m_aimbot_draw_fov, false );
 		ADD_VARIABLE( c_color, m_aimbot_fov_color, c_color( 255, 255, 255, 160 ) );
 
 		ADD_VARIABLE( bool, m_triggerbot_enable, false );
 		ADD_VARIABLE( key_bind_t, m_triggerbot_key, key_bind_t( 0, 1 ) );
 		ADD_VARIABLE( int, m_triggerbot_delay_ms, 0 );
-		ADD_VARIABLE( float, m_triggerbot_hitchance, 0.f );
-		ADD_VARIABLE( int, m_triggerbot_min_damage, 1 );
-		ADD_VARIABLE( bool, m_triggerbot_autowall, false );
 		ADD_VARIABLE( bool, m_triggerbot_teammates, false );
 
 		ADD_VARIABLE( bool, m_grenade_aim, false );
@@ -1003,6 +983,7 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_no_ladder_regrab_ignore_held, true );
 		ADD_VARIABLE( bool, m_mv_ladder_glide, false );
 		ADD_VARIABLE( key_bind_t, m_mv_ladder_glide_key, key_bind_t( 0, 0 ) );
+		ADD_VARIABLE( bool, m_mv_instant_descent, false );
 		ADD_VARIABLE( bool, m_mv_snap_tap, false );
 		ADD_VARIABLE( bool, m_mv_null_strafes, false );
 		ADD_VARIABLE( bool, m_mv_legit_strafe, false );
@@ -1070,15 +1051,17 @@ namespace n_variables
 		ADD_VARIABLE( int, m_mv_pixel_surf_sound, 0 );
 		ADD_VARIABLE( std::string, m_mv_pixel_surf_sound_file, "" );
 		ADD_VARIABLE( float, m_mv_pixel_surf_sound_volume, 1.f );
-		ADD_VARIABLE( bool, m_mv_pixel_surf_speed_boost, false );
 
 		ADD_VARIABLE( bool, m_mv_texture_bug, false );
 		ADD_VARIABLE( key_bind_t, m_mv_texture_bug_key, key_bind_t( 0, 1 ) );
-		ADD_VARIABLE( float, m_mv_texture_bug_search_ms, 7.9f );
-		ADD_VARIABLE( bool, m_mv_texture_bug_auto_crouch, true );
 		ADD_VARIABLE( int, m_mv_texture_bug_sound, 0 );
 		ADD_VARIABLE( std::string, m_mv_texture_bug_sound_file, "" );
 		ADD_VARIABLE( float, m_mv_texture_bug_sound_volume, 1.f );
+		/* leg surf engine knobs, shared by the pixel surf and texture bug binds */
+		ADD_VARIABLE( bool, m_mv_leg_surf_duck_pose, true );
+		ADD_VARIABLE( bool, m_mv_leg_surf_accel, false );
+		ADD_VARIABLE( float, m_mv_leg_surf_assist_fov, 30.f );
+		ADD_VARIABLE( int, m_mv_leg_surf_assist_ticks, 32 );
 
 		ADD_VARIABLE( bool, m_mv_rise_bug, false );
 		ADD_VARIABLE( key_bind_t, m_mv_rise_bug_key, key_bind_t( 0, 1 ) );
@@ -1089,12 +1072,6 @@ namespace n_variables
 
 		ADD_VARIABLE( bool, m_mv_head_surf, false );
 		ADD_VARIABLE( key_bind_t, m_mv_head_surf_key, key_bind_t( 0, 1 ) );
-		ADD_VARIABLE( int, m_mv_head_surf_mode, 0 );
-		ADD_VARIABLE( bool, m_mv_head_surf_duck_pose, true );
-		ADD_VARIABLE( bool, m_mv_head_surf_accel, true );
-		ADD_VARIABLE( bool, m_mv_head_surf_assist, false );
-		ADD_VARIABLE( float, m_mv_head_surf_assist_fov, 45.f );
-		ADD_VARIABLE( int, m_mv_head_surf_assist_ticks, 12 );
 		ADD_VARIABLE( bool, m_mv_head_surf_visualise, true );
 		ADD_VARIABLE( bool, m_mv_head_surf_lines, true );
 		ADD_VARIABLE( bool, m_mv_head_surf_simple, false );
@@ -1103,18 +1080,6 @@ namespace n_variables
 		ADD_VARIABLE( int, m_mv_head_surf_sound, 0 );
 		ADD_VARIABLE( std::string, m_mv_head_surf_sound_file, "" );
 		ADD_VARIABLE( float, m_mv_head_surf_sound_volume, 1.f );
-
-		ADD_VARIABLE( bool, m_mv_leg_surf, false );
-		ADD_VARIABLE( key_bind_t, m_mv_leg_surf_key, key_bind_t( 0, 1 ) );
-		ADD_VARIABLE( bool, m_mv_leg_surf_duck_pose, true );
-		ADD_VARIABLE( bool, m_mv_leg_surf_accel, true );
-		ADD_VARIABLE( bool, m_mv_leg_surf_assist, false );
-		ADD_VARIABLE( float, m_mv_leg_surf_assist_fov, 45.f );
-		ADD_VARIABLE( int, m_mv_leg_surf_assist_ticks, 12 );
-		ADD_VARIABLE( bool, m_mv_leg_surf_visualise, true );
-		ADD_VARIABLE( int, m_mv_leg_surf_sound, 0 );
-		ADD_VARIABLE( std::string, m_mv_leg_surf_sound_file, "" );
-		ADD_VARIABLE( float, m_mv_leg_surf_sound_volume, 1.f );
 
 		ADD_VARIABLE( bool, m_mv_air_stuck, false );
 		ADD_VARIABLE( key_bind_t, m_mv_air_stuck_key, key_bind_t( 0, 1 ) );
@@ -1902,6 +1867,10 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_head_surf_advanced, false );
 		ADD_VARIABLE( float, m_mv_head_surf_advanced_ms, 9.f );
 		ADD_VARIABLE( bool, m_mv_net_buffer, true );
+		// recorder ( botox csgo ), appended for the same reason
+		ADD_VARIABLE( bool, m_movement_rec_take_over_rec, false ); /* stopped playback goes on recording */
+		ADD_VARIABLE( key_bind_t, m_movement_rec_keyfakeview, key_bind_t( 0, 0 ) ); /* style 0 = always on */
+		ADD_VARIABLE( float, m_movement_rec_fake_blend, 0.25f );
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

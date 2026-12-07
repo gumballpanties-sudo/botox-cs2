@@ -1,0 +1,613 @@
+#include "leg_surf_internal.h"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <vector>
+
+namespace LegSurf
+{
+	SolveStats LastSolve;
+
+	namespace
+	{
+		constexpr float DEG2RAD = 0.0174532924f;
+		constexpr float MESH_GATE = 0.25f;
+		constexpr int SEARCH_BUDGET = 2000;
+		constexpr int ACQUIRE_COST = 30;
+		constexpr int NESTED_CAP = 600;
+		constexpr int LOOK_TICKS = 5;
+		constexpr int NEVER = 9;
+		constexpr int MEMO_SLOTS = 32;
+		constexpr double DEAD = -5.0;
+		constexpr double SKIPPED = -6.0;
+
+		struct SeedPlan
+		{
+			bool Valid = false;
+			int Tick = 0;
+			Plan P;
+		} Seed;
+
+		struct Entry
+		{
+			Plan P;
+			TickRec R;
+			Score S;
+		};
+
+		struct Memo
+		{
+			bool Duck = false;
+			Vector3D Origin;
+			float Vx = 0.f, Vy = 0.f, Vz = 0.f, Aux = 0.f;
+			double Value = 0.0;
+			bool Indirect = false, Inconclusive = false;
+		};
+
+		using KeepGoing = std::function<bool(double)>;
+
+		int Bucket(double s)
+		{
+			return static_cast<int>(std::floor(s * 8.0));
+		}
+
+		bool Better(const Score& a, const Score& b)
+		{
+			if (a.Bad != b.Bad)
+				return !a.Bad;
+			if (Bucket(a.Value) != Bucket(b.Value))
+				return a.Value > b.Value;
+			return a.Speed > b.Speed;
+		}
+
+		// the cache keeps the plan header only, as the original's 0x1c bytes
+		Plan Header(const Plan& p)
+		{
+			Plan h;
+			h.Type = p.Type;
+			h.N = p.N;
+			h.Fwd0 = p.Fwd0;
+			h.Fwd1 = p.Fwd1;
+			h.Yaw0 = p.Yaw0;
+			h.Yaw1 = p.Yaw1;
+			h.Extra[0] = p.Extra[0];
+			h.Extra[1] = p.Extra[1];
+			return h;
+		}
+
+		Plan Coast()
+		{
+			Plan p;
+			p.Yaw0 = p.Yaw1 = FLT_MIN;
+			return p;
+		}
+
+		Sit MakeSit(const Body* s, const Body* base)
+		{
+			Sit k;
+			k.S = s;
+			k.Base = base;
+			k.Tick = s->Tick;
+			return k;
+		}
+
+		bool Dead(const Body& m)
+		{
+			return !m.Ok || m.P.OnGround || !m.Walk || m.P.Velocity.z > RISE_VZ;
+		}
+
+		void LegFlags(Sit& s)
+		{
+			s.LegFlag = s.HasLeg || (!s.MeshPlane && !s.GroundFound);
+			s.HeadFlag = false;
+		}
+
+		bool LegGo(const Sit& s)
+		{
+			return s.LegFlag && (s.Gap < BAND || (s.MeshPlane ? s.Gap < MESH_GATE : s.GroundFound));
+		}
+
+		// one game tick of the plan from the sit's start (the live body when S is the duck twin)
+		Body Run(const World& w, const Sit& s, Plan p, TickRec* rec = nullptr)
+		{
+			const Body& start = s.Base ? *s.Base : *s.S;
+			p.Duck = (start.Held & IN_DUCK) != 0 || s.S->P.Ducked;
+			Body end = start;
+			const TickRec r = SimPlan(w, start, p, &end);
+			end.Held = start.Held;
+			end.FwdNow = start.FwdNow;
+			end.LeftNow = start.LeftNow;
+			end.ViewYaw = start.ViewYaw;
+			end.Tick = start.Tick + 1;
+			end.Ok = end.Ok && r.Ok;
+			if (r.Ended)
+				end.P.OnGround = true;
+			if (rec)
+				*rec = r;
+			return end;
+		}
+
+		// the hold filler of a tick nothing catches on: commit when the wall allows, else coast
+		Body Filler(const World& w, Body& m, bool acquired, Sit& k, int& work)
+		{
+			Plan q = Coast();
+			if (acquired && k.SlideOk)
+			{
+				Cand io;
+				if (Commit(w, k, io))
+					q = io.P;
+			}
+			++work;
+			return Run(w, MakeSit(&m, nullptr), q);
+		}
+
+		// 487170: up to 5 ticks on from m, each with a nested search; 1 - i = a hold i ticks later, 0.5 = a catch only, -5 = dead
+		double Future(const World& w, Body m, const Plan* first, int& work, int& budget, bool& indirect, bool& inconclusive, const KeepGoing& keepGoing)
+		{
+			double best = 0.0;
+			bool followed = false;
+			int base = 0;
+			Plan prevFound;
+			for (int i = 0; i < LOOK_TICKS; ++i)
+			{
+				if (budget < 1)
+				{
+					inconclusive = inconclusive || i == 0;
+					return followed ? best - base : DEAD;
+				}
+				const double ub = 1.0 - (followed ? base : i);
+				if (!keepGoing(ub))
+					return ub;
+				if (Dead(m))
+					return followed ? best - base : DEAD;
+
+				Sit k = MakeSit(&m, nullptr);
+				work += 2;
+				budget -= ACQUIRE_COST;
+				const bool ok = Acquire(w, k);
+				double got = 0.0;
+				bool partial = false, complete = false, found = false;
+				Plan foundPlan;
+				// unsure: a tick where no gate passes is read as "no catch, filler" (the decomp keeps stale locals there)
+				if (ok)
+				{
+					LegFlags(k);
+					if (LegGo(k))
+					{
+						const int cap = (std::min)(NESTED_CAP, budget);
+						const Plan* seed = i == 0 ? first : (followed ? &prevFound : nullptr);
+						Budget nb;
+						nb.Limit[0] = nb.Limit[1] = cap;
+						// unsure: nested finder rules are obfuscated; first emitted = the catch followed, a hold stops it
+						Candidates(w, k, seed, [&](const Cand& c) -> bool
+							{
+								if (!found)
+								{
+									found = true;
+									foundPlan = c.P;
+								}
+								if (!IsHold(k, c.R))
+									return false;
+								complete = true;
+								foundPlan = c.P;
+								return true;
+							}, nb, true);
+						const int used = nb.Used[0] + nb.Used[1];
+						const int before = budget;
+						budget -= used;
+						got = complete ? 1.0 : (found ? 0.5 : 0.0);
+						partial = found && !complete;
+						if (!inconclusive)
+							inconclusive = used >= cap && before < NESTED_CAP && !complete && i == 0;
+					}
+				}
+
+				if (got >= 1.0 || (got > 0.0 && !partial))
+				{
+					indirect = got >= 1.0 && followed;
+					return followed ? (std::max)(best, got) - base : got - i;
+				}
+				if (partial && i != LOOK_TICKS - 1)
+				{
+					if (!followed)
+					{
+						best = got;
+						base = i;
+					}
+					++work;
+					m = Run(w, k, foundPlan);
+					prevFound = foundPlan;
+					followed = true;
+					continue;
+				}
+				if (followed)
+					return best - base;
+				if (partial)
+					return got - i;
+				m = Filler(w, m, ok, k, work);
+				followed = false;
+			}
+			return DEAD;
+		}
+
+		// 823b0: a catch from this body this tick (acquire, leg gate, a nested search)
+		bool TrySurf(const World& w, const Body& at, int& work, int& budget)
+		{
+			if (budget <= 0)
+				return false;
+			Sit st = MakeSit(&at, nullptr);
+			work += 2;
+			budget -= ACQUIRE_COST;
+			if (!Acquire(w, st))
+				return false;
+			LegFlags(st);
+			if (!LegGo(st))
+				return false;
+			Budget nb;
+			nb.Limit[0] = nb.Limit[1] = (std::min)(budget, NESTED_CAP);
+			bool found = false;
+			Candidates(w, st, nullptr, [&](const Cand&) -> bool
+				{
+					found = true;
+					return true;
+				}, nb, true);
+			budget -= nb.Used[0] + nb.Used[1];
+			return found;
+		}
+
+		// 482060: ticks of commit hold until a catch is there (9 = never within 8)
+		int TicksUntilCatch(const World& w, const Body& start, int& work, int& budget, Body& at)
+		{
+			at = start;
+			for (int t = 1; t < NEVER; ++t)
+			{
+				if (budget < 1 || Dead(at))
+					return NEVER;
+				if (TrySurf(w, at, work, budget))
+					return t;
+				Sit st = MakeSit(&at, nullptr);
+				work += 2;
+				budget -= ACQUIRE_COST;
+				const bool ok = Acquire(w, st);
+				at = Filler(w, at, ok, st, work);
+			}
+			return NEVER;
+		}
+
+		struct Search
+		{
+			const World& W;
+			const Body& Prim;
+			Sit& Ctx;
+			Budget B;
+			float RefSpeed = 0.f;
+			double UlpTol = 0.0;
+			bool Flat = true;
+			int Count = 0, Evals = 0, Skipped = 0, LookBudget = SEARCH_BUDGET, Work = 0;
+			std::vector<Entry> Queue;
+			std::vector<Memo> Memos;
+			Score Best;
+			Cand BestRec;
+
+			Search(const World& w, const Body& prim, Sit& ctx) : W(w), Prim(prim), Ctx(ctx) {}
+
+			bool Perfect() const
+			{
+				return !Best.Bad && !Best.Indirect && Best.Value >= 1.0 - UlpTol && Best.Speed >= RefSpeed - 0.03125f;
+			}
+
+			float SpeedOf(const TickRec& r) const
+			{
+				return Ctx.SlideOk ? cosf(DEG2RAD * Ctx.SlideYaw) * r.Vx + sinf(DEG2RAD * Ctx.SlideYaw) * r.Vy : hypotf(r.Vx, r.Vy);
+			}
+
+			// unsure: the bound functor is obfuscated; read as "an upper bound this low cannot beat the best any more"
+			bool CanBeat(const Score& s, double ub) const
+			{
+				if (Count == 0)
+					return true;
+				Score up = s;
+				up.Value = ub;
+				return Better(up, Best);
+			}
+
+			void Take(const Cand& c, const Score& s)
+			{
+				BestRec = c;
+				Best = s;
+			}
+
+			// ad870: memo of 32 end states, else a 5-tick future
+			void Lookahead(const Plan& p, const TickRec& r, Score& s)
+			{
+				const Memo* hit = nullptr;
+				for (const Memo& m : Memos)
+				{
+					if (m.Duck == p.Duck && m.Origin.x == r.Origin.x && m.Origin.y == r.Origin.y && m.Origin.z == r.Origin.z && m.Vx == r.Vx && m.Vy == r.Vy && m.Vz == r.Vz && m.Aux == r.Aux)
+					{
+						hit = &m;
+						break;
+					}
+				}
+
+				if (hit)
+				{
+					s.Value = hit->Value;
+					s.Indirect = hit->Indirect;
+					s.Inconclusive = hit->Inconclusive;
+				}
+				else
+				{
+					++Evals;
+					++Work;
+					const Body start = Run(W, Ctx, p);
+					s.Value = Future(W, start, &p, Work, LookBudget, s.Indirect, s.Inconclusive, [&](double ub) { return CanBeat(s, ub); });
+					B.Stop = B.Stop || (Evals >= 4 && LookBudget < 1);
+					if (static_cast<int>(Memos.size()) < MEMO_SLOTS)
+					{
+						Memo m;
+						m.Duck = p.Duck;
+						m.Origin = r.Origin;
+						m.Vx = r.Vx;
+						m.Vy = r.Vy;
+						m.Vz = r.Vz;
+						m.Aux = r.Aux;
+						m.Value = s.Value;
+						m.Indirect = s.Indirect;
+						m.Inconclusive = s.Inconclusive;
+						Memos.push_back(m);
+					}
+				}
+				s.Bad = s.Bad || (s.Value <= 0.0 && s.Speed < RefSpeed - 3.f);
+			}
+
+			// adb80: true = perfect, candidates stop
+			bool Evaluate(const Cand& c, bool lazy)
+			{
+				const TickRec& r = c.R;
+				if (r.Vz > RISE_VZ)
+					return false;
+
+				Score s;
+				s.Speed = SpeedOf(r);
+				// a NaN speed breaks the sort's ordering
+				if (!std::isfinite(s.Speed))
+					return false;
+				s.Bad = RefSpeed >= 10.f && s.Speed < 0.5f * RefSpeed;
+				s.Value = 1.0;
+
+				bool held;
+				if (c.P.Type == 1 && c.P.Count == 0)
+					held = Flat && std::fabs(r.Vz - Prim.P.Velocity.z) <= BAND && IsHold(Ctx, r);
+				else
+					held = std::fabs(r.Aux - Prim.P.Remainder) <= 1e-5f && IsHold(Ctx, r);
+
+				bool skip = false;
+				if (Count >= 1)
+					skip = Best.Bad != s.Bad ? s.Bad : (Bucket(Best.Value) == 8 ? !(Best.Speed < s.Speed) : !(Best.Value < 1.0));
+
+				if (skip)
+				{
+					s.Value = SKIPPED;
+					++Count;
+					++Skipped;
+				}
+				else
+				{
+					if (lazy && !held && Evals > 3)
+					{
+						Queue.push_back({ c.P, r, s });
+						++Count;
+						return false;
+					}
+					if (!held)
+						Lookahead(c.P, r, s);
+					if (++Count == 1)
+					{
+						Take(c, s);
+						return Perfect();
+					}
+				}
+
+				if (Better(s, Best))
+					Take(c, s);
+				return Perfect();
+			}
+
+			void RunQueue()
+			{
+				if (Queue.empty() || Perfect())
+					return;
+				std::sort(Queue.begin(), Queue.end(), [](const Entry& a, const Entry& b) { return Better(a.S, b.S); });
+				for (Entry& e : Queue)
+				{
+					if (!Better(e.S, Best))
+						break;
+					Lookahead(e.P, e.R, e.S);
+					if (Better(e.S, Best))
+					{
+						Cand c;
+						c.P = e.P;
+						c.R = e.R;
+						Take(c, e.S);
+					}
+					if (Perfect() || LookBudget < 1)
+						break;
+				}
+			}
+		};
+
+		bool SolveLeg(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out, Sit* outSit, bool probe)
+		{
+			Sit ctx = MakeSit(&prim, sec);
+			if (!sw.Leg || !Acquire(w, ctx))
+			{
+				out.Why = "no wall";
+				return false;
+			}
+
+			LegFlags(ctx);
+			if (!ctx.LegFlag)
+			{
+				if (outSit)
+					*outSit = ctx;
+				out.Why = "no leg line";
+				return false;
+			}
+			bool go = LegGo(ctx);
+			if (outSit)
+				*outSit = ctx;
+
+			if (probe)
+			{
+				if (!go)
+				{
+					out.Why = "gap too wide";
+					return false;
+				}
+				// unsure: the probe picks the line list by the twin's duck, purpose not decoded
+				go = prim.P.Ducked ? ctx.HasLeg : ctx.HasHead;
+			}
+			if (!go)
+			{
+				out.Why = probe ? "probe: no line" : "gap too wide";
+				return false;
+			}
+
+			Search s(w, prim, ctx);
+			s.RefSpeed = ctx.SlideOk ? ctx.VAlong : ctx.Speed2D;
+			s.UlpTol = 64.0 * ctx.HalfUlpN;
+			for (int i = 0; i < ctx.LegCount; ++i)
+				s.Flat = s.Flat && ctx.Leg[i].ZLo == ctx.Leg[i].ZHi;
+			LastSolve.RefSpeed = s.RefSpeed;
+
+			const Plan* seed = Seed.Valid && Seed.Tick + 1 == ctx.Tick ? &Seed.P : nullptr;
+			Candidates(w, ctx, seed, [&](const Cand& c) { return s.Evaluate(c, true); }, s.B, false);
+			const int searchUsed = s.B.Used[0] + s.B.Used[1];
+			const auto stats = [&]()
+				{
+					LastSolve.Cands = s.Count;
+					LastSolve.Evals = s.Evals;
+					LastSolve.Queued = static_cast<int>(s.Queue.size());
+					LastSolve.Skipped = s.Skipped;
+					LastSolve.Score = s.Best.Value;
+					LastSolve.Speed = s.Best.Speed;
+					out.Work += s.Work + searchUsed;
+				};
+			if (s.Count == 0)
+			{
+				stats();
+				out.Why = "no candidate";
+				return false;
+			}
+
+			s.RunQueue();
+
+			if (s.Best.Bad)
+			{
+				if (s.Best.Value < -4.0)
+				{
+					stats();
+					out.Why = "dead ahead";
+					return false;
+				}
+				Plan hold = Coast();
+				Cand io;
+				if (Commit(w, ctx, io))
+					hold = io.P;
+				++s.Work;
+				const Body held = Run(w, ctx, hold);
+				int budget = SEARCH_BUDGET;
+				Body at;
+				const int t = TicksUntilCatch(w, held, s.Work, budget, at);
+				LastSolve.CatchIn = t;
+				const float keep = (std::max)(s.Best.Speed, 0.f) * 32.f;
+				const float wait = t < NEVER ? hypotf(at.P.Velocity.x, at.P.Velocity.y) * static_cast<float>(32 - t) : 0.f;
+				if (wait > keep)
+				{
+					stats();
+					out.Why = "waiting catches faster";
+					return false;
+				}
+			}
+
+#ifdef LEG_SURF_HAS_ACCEL_ASSIST
+			if (sw.Accel)
+			{
+				Plan slots[16];
+				const int n = AccelVariants(w, ctx, s.BestRec, slots);
+				for (int i = 0; i < n; ++i)
+				{
+					if (s.BestRec.P.Count > 0 && (Bucket(s.Best.Value) == 8 || s.Best.Value >= 1.0))
+						break;
+					Cand v = s.BestRec;
+					v.P = slots[i];
+					++s.Work;
+					Run(w, ctx, v.P, &v.R);
+					s.Evaluate(v, false);
+				}
+			}
+#endif
+
+			bool positive = s.Best.Value > 0.0;
+			if (probe && s.Best.Inconclusive && !positive)
+			{
+				++s.Work;
+				const Body after = Run(w, ctx, s.BestRec.P);
+				int budget = SEARCH_BUDGET;
+				bool indirect = false, inconclusive = false;
+				positive = Future(w, after, &s.BestRec.P, s.Work, budget, indirect, inconclusive, [](double) { return true; }) > 0.0;
+			}
+			stats();
+			if (probe && !positive)
+			{
+				out.Why = "probe: no catch ahead";
+				return false;
+			}
+
+			const int work = out.Work;
+			out = Result{};
+			out.Type = Kind::Surf;
+			out.P = s.BestRec.P;
+			out.Pred = s.BestRec.R;
+			out.Head = false;
+			out.Duck = prim.P.Ducked;
+			out.LineValid = true;
+			out.Nx = ctx.Nx;
+			out.Ny = ctx.Ny;
+			out.Gap = ctx.Gap;
+			out.Work = work;
+			out.Why = s.Best.Bad ? "lossy" : (s.Best.Value >= 1.0 - s.UlpTol ? (s.Best.Indirect ? "hold via catch" : "hold") : (s.Best.Value > 0.0 ? "catch ahead" : "no catch ahead"));
+
+			Seed.Valid = true;
+			Seed.Tick = ctx.Tick;
+			Seed.P = Header(s.BestRec.P);
+			return true;
+		}
+	}
+
+	bool Solve(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out, Sit* outSit, bool probe)
+	{
+		LastSolve = SolveStats{};
+		const bool ok = SolveLeg(w, prim, sec, sw, out, outSit, probe);
+		if (!ok)
+			Seed.Valid = false;
+		return ok;
+	}
+
+	bool GateKeep(const World& w, const Result& r, const Sit& so, int& work)
+	{
+		if (r.Type == Kind::None || !so.S)
+			return false;
+		++work;
+		const Body end = Run(w, so, r.P);
+		int budget = SEARCH_BUDGET;
+		return TrySurf(w, end, work, budget);
+	}
+
+	void DropSeed()
+	{
+		Seed.Valid = false;
+	}
+}

@@ -14,6 +14,11 @@ namespace
 		out.MoveType = Read<uint8_t>(pawn, Field("C_BaseEntity", "m_nActualMoveType"), 2);
 		out.Velocity = Read<Vector3D>(pawn, Field("C_BaseEntity", "m_vecAbsVelocity"), Vector3D(NAN, NAN, NAN));
 		out.DuckAmount = Read<float>(services, Field("CCSPlayer_MovementServices", "m_flDuckAmount"), 0.f);
+		out.LadderJumpTime = Read<float>(pawn, Field("C_CSPlayerPawn", "m_ignoreLadderJumpTime"), 0.f);
+
+		float origin[3] = {};
+		out.HasOrigin = RunCommandTrial::NodeOrigin(reinterpret_cast<C_CSPlayerPawn*>(pawn), origin);
+		out.Origin = Vector3D(origin[0], origin[1], origin[2]);
 
 		const uint32_t modern = Field("CCSPlayer_MovementServices", "m_ModernJump");
 		const uint32_t tick = Field("CCSPlayerModernJump", "m_nLastLandedTick");

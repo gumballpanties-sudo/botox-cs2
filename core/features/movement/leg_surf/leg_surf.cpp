@@ -1,0 +1,600 @@
+#include "leg_surf.h"
+#include "../shared/trick_plan.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace MovementInternal
+{
+	bool LegSurfActive = false;
+	uint32_t LegSurfHitCommand = 0;
+	int LegSurfHitType = 0;
+	bool LegSurfLastHead = false;
+	int LegSurfRideCmds = 0;
+}
+
+namespace LegSurf
+{
+	namespace
+	{
+		using TrickCore::Field;
+		using TrickCore::Read;
+
+		struct Kept
+		{
+			bool Valid = false;
+			uint32_t Command = 0;
+			Kind Type = Kind::None;
+			bool Head = false;
+			Plan P;
+			float Forward = 0.f, Left = 0.f, ViewYaw = 0.f;
+			TickRec Pred;
+		} Last;
+
+		// a kept catch / hold: the next cmds logged against it (does the hold go on in the game, what the coast does)
+		struct Follow
+		{
+			int Left = 0, K = 0;
+			float Nx = 0.f, Ny = 0.f, Gap = 0.f;
+			Vector3D From;
+		} follow;
+
+		// per-cmd cost split for the slow cmd line
+		double trialMs = 0.0;
+		int trials = 0;
+
+		struct Stopwatch
+		{
+			std::chrono::steady_clock::time_point At = std::chrono::steady_clock::now();
+			double Ms() const { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - At).count(); }
+		};
+
+		struct Ride
+		{
+			bool On = false;
+			int Cmds = 0, Held = 0, Solved = 0, Commits = 0, Bounces = 0, Assists = 0, Loose = 0;
+			float Z0 = 0.f, Z1 = 0.f, S0 = 0.f, S1 = 0.f, Low = 0.f;
+		} ride;
+
+		struct Misses
+		{
+			ULONGLONG Last = 0;
+			int Total = 0, Count = 0;
+			const char* Reason[8] = {};
+			int Times[8] = {};
+		} miss;
+
+		struct After
+		{
+			bool Ok = false;
+			Vector3D Origin, Velocity;
+			bool Ground = false, Walk = true, Ducked = false;
+		};
+
+		struct Check
+		{
+			bool Stable = true, WantAlt = false, Transition = false;
+		};
+
+		void RideEnd(const char* why)
+		{
+			if (ride.On)
+			{
+				MESSAGE_INFO("[leg surf] ride over: %d cmds (%d held z, %d solved, %d commit, %d bounce, %d assist, %d kept on tolerance), z %.3f -> %.3f, %.1f -> %.1f u/s (lowest %.1f): %s",
+					ride.Cmds, ride.Held, ride.Solved, ride.Commits, ride.Bounces, ride.Assists, ride.Loose, ride.Z0, ride.Z1, ride.S0, ride.S1, ride.Low, why);
+			}
+			ride = Ride{};
+		}
+
+		void RideAdd(const Result& r, const Body& body, const After& a, bool exact, double ms)
+		{
+			const float speed = hypotf(a.Velocity.x, a.Velocity.y);
+			if (!ride.On)
+			{
+				ride.On = true;
+				ride.Z0 = body.P.Origin.z;
+				ride.S0 = ride.Low = hypotf(body.P.Velocity.x, body.P.Velocity.y);
+				MESSAGE_INFO("[leg surf] ride start: type %d (%s), z %.3f, %.1f u/s, vz %.2f, gap %.5f, wall %.3f %.3f, %d cands %d lookaheads %d queued, score %.3f, ref %.1f, work %d, %.2f ms",
+					static_cast<int>(r.Type), r.Why, body.P.Origin.z, ride.S0, body.P.Velocity.z, r.Gap, r.Nx, r.Ny, LastSolve.Cands, LastSolve.Evals, LastSolve.Queued, LastSolve.Score,
+					LastSolve.RefSpeed, r.Work, ms);
+			}
+			++ride.Cmds;
+			ride.Held += a.Origin.z == body.P.Origin.z;
+			ride.Solved += r.Type == Kind::Surf && std::strcmp(r.Why, "commit") != 0;
+			ride.Commits += r.Type == Kind::Surf && std::strcmp(r.Why, "commit") == 0;
+			ride.Bounces += r.Type == Kind::Bounce;
+			ride.Assists += r.Type == Kind::Assist;
+			ride.Loose += !exact;
+			ride.Z1 = a.Origin.z;
+			ride.S1 = speed;
+			ride.Low = (std::min)(ride.Low, speed);
+		}
+
+		// why an airborne cmd was not taken, once a second
+		void Miss(const char* why)
+		{
+			++miss.Total;
+			int at = 0;
+			while (at < miss.Count && std::strcmp(miss.Reason[at], why) != 0)
+				++at;
+			if (at < miss.Count)
+				++miss.Times[at];
+			else if (miss.Count < 8)
+			{
+				miss.Reason[miss.Count] = why;
+				miss.Times[miss.Count++] = 1;
+			}
+			if (!TrickCore::Every(miss.Last, 1000))
+				return;
+			std::string text;
+			for (int i = 0; i < miss.Count; ++i)
+				text += (i ? "; " : "") + std::string(miss.Reason[i]) + " x" + std::to_string(miss.Times[i]);
+			MESSAGE_INFO("[leg surf] not caught (%d airborne cmds): %s", miss.Total, text.c_str());
+			const ULONGLONG last = miss.Last;
+			miss = Misses{};
+			miss.Last = last;
+		}
+
+		void ReadPlayer(C_CSPlayerPawn* pPawn, After& out, float* remainder)
+		{
+			const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
+			const uintptr_t services = Read<uintptr_t>(pawn, Field("C_BasePlayerPawn", "m_pMovementServices"), 0);
+			float origin[3];
+			out.Ok = RunCommandTrial::NodeOrigin(pPawn, origin);
+			out.Origin = Vector3D(origin[0], origin[1], origin[2]);
+			out.Velocity = Read<Vector3D>(pawn, Field("C_BaseEntity", "m_vecAbsVelocity"), Vector3D(NAN, NAN, NAN));
+			out.Ground = (Read<uint32_t>(pawn, Field("C_BaseEntity", "m_fFlags"), 0) & FL_ONGROUND) != 0;
+			out.Walk = Read<uint8_t>(pawn, Field("C_BaseEntity", "m_nActualMoveType"), MovementInternal::MOVETYPE_WALK) == MovementInternal::MOVETYPE_WALK;
+			out.Ducked = Read<bool>(services, Field("CCSPlayer_MovementServices", "m_bDucked"), false);
+			out.Ok = out.Ok && TrickCore::Finite(out.Origin) && TrickCore::Finite(out.Velocity);
+			if (remainder)
+				*remainder = Read<float>(services, Field("CCSPlayer_MovementServices", "m_flAccumulatedJumpError"), 0.f);
+		}
+
+		uint32_t startedFor = 0;
+		After startState;
+		float startRemainder = 0.f;
+
+		// the player at the start of the cmd's tick as prediction has it (the pre-state origin can be the drawn one, a fraction
+		// of a tick behind: every plan then lands v * that fraction off the game's own run)
+		bool Start(CUserCmd* pCommand, After& out, float& remainder)
+		{
+			C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
+			CCSPlayerController* pController = Globals::LocalPlayerController;
+			if (!pCommand || !pPawn || !pController || !RunCommandTrial::Ready() || RunCommandTrial::Running())
+				return false;
+			if (startedFor != pCommand->CommandNumber)
+			{
+				startState = After{};
+				if (!RunCommandTrial::CommandStart(pController, pPawn, pCommand, [&]() { ReadPlayer(pPawn, startState, &startRemainder); }))
+					return false;
+				startedFor = pCommand->CommandNumber;
+			}
+			out = startState;
+			remainder = startRemainder;
+			return out.Ok;
+		}
+
+		// one tick of the cmd as it is now through the game's movement
+		bool Trial(CUserCmd* pCommand, After& out)
+		{
+			out = After{};
+			C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
+			CCSPlayerController* pController = Globals::LocalPlayerController;
+			After at;
+			float remainder = 0.f;
+			if (!Start(pCommand, at, remainder))
+				return false;
+
+			std::vector<CUserCmd*> before;
+			if (!RunCommandTrial::Unpredicted(pController, pPawn, pCommand, before))
+				return false;
+
+			const Stopwatch sw;
+			RunCommandTrial::Run(pController, pPawn, pCommand, before, 1, [&](int) -> bool
+				{
+					ReadPlayer(pPawn, out, nullptr);
+					return true;
+				}, false);
+			trialMs += sw.Ms();
+			++trials;
+			return out.Ok;
+		}
+
+		// pre-check a1a30: does the duck state flip this tick
+		Check PreCheck(CUserCmd* pCommand, const World& w, const Body& body, bool inDuck, bool duckPose, int& work)
+		{
+			const bool before = body.P.Ducked;
+			bool after = before;
+			if (inDuck || before)
+			{
+				After t;
+				if (pCommand && Trial(pCommand, t))
+					after = t.Ducked;
+				else
+				{
+					Plan p;
+					p.Yaw0 = p.Yaw1 = FLT_MIN;
+					p.Duck = inDuck;
+					Body end = body;
+					SimPlan(w, body, p, &end);
+					after = end.P.Ducked;
+				}
+				++work;
+			}
+
+			const bool dp = !inDuck && duckPose;
+			Check c;
+			c.Transition = after != before;
+			c.Stable = !c.Transition || (dp && before);
+			c.WantAlt = (!before && dp) || c.Transition;
+			return c;
+		}
+
+		// unsure: the game's forced duck / unduck in the air read as the sdk rule (feet move by 72 - 54, the hull top stays)
+		bool Toggle(const World& w, const Body& body, Body& alt)
+		{
+			constexpr float SHIFT = 18.f;
+			alt = body;
+			if (!body.P.Ducked)
+			{
+				alt.P.Ducked = true;
+				alt.P.Origin.z += SHIFT;
+				return true;
+			}
+
+			alt.P.Ducked = false;
+			alt.P.Origin.z -= SHIFT;
+			CGameTrace tr{};
+			const Vector3D up(alt.P.Origin.x, alt.P.Origin.y, alt.P.Origin.z + BAND);
+			return TraceHull(w, alt.P.Origin, up, w.Rules.Mins, w.Rules.Maxs, tr) && !TrickCore::StartSolid(tr);
+		}
+
+		void SetLine(Result& r, const Sit& s)
+		{
+			r.LineValid = true;
+			r.Nx = s.Nx;
+			r.Ny = s.Ny;
+			r.Gap = s.Gap;
+		}
+
+		// the commit hold of a sit into r (search L1170 / L1350)
+		bool CommitInto(const World& w, const Sit& s, const Body& pose, Result& r)
+		{
+			r.Duck = pose.P.Ducked;
+			SetLine(r, s);
+			Cand io;
+			if (!Commit(w, s, io))
+				return false;
+			r.Type = Kind::Surf;
+			r.P = io.P;
+			r.Pred = io.R;
+			r.Head = false;
+			r.Why = "commit";
+			return true;
+		}
+
+		// search 3.7, leg only: normal pose (or the post-transition one), commit fallback, then the duck pose alternative
+		const char* SurfPath(CUserCmd* pCommand, const World& w, const Body& body, const Switches& sw, bool inDuck, Result& r)
+		{
+			const Check pc = PreCheck(pCommand, w, body, inDuck, sw.DuckPose, r.Work);
+			Body alt;
+			const Body* prim = &body;
+			const Body* sec = nullptr;
+			if (!pc.Stable)
+			{
+				if (!Toggle(w, body, alt))
+					return "no room to stand";
+				prim = &alt;
+				sec = &body;
+			}
+
+			Sit so;
+			if (Solve(w, *prim, sec, sw, r, &so, false))
+				return nullptr;
+			const char* why = r.Why;
+			if (so.S && so.SlideOk)
+				CommitInto(w, so, *prim, r);
+
+			if (!pc.Stable || !pc.WantAlt)
+				return why;
+
+			Body twin;
+			if (!Toggle(w, body, twin))
+				return why;
+			Sit ap;
+			ap.S = &twin;
+			ap.Base = &body;
+			ap.Tick = body.Tick;
+			r.Work += 2;
+			if (!Acquire(w, ap) || !(pc.Transition || ap.HasLeg))
+				return why;
+			if (GateKeep(w, r, so, r.Work))
+				return nullptr;
+			const char* keptWhy = r.Why;
+			if (Solve(w, twin, &body, sw, r, &ap, !pc.Transition))
+				return nullptr;
+			r.Why = keptWhy;
+			if (!pc.Transition)
+				return r.Type != Kind::None ? nullptr : why;
+
+			Result r2;
+			if (!ap.S || !CommitInto(w, ap, twin, r2))
+				return r.Type != Kind::None ? nullptr : why;
+			r2.Work = r.Work;
+			r = r2;
+			return nullptr;
+		}
+
+		const char* BouncePath(CUserCmd* pCommand, const World& w, const Body& body, const Switches& sw, bool inDuck, Result& r)
+		{
+			int work = 0;
+			const Check pc = PreCheck(pCommand, w, body, inDuck, sw.DuckPose, work);
+			Body alt;
+			const Body* prim = &body;
+			const Body* sec = nullptr;
+			if (!pc.Stable)
+			{
+				if (!Toggle(w, body, alt))
+					return "no room to stand";
+				prim = &alt;
+				sec = &body;
+			}
+			if (!Bounce(w, *prim, sec, sw, r))
+				return "rising, no bounce";
+			r.Work += work;
+			return nullptr;
+		}
+
+		// top 2: bit-exact, else still in the air, same duck and (hold types) z / vz near the prediction
+		const char* KeepRule(const Result& r, const After& a, bool& exact)
+		{
+			const TickRec& q = r.Pred;
+			const bool airWalk = !a.Ground && a.Walk;
+			exact = airWalk == !q.Ended && a.Origin.x == q.Origin.x && a.Origin.y == q.Origin.y && a.Origin.z == q.Origin.z && a.Velocity.x == q.Vx && a.Velocity.y == q.Vy &&
+				a.Velocity.z == q.Vz;
+			if (exact)
+				return nullptr;
+			if (!airWalk)
+				return "kept check: landed";
+			if (a.Ducked != r.Duck)
+				return "kept check: duck differs";
+			const bool holdType = r.Type == Kind::Surf || r.Type == Kind::Bounce;
+			if (holdType && !(std::fabs(a.Velocity.z - q.Vz) < 1.f && std::fabs(a.Origin.z - q.Origin.z) < 0.02f))
+				return "kept check: z / vz off";
+			return nullptr;
+		}
+	}
+
+	bool DuckTwin(const World& w, const Body& body, Body& alt)
+	{
+		return Toggle(w, body, alt);
+	}
+
+	const char* SearchTick(CUserCmd* cmd, const World& w, const Body& body, const Switches& sw, Result& r)
+	{
+		const bool inDuck = (body.Held & IN_DUCK) != 0;
+		if (body.P.Velocity.z > RISE_VZ)
+			return sw.Bounce ? BouncePath(cmd, w, body, sw, inDuck, r) : "rising";
+		return sw.Leg ? SurfPath(cmd, w, body, sw, inDuck, r) : "falling, leg surf off";
+	}
+}
+
+namespace MovementInternal
+{
+	void LegSurfRun(CUserCmd* pCommand, const PreState& pre, const LegSurf::Switches& sw, bool& owns)
+	{
+		using namespace LegSurf;
+		owns = false;
+		LegSurfActive = false;
+		CBaseUserCmdPB* pBase = pCommand ? pCommand->CSGOUserCmd.BaseUserCmd : nullptr;
+		if (!pBase)
+			return;
+		const uint32_t command = pCommand->CommandNumber;
+
+		// a later pass over the cmd the first pass decided: the same plan (LegSurfWrite), no new search
+		if (Last.Valid && Last.Command == command)
+		{
+			owns = LegSurfActive = true;
+			return;
+		}
+
+		const bool ownedLast = Last.Valid && Last.Command + 1 == command;
+		if (ownedLast && (Last.Type == Kind::Surf || Last.Type == Kind::Bounce))
+		{
+			LegSurfHitCommand = Last.Command;
+			LegSurfHitType = static_cast<int>(Last.Type);
+			LegSurfLastHead = Last.Head;
+			LegSurfRideCmds = ride.Cmds;
+		}
+		Last.Valid = false;
+
+		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
+		if (!(sw.Leg || sw.Bounce) || !pPawn || !Globals::LocalPlayerController || !pPawn->IsEntityAlive())
+			return RideEnd("switched off");
+
+		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || TextureBugActive || EdgeAssistMoves(command) || (RunHeld && !ownedLast))
+		{
+			static ULONGLONG ownerLog = 0;
+			if (TrickCore::Every(ownerLog, 1000))
+				MESSAGE_INFO("[leg surf] another one has the movement: eb %d ps %d tb %d run %d assist %d", EdgeBugActive ? 1 : 0, (PixelSurfActive || PixelRecodeActive) ? 1 : 0,
+					TextureBugActive ? 1 : 0, RunHeld ? 1 : 0, EdgeAssistMoves(command) ? 1 : 0);
+			return RideEnd("another one has the movement");
+		}
+
+		const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
+		const uintptr_t services = Read<uintptr_t>(pawn, Field("C_BasePlayerPawn", "m_pMovementServices"), 0);
+		World w;
+		Body body;
+		if (!services || !BuildWorld(pawn, services, w) || !BodyFromPre(pre, static_cast<int>(pre.TickBase), body))
+			return RideEnd("no player");
+		trialMs = 0.0;
+		trials = 0;
+		QueryMs = 0.0;
+		Queries = 0;
+		const Stopwatch startClock;
+		{
+			After at;
+			float remainder = 0.f;
+			if (Start(pCommand, at, remainder))
+			{
+				static ULONGLONG startLog = 0;
+				const float off = (at.Origin - body.P.Origin).Length();
+				if (off > 0.01f && TrickCore::Every(startLog, 2000))
+					MESSAGE_INFO("[leg surf] tick start: pre-state origin off by %.3f from prediction's, %.3f u/s off", off, (at.Velocity - body.P.Velocity).Length());
+				body.P.Origin = at.Origin;
+				body.P.Velocity = at.Velocity;
+				body.P.OnGround = at.Ground;
+				body.P.Ducked = at.Ducked;
+				body.Walk = at.Walk;
+				if (std::isfinite(remainder))
+					body.P.Remainder = remainder;
+			}
+		}
+		const double startMs = startClock.Ms();
+		if (body.P.OnGround || !body.Walk)
+		{
+			follow = Follow{};
+			return RideEnd(body.P.OnGround ? "on the ground" : "not walking");
+		}
+
+		const auto started = std::chrono::steady_clock::now();
+		const bool inDuck = (pre.Buttons & IN_DUCK) != 0;
+		Result r;
+		r.Duck = body.P.Ducked;
+		const char* why = nullptr;
+		LastSolve = SolveStats{};
+		const int runs0 = CandRuns;
+		if (body.P.Velocity.z > RISE_VZ)
+			why = sw.Bounce ? BouncePath(pCommand, w, body, sw, inDuck, r) : "rising";
+		else if (sw.Leg)
+			why = SurfPath(pCommand, w, body, sw, inDuck, r);
+		else
+			why = "falling, leg surf off";
+		const double searchMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+		const double searchQueryMs = QueryMs, searchTrialMs = trialMs;
+		const int searchQueries = Queries, searchTrials = trials;
+
+		if (follow.Left > 0)
+		{
+			--follow.Left;
+			++follow.K;
+			const auto gapAt = [&](const Vector3D& p) { return follow.Gap + follow.Nx * (p.x - follow.From.x) + follow.Ny * (p.y - follow.From.y); };
+			LegSurf::Plan coast;
+			coast.Yaw0 = coast.Yaw1 = FLT_MIN;
+			const TickRec c = SimPlan(w, body, coast);
+			const Vector3D d = ownedLast ? body.P.Origin - Last.Pred.Origin : Vector3D(NAN, NAN, NAN);
+			MESSAGE_INFO("[leg surf] after catch +%d: start - predicted d %.4f %.4f %.4f, vz %.3f (predicted %.3f), gap %.5f, coast dz %.4f gap %.5f vz %.3f, now type %d (%s) %s",
+				follow.K, d.x, d.y, d.z, body.P.Velocity.z, ownedLast ? Last.Pred.Vz : NAN, gapAt(body.P.Origin), body.P.Origin.z - c.Origin.z, gapAt(c.Origin), c.Vz,
+				static_cast<int>(r.Type), r.Why ? r.Why : "", why ? why : "");
+		}
+
+		double assistMs = 0.0;
+		if (sw.AssistFov > 0.f && sw.MaxTicks > 0)
+		{
+			const Stopwatch assistClock;
+			Result steer;
+			if (Assist(w, body, sw, r, CandRuns != runs0, steer))
+				r = steer;
+			assistMs = assistClock.Ms();
+		}
+		r.Duck = r.Duck || inDuck;
+
+		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+		static ULONGLONG slowLog = 0;
+		if (ms > 4.0 && TrickCore::Every(slowLog, 1000))
+			MESSAGE_INFO("[leg surf] slow cmd: %.2f ms (start %.2f, search %.2f with %d queries %.2f ms + %d trials %.2f ms, assist %.2f with %d queries %.2f ms), work %d, %d cands, %d lookaheads, %d queued, catch in %d",
+				ms, startMs, searchMs, searchQueries, searchQueryMs, searchTrials, searchTrialMs, assistMs, Queries - searchQueries, QueryMs - searchQueryMs, r.Work, LastSolve.Cands,
+				LastSolve.Evals, LastSolve.Queued, LastSolve.CatchIn);
+
+		if (r.Type == Kind::None)
+		{
+			const char* reason = why ? why : (r.Why && *r.Why ? r.Why : "nothing found");
+			Miss(reason);
+			return RideEnd(reason);
+		}
+
+		// keep check: the plan in the cmd, one tick of the game's movement, compared with the prediction
+		const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : pre.ViewAngles.y;
+		TrickCore::CommandSave save;
+		if (!save.Save(pCommand, viewYaw))
+			return RideEnd("no command");
+		const CommandRecord record = Record;
+
+		LegSurf::Plan plan = r.P;
+		plan.Duck = r.Duck;
+		After a;
+		bool exact = false;
+		const char* reject = nullptr;
+		if (!WritePlan(pCommand, plan, viewYaw, body.FwdNow, body.LeftNow))
+			reject = "kept check: plan not writable";
+		else if (!Trial(pCommand, a))
+			reject = "kept check: no trial";
+		else
+			reject = KeepRule(r, a, exact);
+
+		if (reject)
+		{
+			save.Restore(pCommand);
+			Record = record;
+			DropSeed();
+			AssistReject();
+			static ULONGLONG rejectLog = 0;
+			if (TrickCore::Every(rejectLog, 250))
+			{
+				MESSAGE_INFO("[leg surf] %s: type %d (%s), live - predicted d %.4f %.4f %.4f, vz %.3f (predicted %.3f), ground %d/%d, ducked %d/%d, gap %.5f", reject,
+					static_cast<int>(r.Type), r.Why, a.Origin.x - r.Pred.Origin.x, a.Origin.y - r.Pred.Origin.y, a.Origin.z - r.Pred.Origin.z, a.Velocity.z, r.Pred.Vz,
+					a.Ground ? 1 : 0, r.Pred.Ended ? 1 : 0, a.Ducked ? 1 : 0, r.Duck ? 1 : 0, r.Gap);
+			}
+			Miss(reject);
+			return RideEnd(reject);
+		}
+
+		owns = LegSurfActive = true;
+		Last.Valid = true;
+		Last.Command = command;
+		Last.Type = r.Type;
+		Last.Head = r.Head;
+		Last.P = plan;
+		Last.Forward = body.FwdNow;
+		Last.Left = body.LeftNow;
+		Last.ViewYaw = viewYaw;
+		Last.Pred = r.Pred;
+		RideAdd(r, body, a, exact, ms);
+
+		static ULONGLONG looseLog = 0;
+		if (!exact && TrickCore::Every(looseLog, 1000))
+			MESSAGE_INFO("[leg surf] kept on tolerance: type %d (%s), live - predicted d %.5f %.5f %.5f, v %.4f %.4f %.4f, keep trial %d %.2f ms", static_cast<int>(r.Type), r.Why,
+				a.Origin.x - r.Pred.Origin.x, a.Origin.y - r.Pred.Origin.y, a.Origin.z - r.Pred.Origin.z, a.Velocity.x - r.Pred.Vx, a.Velocity.y - r.Pred.Vy, a.Velocity.z - r.Pred.Vz,
+				trials, trialMs);
+
+		// a catch or hold this cmd (vz reset near the hold value): the next 3 cmds tell whether the game keeps it
+		if (r.Type == Kind::Surf && r.Pred.Vz > -9.5f && body.P.Velocity.z <= -9.5f + 3.f && r.LineValid)
+		{
+			follow = Follow{};
+			follow.Left = 3;
+			follow.Nx = r.Nx;
+			follow.Ny = r.Ny;
+			follow.Gap = r.Gap;
+			follow.From = body.P.Origin;
+			MESSAGE_INFO("[leg surf] catch kept (%s): z %.4f -> %.4f predicted, vz %.3f -> %.3f, gap %.5f -> %.5f, live z %.4f vz %.3f", r.Why, body.P.Origin.z, r.Pred.Origin.z,
+				body.P.Velocity.z, r.Pred.Vz, r.Gap, r.Gap + r.Nx * (r.Pred.Origin.x - body.P.Origin.x) + r.Ny * (r.Pred.Origin.y - body.P.Origin.y), a.Origin.z, a.Velocity.z);
+		}
+	}
+
+	bool LegSurfWrite(CUserCmd* pCommand)
+	{
+		using namespace LegSurf;
+		CBaseUserCmdPB* pBase = pCommand ? pCommand->CSGOUserCmd.BaseUserCmd : nullptr;
+		if (!pBase || !Last.Valid || Last.Command != pCommand->CommandNumber)
+			return false;
+		const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : Last.ViewYaw;
+		if (!WritePlan(pCommand, Last.P, viewYaw, Last.Forward, Last.Left))
+			return false;
+		MoveRebuiltCommand = pCommand->CommandNumber;
+		return true;
+	}
+}

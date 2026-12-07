@@ -1,11 +1,9 @@
 #include "movement_internal.h"
 #include "shared/feature_api.h"
 #include "fireman/options.h"
-#include "velocity_movement.h"
-#include "wall_surf.h"
-#include "mori_fr/options.h"
 #include "../../config/variables.h"
 #include "../practice/practice.h"
+#include "leg_surf/leg_surf.h"
 
 namespace MovementInternal
 {
@@ -18,14 +16,14 @@ void Movement::RunPost(CUserCmd* pCommand)
 		return;
 
 	// fireman's command is final-trialed as planned: nothing may rewrite it
-	if (!FiremanActive)
+	if (!FiremanActive && DescentCommand != pCommand->CommandNumber)
 	{
 		QuickStop(pCommand);
 		FastLadder(pCommand);
 	}
 
-	// the risebug / head surf / leg surf / texturebug / pixelsurf recode / fireman has the movement (RunLast writes it)
-	if (RiseBugActive || HeadSurfActive || WallSurfActive || TextureBugActive || PixelRecodeActive || FiremanActive || EdgeAssistMoves(pCommand->CommandNumber))
+	// the risebug / head surf / texturebug / pixelsurf recode / fireman has the movement (RunLast writes it)
+	if (RiseBugActive || HeadSurfActive || TextureBugActive || PixelRecodeActive || FiremanActive || EdgeAssistMoves(pCommand->CommandNumber))
 	{
 		if (TricksActive && Record.StepCount)
 			SortSubtickSteps(pCommand);
@@ -53,11 +51,8 @@ void Movement::RunLast(CUserCmd* pCommand)
 	if (!pCommand || !pCommand->CSGOUserCmd.BaseUserCmd)
 		return;
 
-	if (HoldMovement(pCommand))
-		return;
-
-	// the edgebug's / risebug's / head surf's / wall surf's command exactly as its trial ran it
-	if (!UI::Toggled && (WriteEdgeAssist(pCommand) || WritePixelSurfRide(pCommand) || WriteRiseBug(pCommand) || WriteWallSurf(pCommand) || WriteHeadSurf(pCommand) || WriteTextureBug(pCommand) || WriteFireman(pCommand)))
+	// the edgebug's / risebug's / head surf's command exactly as its trial ran it
+	if (!UI::Toggled && (WriteEdgeAssist(pCommand) || WritePixelSurfRide(pCommand) || WriteRiseBug(pCommand) || WriteHeadSurf(pCommand) || WriteTextureBug(pCommand) || WriteFireman(pCommand) || WriteInstantDescent(pCommand)))
 		return;
 
 	if (!UI::Toggled)
@@ -109,12 +104,10 @@ void Movement::Run(CUserCmd* pCommand)
 		Plan.Valid = false;
 		RiseBugActive = false;
 		HeadSurfActive = false;
-		WallSurfActive = false;
 		TextureBugActive = false;
 		PixelRecodeActive = false;
+		LegSurfActive = false;
 		EdgeSkipActive = false;
-		NoLandActive = false;
-		ResetWallSurf();
 		ResetFireman();
 		return;
 	}
@@ -171,20 +164,21 @@ void Movement::Run(CUserCmd* pCommand)
 	Record.Command = pCommand->CommandNumber;
 	Record.Time = now;
 
-	PortActive = true;
-	RunHeld = RiseBugActive || HeadSurfActive || WallSurfActive || TextureBugActive;
+	TricksActive = true;
+	RunHeld = RiseBugActive || HeadSurfActive || TextureBugActive;
 	EdgeBugActive = false;
 	EdgeSkipActive = false;
 	PixelSurfActive = false;
 	TextureBugActive = false;
 	PixelRecodeActive = false;
+	LegSurfActive = false;
 
 	// fireman (user 12-05): passive, only while no move key is held; a key stands it down, mid-ride too. Binds never
 	// outrank it (an always-on edge jump bind made it yield forever); ej / lj / jb run when it does not own the cmd
 	const bool userSteering = (Pre.Buttons & MOVE_KEYS) != 0 || std::fabsf(Pre.BaseForward) > 0.1f || std::fabsf(Pre.BaseLeft) > 0.1f;
 	// user 12-06: style "always" ran it every cmd without move keys (widget hides the style) -> always = hold
 	const key_bind_t& frKey = GET_VARIABLE(g_variables.m_mv_fireman_key, key_bind_t);
-	const bool frBind = frKey.m_key_style != 0 ? BindActive(g_variables.m_mv_fireman_key) : n_practice::key_down(frKey.m_key) && !n_practice::keys_blocked();
+	const bool frBind = frKey.m_key_style != 0 ? BindActive(g_variables.m_mv_fireman_key) : n_practice::hold_active(frKey.m_key);
 	const bool frHeld = FiremanVars::Enabled && frBind && !userSteering;
 	const bool frSide = FiremanVars::Enabled && BindActive(g_variables.m_mv_fireman_side_key);
 
@@ -192,9 +186,6 @@ void Movement::Run(CUserCmd* pCommand)
 	if (state.OnLadder)
 	{
 		HeadSurfActive = false;
-		WallSurfActive = false;
-		ResetWallSurf();
-		NoLandActive = false;
 
 		// only the fireman writes in ladder movement while it owns it
 		Fireman(pCommand, frHeld, frSide, nullptr);
@@ -207,6 +198,8 @@ void Movement::Run(CUserCmd* pCommand)
 
 		RiseBug(pCommand, Pre);
 		HeadSurf(pCommand, Pre);
+		if (InstantDescent(pCommand, Pre))
+			return;
 		if (!LadderGlideOff(pCommand, Pre))
 			EdgeJump(pCommand, Pre);
 		LadderRegrab(pCommand, Pre);
@@ -220,10 +213,8 @@ void Movement::Run(CUserCmd* pCommand)
 	// order: pixelsurf, edgebug, texturebug, risebug / head surf, then jumps / bhop / strafe. The
 	// first that owns the cmd ends the chain; risebug / head surf end their own runs when one before them owns it.
 	HeadSurfActive = false;
-	WallSurfActive = false;
-	NoLandActive = false;
 
-	// pixelsurf (Steer, then its own search)
+	// pixelsurf / texturebug binds: the leg surf engine (ps slot first; the tb slot only if the ps slot did not search)
 	PixelSurfRide(pCommand, Pre);
 	if (PixelRecodeActive)
 		EdgeBugFeedback(pCommand->CommandNumber, Pre);
@@ -231,14 +222,11 @@ void Movement::Run(CUserCmd* pCommand)
 		EdgeBug(pCommand, Pre);
 	TextureBug(pCommand, Pre);
 	RiseBug(pCommand, Pre);
-	WallSurf(pCommand, Pre);
-	if (Variables::Misc::HeadSurfMode == 1 && !WallSurfActive)
-		HeadSurf(pCommand, Pre);
+	HeadSurf(pCommand, Pre);
 
 	const bool ebOwns = EdgeBugActive || EdgeAssistMoves(pCommand->CommandNumber);
-	const bool earlier = PixelRecodeActive || ebOwns || TextureBugActive || RiseBugActive || WallSurfActive || HeadSurfActive;
+	const bool earlier = PixelRecodeActive || ebOwns || TextureBugActive || RiseBugActive || HeadSurfActive;
 	const char* frOwner = PixelRecodeActive ? "Pixelsurf owns command" : ebOwns ? "Edgebug owns command" : TextureBugActive ? "Texturebug owns command"
-		: WallSurfActive ? (WallSurfHeadMode ? "Head Surf owns command" : "Leg Surf owns command")
 		: (RiseBugActive || HeadSurfActive) ? "Rise Bug / Wallsurf owns command" : nullptr;
 	Fireman(pCommand, frHeld, frSide, frOwner);
 	if (earlier || FiremanActive)
@@ -278,9 +266,5 @@ void Movement::Paint()
 
 	DrawRiseBug();
 	DrawHeadSurf();
-	DrawWallSurf();
-	if (Variables::Misc::HeadSurfMode == 1)
-		DrawHeadSurf();
-	DrawTextureBug();
 	DrawEdgeBug();
 }

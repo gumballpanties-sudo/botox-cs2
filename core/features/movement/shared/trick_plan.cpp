@@ -574,7 +574,12 @@ namespace TrickCore
 				{
 					CSubtickMoveStep* pStep = StepAt(pBase, i);
 					if (pStep && pStep->Buttons == 0 && (closing ? pStep->When >= 1.f : pStep->When == when))
+					{
+						// a second write: ApplyMove emptied it, without the nudge DropEmptySteps takes the cut out
+						if (!closing && pStep->AnalogForwardDelta == 0.f && pStep->AnalogLeftDelta == 0.f)
+							SetAnalog(pStep, 0.f, nudge);
 						return true;
+					}
 				}
 				CSubtickMoveStep* pStep = NewStep(pCommand, when);
 				if (!pStep)

@@ -1,5 +1,6 @@
 #include "move_vars.h"
 #include "../texturebug/knobs.h"
+#include "../leg_surf/knobs.h"
 #include "../strafe/advanced_strafe.h"
 #include "../fireman/options.h"
 
@@ -39,12 +40,14 @@ void MoveVars::Sync( )
 
 	PixelSurf = On( g_variables.m_mv_pixel_surf );
 	Bind( PixelSurfKey, g_variables.m_mv_pixel_surf_key );
-	PixelSurfSpeedBoost = On( g_variables.m_mv_pixel_surf_speed_boost );
 
 	TextureBug = On( g_variables.m_mv_texture_bug );
 	Bind( TextureBugKey, g_variables.m_mv_texture_bug_key );
-	TextureBugVars::SearchMs   = Flt( g_variables.m_mv_texture_bug_search_ms, 0.5f, 50.f );
-	TextureBugVars::AutoCrouch = On( g_variables.m_mv_texture_bug_auto_crouch );
+
+	LegSurfVars::DuckPose    = On( g_variables.m_mv_leg_surf_duck_pose );
+	LegSurfVars::Accel       = On( g_variables.m_mv_leg_surf_accel );
+	LegSurfVars::AssistFov   = Flt( g_variables.m_mv_leg_surf_assist_fov, 0.f, 90.f );
+	LegSurfVars::AssistTicks = Int( g_variables.m_mv_leg_surf_assist_ticks, 0, 64 );
 
 	RiseBug = On( g_variables.m_mv_rise_bug );
 	Bind( RiseBugKey, g_variables.m_mv_rise_bug_key );

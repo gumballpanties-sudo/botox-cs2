@@ -26,7 +26,6 @@ namespace Variables::Misc
 
 	inline bool PixelSurf = false;
 	inline Keybind PixelSurfKey;
-	inline bool PixelSurfSpeedBoost = false;
 
 	inline bool TextureBug = false;
 	inline Keybind TextureBugKey;
@@ -40,28 +39,13 @@ namespace Variables::Misc
 
 	inline bool HeadSurf = false;
 	inline Keybind HeadSurfKey;
-	inline int HeadSurfMode = 0;
-	inline bool HeadSurfDuckPose = true;
-	inline bool HeadSurfAccel = true;
-	inline bool HeadSurfAssist = false;
-	inline float HeadSurfAssistFov = 45.f;
-	inline int HeadSurfAssistTicks = 12;
 	inline bool HeadSurfVisualise = true;
 	inline bool HeadSurfLines = true;
 	inline bool HeadSurfSimple = false;
 	inline int HeadSurfDistance = 500;
 	inline bool HeadSurfReverseBrake = false; // "endpoint braking": off = no brake / reverse at a lip end
-	inline bool HeadSurfAdvanced = false;
-	inline float HeadSurfAdvancedMs = 9.f;
-
-	inline bool LegSurf = false;
-	inline Keybind LegSurfKey;
-	inline bool LegSurfDuckPose = true;
-	inline bool LegSurfAccel = true;
-	inline bool LegSurfAssist = false;
-	inline float LegSurfAssistFov = 45.f;
-	inline int LegSurfAssistTicks = 12;
-	inline bool LegSurfVisualise = true;
+	inline bool HeadSurfAdvanced = false;     // "advanced": head surf + texturebug seam solver race per cmd
+	inline float HeadSurfAdvancedMs = 9.f;    // "CPU allowance" 1 .. 50
 }
 
 namespace MoveVars

@@ -1,32 +1,6 @@
 #include "menu_internal.h"
 #include "particle_shapes.h"
 
-namespace
-{
-	void wall_surf_common_controls( const char* tag, std::uint32_t var_duck, std::uint32_t var_accel, std::uint32_t var_assist,
-	                                std::uint32_t var_fov, std::uint32_t var_ticks, std::uint32_t var_vis, std::uint32_t var_sound,
-	                                std::uint32_t var_sound_file, std::uint32_t var_sound_vol, bool include_common )
-	{
-		if ( include_common ) {
-			ImGui::Checkbox( ( std::string( "use duck pose##" ) + tag ).c_str( ), &GET_VARIABLE( var_duck, bool ) );
-			ImGui::Checkbox( ( std::string( "acceleration##" ) + tag ).c_str( ), &GET_VARIABLE( var_accel, bool ) );
-			ImGui::Checkbox( ( std::string( "assist##" ) + tag ).c_str( ), &GET_VARIABLE( var_assist, bool ) );
-			if ( GET_VARIABLE( var_assist, bool ) ) {
-				ImGui::SliderFloat( ( std::string( "max fov##" ) + tag ).c_str( ), &GET_VARIABLE( var_fov, float ), 1.f, 90.f, "%.0f deg" );
-				ImGui::SliderInt( ( std::string( "max ticks##" ) + tag ).c_str( ), &GET_VARIABLE( var_ticks, int ), 0, 48, "%d",
-				                  ImGuiSliderFlags_AlwaysClamp );
-			}
-			ImGui::Checkbox( ( std::string( "visualise##" ) + tag ).c_str( ), &GET_VARIABLE( var_vis, bool ) );
-		}
-		ImGui::Combo( ( std::string( "detection sound##" ) + tag ).c_str( ), &GET_VARIABLE( var_sound, int ),
-		              "none\0arena switch\0button\0money\0beep\0custom\0" );
-		if ( GET_VARIABLE( var_sound, int ) == 5 )
-			sound_file_combo( ( std::string( "sound file##" ) + tag ).c_str( ), GET_VARIABLE( var_sound_file, std::string ) );
-		if ( GET_VARIABLE( var_sound, int ) > 0 )
-			ImGui::SliderFloat( ( std::string( "sound volume##" ) + tag ).c_str( ), &GET_VARIABLE( var_sound_vol, float ), 0.f, 2.f, "%.2f" );
-	}
-}
-
 void n_menu::impl_t::tab_movement( )
 {
 	switch ( this->m_subtab ) {
@@ -215,6 +189,8 @@ void n_menu::impl_t::tab_movement( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
+			ImGui::Checkbox( "instant descent", &GET_VARIABLE( g_variables.m_mv_instant_descent, bool ) );
+
 			ImGui::Checkbox( "slow walk", &GET_VARIABLE( g_variables.m_mv_slow_walk, bool ) );
 			if ( GET_VARIABLE( g_variables.m_mv_slow_walk, bool ) ) {
 				ImGui::OptionPopup(
@@ -381,6 +357,17 @@ void n_menu::impl_t::tab_movement( )
 
 		menu_columns_next( );
 
+		const auto leg_surf_knobs = [ & ]( const char* id ) {
+			ImGui::PushID( id );
+			ImGui::Checkbox( "use duck pose", &GET_VARIABLE( g_variables.m_mv_leg_surf_duck_pose, bool ) );
+			ImGui::Checkbox( "acceleration", &GET_VARIABLE( g_variables.m_mv_leg_surf_accel, bool ) );
+			auto& fov = GET_VARIABLE( g_variables.m_mv_leg_surf_assist_fov, float );
+			ImGui::SliderFloat( "assist max fov", &fov, 0.f, 90.f, fov <= 0.f ? "off" : "%.0f deg", ImGuiSliderFlags_AlwaysClamp );
+			auto& ticks = GET_VARIABLE( g_variables.m_mv_leg_surf_assist_ticks, int );
+			ImGui::SliderInt( "assist max ticks", &ticks, 0, 64, ticks <= 0 ? "off" : "%d", ImGuiSliderFlags_AlwaysClamp );
+			ImGui::PopID( );
+		};
+
 		if ( menu_group_begin( "surf" ) ) {
 			ImGui::Checkbox( "pixel surf", &GET_VARIABLE( g_variables.m_mv_pixel_surf, bool ) );
 			if ( GET_VARIABLE( g_variables.m_mv_pixel_surf, bool ) ) {
@@ -389,7 +376,7 @@ void n_menu::impl_t::tab_movement( )
 					[ & ]( ) {
 						ImGui::Label( "pixel surf keybind" );
 						ImGui::Keybind( "pixel surf key", &GET_VARIABLE( g_variables.m_mv_pixel_surf_key, key_bind_t ) );
-						ImGui::Checkbox( "speed boost##mvpsboost", &GET_VARIABLE( g_variables.m_mv_pixel_surf_speed_boost, bool ) );
+						leg_surf_knobs( "mvpsleg" );
 						ImGui::Combo( "detection sound##pssound", &GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ),
 						              "none\0arena switch\0button\0money\0beep\0custom\0" );
 						if ( GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ) == 5 )
@@ -407,38 +394,22 @@ void n_menu::impl_t::tab_movement( )
 					[ & ]( ) {
 						ImGui::Label( "head surf keybind" );
 						ImGui::Keybind( "head surf key", &GET_VARIABLE( g_variables.m_mv_head_surf_key, key_bind_t ) );
-						ImGui::Combo( "mode##mvhsmode", &GET_VARIABLE( g_variables.m_mv_head_surf_mode, int ), "unified\0legacy\0" );
-						const bool unified = GET_VARIABLE( g_variables.m_mv_head_surf_mode, int ) == 0;
-						if ( !unified ) {
-							ImGui::Checkbox( "reverse & brake##mvhsbrake", &GET_VARIABLE( g_variables.m_mv_head_surf_reverse_brake, bool ) );
-							ImGui::Checkbox( "advanced##mvhsadv", &GET_VARIABLE( g_variables.m_mv_head_surf_advanced, bool ) );
-							if ( GET_VARIABLE( g_variables.m_mv_head_surf_advanced, bool ) )
-								ImGui::SliderFloat( "cpu allowance##mvhsadvms", &GET_VARIABLE( g_variables.m_mv_head_surf_advanced_ms, float ), 1.f, 50.f, "%.1f ms" );
-							ImGui::Checkbox( "visualise##mvhsviz", &GET_VARIABLE( g_variables.m_mv_head_surf_visualise, bool ) );
-							ImGui::Checkbox( "lines##mvhslines", &GET_VARIABLE( g_variables.m_mv_head_surf_lines, bool ) );
-							ImGui::Checkbox( "simple visuals##mvhssimple", &GET_VARIABLE( g_variables.m_mv_head_surf_simple, bool ) );
-							if ( GET_VARIABLE( g_variables.m_mv_head_surf_lines, bool ) )
-								ImGui::SliderInt( "render distance##mvhsdist", &GET_VARIABLE( g_variables.m_mv_head_surf_distance, int ), 100, 2000, "%d u", ImGuiSliderFlags_AlwaysClamp );
-						}
-						wall_surf_common_controls( "mvhs", g_variables.m_mv_head_surf_duck_pose, g_variables.m_mv_head_surf_accel,
-						                           g_variables.m_mv_head_surf_assist, g_variables.m_mv_head_surf_assist_fov,
-						                           g_variables.m_mv_head_surf_assist_ticks, g_variables.m_mv_head_surf_visualise,
-						                           g_variables.m_mv_head_surf_sound, g_variables.m_mv_head_surf_sound_file,
-						                           g_variables.m_mv_head_surf_sound_volume, unified );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "leg surf", &GET_VARIABLE( g_variables.m_mv_leg_surf, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_leg_surf, bool ) ) {
-				ImGui::OptionPopup( "leg surf settings", [ & ]( ) {
-					ImGui::Label( "leg surf keybind" );
-					ImGui::Keybind( "leg surf key", &GET_VARIABLE( g_variables.m_mv_leg_surf_key, key_bind_t ) );
-					wall_surf_common_controls( "mvls", g_variables.m_mv_leg_surf_duck_pose, g_variables.m_mv_leg_surf_accel,
-						                       g_variables.m_mv_leg_surf_assist, g_variables.m_mv_leg_surf_assist_fov,
-						                       g_variables.m_mv_leg_surf_assist_ticks, g_variables.m_mv_leg_surf_visualise,
-						                       g_variables.m_mv_leg_surf_sound, g_variables.m_mv_leg_surf_sound_file,
-						                       g_variables.m_mv_leg_surf_sound_volume, true );
+						ImGui::Checkbox( "reverse & brake##mvhsbrake", &GET_VARIABLE( g_variables.m_mv_head_surf_reverse_brake, bool ) );
+						ImGui::Checkbox( "advanced##mvhsadv", &GET_VARIABLE( g_variables.m_mv_head_surf_advanced, bool ) );
+						if ( GET_VARIABLE( g_variables.m_mv_head_surf_advanced, bool ) )
+							ImGui::SliderFloat( "cpu allowance##mvhsadvms", &GET_VARIABLE( g_variables.m_mv_head_surf_advanced_ms, float ), 1.f, 50.f, "%.1f ms" );
+						ImGui::Checkbox( "visualise##mvhsviz", &GET_VARIABLE( g_variables.m_mv_head_surf_visualise, bool ) );
+						ImGui::Checkbox( "lines##mvhslines", &GET_VARIABLE( g_variables.m_mv_head_surf_lines, bool ) );
+						ImGui::Checkbox( "simple visuals##mvhssimple", &GET_VARIABLE( g_variables.m_mv_head_surf_simple, bool ) );
+						if ( GET_VARIABLE( g_variables.m_mv_head_surf_lines, bool ) )
+							ImGui::SliderInt( "render distance##mvhsdist", &GET_VARIABLE( g_variables.m_mv_head_surf_distance, int ), 100, 2000, "%d u",
+							                  ImGuiSliderFlags_AlwaysClamp );
+						ImGui::Combo( "detection sound##hssound", &GET_VARIABLE( g_variables.m_mv_head_surf_sound, int ),
+						              "none\0arena switch\0button\0money\0beep\0custom\0" );
+						if ( GET_VARIABLE( g_variables.m_mv_head_surf_sound, int ) == 5 )
+							sound_file_combo( "sound file##hssndpath", GET_VARIABLE( g_variables.m_mv_head_surf_sound_file, std::string ) );
+						if ( GET_VARIABLE( g_variables.m_mv_head_surf_sound, int ) > 0 )
+							ImGui::SliderFloat( "sound volume##hssndvol", &GET_VARIABLE( g_variables.m_mv_head_surf_sound_volume, float ), 0.f, 2.f, "%.2f" );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
@@ -468,8 +439,7 @@ void n_menu::impl_t::tab_movement( )
 					[ & ]( ) {
 						ImGui::Label( "texture bug keybind" );
 						ImGui::Keybind( "texture bug key", &GET_VARIABLE( g_variables.m_mv_texture_bug_key, key_bind_t ) );
-						ImGui::SliderFloat( "search ms##mvtbms", &GET_VARIABLE( g_variables.m_mv_texture_bug_search_ms, float ), 0.5f, 50.f, "%.1f ms" );
-						ImGui::Checkbox( "auto crouch##mvtbcrouch", &GET_VARIABLE( g_variables.m_mv_texture_bug_auto_crouch, bool ) );
+						leg_surf_knobs( "mvtbleg" );
 						ImGui::Combo( "detection sound##tbsound", &GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ),
 						              "none\0arena switch\0button\0money\0beep\0custom\0" );
 						if ( GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ) == 5 )
@@ -1100,7 +1070,7 @@ void n_menu::impl_t::tab_movement( )
 					"detection settings",
 					[ & ]( ) {
 						ImGui::MultiCombo( "detections", GET_VARIABLE( g_variables.m_detection_types, std::vector< bool > ),
-					                       { "edgebug", "texturebug", "airstuck", "pixelsurf", "wallclimb", "edgesurf", "headsurf", "risebug", "legsurf" },
+					                       { "edgebug", "texturebug", "airstuck", "pixelsurf", "wallclimb", "edgesurf", "headsurf", "risebug" },
 					                       GET_VARIABLE( g_variables.m_detection_types, std::vector< bool > ).size( ) );
 						ImGui::Checkbox( "stack edgebugs##detstack", &GET_VARIABLE( g_variables.m_detection_stack_eb, bool ) );
 
@@ -1170,6 +1140,12 @@ void n_menu::impl_t::tab_movement( )
 			}
 			ImGui::Checkbox( "original playback viewangles", &GET_VARIABLE( g_variables.m_movement_rec_lockva, bool ) );
 			ImGui::Combo( "playback yaw", &GET_VARIABLE( g_variables.m_movement_rec_yaw, int ), "original\0left\0right\0backwards\0spinning\0" );
+			if ( GET_VARIABLE( g_variables.m_movement_rec_yaw, int ) != 0 ) {
+				ImGui::Label( "fake viewangle" );
+				ImGui::Keybind( "recorder fake view key", &GET_VARIABLE( g_variables.m_movement_rec_keyfakeview, key_bind_t ) );
+				ImGui::SliderFloat( "fake view blend##recorder", &GET_VARIABLE( g_variables.m_movement_rec_fake_blend, float ), 0.f, 1.f,
+				                    GET_VARIABLE( g_variables.m_movement_rec_fake_blend, float ) > 0.01f ? "%.2f s" : "off" );
+			}
 			if ( GET_VARIABLE( g_variables.m_movement_rec_yaw, int ) == 4 )
 				ImGui::SliderFloat( "spin speed##recorder", &GET_VARIABLE( g_variables.m_movement_rec_spin_speed, float ), -1800.f, 1800.f, "%.0f deg/s" );
 			ImGui::SliderFloat( "smooth start##recorder", &GET_VARIABLE( g_variables.m_movement_rec_smooth_start, float ), 0.f, 3.f,
@@ -1178,6 +1154,7 @@ void n_menu::impl_t::tab_movement( )
 			                    GET_VARIABLE( g_variables.m_movement_rec_smooth_end, float ) > 0.01f ? "%.2f s" : "off" );
 			ImGui::Checkbox( "lock while aiming to position", &GET_VARIABLE( g_variables.m_movement_rec_lockgoingtostart, bool ) );
 			ImGui::Checkbox( "stop playback on movement", &GET_VARIABLE( g_variables.m_movement_rec_stop_on_move, bool ) );
+			ImGui::Checkbox( "record after interrupt", &GET_VARIABLE( g_variables.m_movement_rec_take_over_rec, bool ) );
 			ImGui::Checkbox( "force same weapons", &GET_VARIABLE( g_variables.m_movement_rec_force_weapon, bool ) );
 
 			/* press actions: a style ( always on / toggle ) would fire them on every menu close */

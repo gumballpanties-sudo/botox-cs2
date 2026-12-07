@@ -271,10 +271,12 @@ namespace MovementInternal
 	bool EdgeAssistMoves(uint32_t command);
 	void DrawEdgeBug();
 
-	// ---- defined in pixelsurf\pixelsurf.cpp ----
+	// ---- defined in pixelsurf\pixelsurf.cpp (the ps / tb binds on the leg surf engine) ----
 
 	void PixelSurfRide(CUserCmd* pCommand, const PreState& pre);
 	bool WritePixelSurfRide(CUserCmd* pCommand);
+	extern uint32_t LegSurfRanCommand; // the engine already searched this cmd (ps slot): the tb slot does not again
+	bool LegSurfBindRun(CUserCmd* pCommand, const PreState& pre, bool leg, bool bounce); // true: the engine owns the cmd
 
 	// ---- defined in texturebug\ ----
 

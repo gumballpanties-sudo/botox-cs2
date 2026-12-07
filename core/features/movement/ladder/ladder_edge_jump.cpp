@@ -103,13 +103,19 @@ namespace MovementInternal
 		if (!TrialTick(pCommand, start, after) || start.MoveType != MOVETYPE_LADDER || after.MoveType == MOVETYPE_LADDER)
 			return false;
 
-		// ponytail: "over the top" = still climbing and not moving off the face; a rising exit off a ladder's side counts too
-		// (it then gets the landing jump, not the ladder push)
+		// "over the top" = still climbing, not moving off the face, and your keys land you at feet height or above within 24 ticks.
+		// A side end or a ladder ending in the air lands lower or never: that one gets the ladder push below
 		const Vector3D normal = LadderNormal();
-		if (after.Velocity.z > 1.f && after.Velocity.x * normal.x + after.Velocity.y * normal.y < 1.f)
+		bool landed = false;
+		float landZ = 0.f;
+		const bool rising = after.Velocity.z > 1.f && after.Velocity.x * normal.x + after.Velocity.y * normal.y < 1.f;
+		const bool duck = (pre.Buttons & IN_DUCK) != 0;
+		const bool fell = rising && TrialFall(pCommand, duck, duck, TOP_WAIT, landed, landZ);
+		if (rising && (!fell || (landed && landZ > pre.Origin.z - 8.f)))
 		{
+			// climb speed alone passes TrialJumpAt (vz > 50): the jump has to add to the no-jump tick
 			TrialPlayer jumped;
-			if (TrialJumpAt(pCommand, 0.f, jumped))
+			if (TrialJumpAt(pCommand, 0.f, jumped) && jumped.Velocity.z > after.Velocity.z + 50.f)
 			{
 				tap(0.f);
 				MESSAGE_INFO("[ladder] edge jump: cmd %u over the top, the ladder ends in this tick on ground: jump at 0, keys kept (vz after %.1f)", command, jumped.Velocity.z);
@@ -117,10 +123,13 @@ namespace MovementInternal
 			}
 
 			topCommand = command;
-			MESSAGE_INFO("[ladder] edge jump: cmd %u climbs over the top (vz after %.1f, normal %.2f %.2f): keys kept, jump at the landing on it", command,
-				after.Velocity.z, normal.x, normal.y);
+			MESSAGE_INFO("[ladder] edge jump: cmd %u climbs over the top (vz after %.1f, normal %.2f %.2f, lands z %.1f from %.1f%s): keys kept, jump at the landing on it", command,
+				after.Velocity.z, normal.x, normal.y, landZ, pre.Origin.z, fell ? "" : ", no fall trial");
 			return false;
 		}
+		if (rising)
+			MESSAGE_INFO("[ladder] edge jump: cmd %u leaves a side / open end climbing (vz after %.1f, %s z %.1f from %.1f): ladder push now", command,
+				after.Velocity.z, landed ? "lands at" : "no landing in 24 ticks,", landZ, pre.Origin.z);
 
 		// the cmd as it goes out (no move keys) with the jump at 0 has to take you off as well
 		const uint64_t keys = pCommand->ButtonState.Value & MOVE_KEYS;

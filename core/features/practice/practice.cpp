@@ -486,17 +486,17 @@ bool n_practice::key_down( const int vk )
 	return vk > 0 && vk < 256 && ( GetAsyncKeyState( vk ) & 0x8000 ) != 0;
 }
 
-bool n_practice::bind_active( const key_bind_t& bind )
+static bool bind_live( const key_bind_t& bind )
 {
-	const bool blocked = keys_blocked( );
+	const bool blocked = n_practice::keys_blocked( );
 	switch ( bind.m_key_style ) {
 	case 0: return !g_menu.m_opened;
-	case 1: return key_down( bind.m_key ) && !blocked;
+	case 1: return n_practice::key_down( bind.m_key ) && !blocked;
 	case 2: {
 		/* ponytail: polled edge, a press + release between two calls is missed */
 		static std::unordered_map< const key_bind_t*, std::pair< bool, bool > > s_state;
 		auto& [ was_down, on ] = s_state[ &bind ];
-		const bool is_down     = key_down( bind.m_key ) && !blocked;
+		const bool is_down     = n_practice::key_down( bind.m_key ) && !blocked;
 		if ( was_down && !is_down && !blocked )
 			on = !on;
 		was_down = is_down;
@@ -505,6 +505,22 @@ bool n_practice::bind_active( const key_bind_t& bind )
 	default: return false;
 	}
 }
+
+/* csgo check_input: always asked live ( a toggle counts its releases in there, skipping it under a replay would lose flips ) */
+static bool replay_bind( const bool live, const int key, const int style )
+{
+	if ( !n_practice::rec_in_feat_scope( ) )
+		return live;
+	const int play = n_practice::rec_bind_play( key, style );
+	const bool on  = play >= 0 ? play != 0 : live;
+	if ( on )
+		n_practice::rec_bind_note( key, style );
+	return on;
+}
+
+bool n_practice::bind_active( const key_bind_t& bind ) { return replay_bind( bind_live( bind ), bind.m_key, bind.m_key_style ); }
+
+bool n_practice::hold_active( const int vk ) { return replay_bind( key_down( vk ) && !keys_blocked( ), vk, 1 ); }
 
 bool n_practice::edge_t::pressed( const key_bind_t& bind )
 {

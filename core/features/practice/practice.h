@@ -35,8 +35,11 @@ namespace n_practice
 	float now( );
 	bool keys_blocked( );
 	bool key_down( int vk );
-	/* botox check_input semantics: 0 always ( off while the menu is open ), 1 hold, 2 toggle on release */
+	/* botox check_input semantics: 0 always ( off while the menu is open ), 1 hold, 2 toggle on release.
+	   inside rec_feat_scope_t a playing route answers ( live replay ), else the keyboard; an active bind is noted for the recording */
 	bool bind_active( const key_bind_t& bind );
+	/* a bare key held as a hold bind ( same replay / note path ) */
+	bool hold_active( int vk );
 
 	struct edge_t {
 		bool m_was = false;
@@ -68,6 +71,19 @@ namespace n_practice
 	unsigned int accent_u32( float alpha = 1.f );
 
 	/* ---- recorder.cpp ---- */
+	/* movement feature section of create_move: bind_active inside = a feature bind ( noted / answered by the route ) */
+	struct rec_feat_scope_t {
+		rec_feat_scope_t( );
+		~rec_feat_scope_t( );
+		rec_feat_scope_t( const rec_feat_scope_t& )            = delete;
+		rec_feat_scope_t& operator=( const rec_feat_scope_t& ) = delete;
+	};
+	bool rec_in_feat_scope( );
+	/* -1 = ask the keyboard, 0 off, 1 on */
+	int rec_bind_play( int key, int style );
+	void rec_bind_note( int key, int style );
+	/* create_move before every feature ( and lua ) */
+	void rec_begin_cmd( CUserCmd* cmd );
 	void rec_create_move( CUserCmd* cmd );
 	void rec_frame_stage( );
 	void rec_paint( );

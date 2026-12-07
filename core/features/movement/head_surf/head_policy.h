@@ -12,6 +12,16 @@ inline double hold_target(int i)
     const int j=((i%9)+9)%9;
     return HOLD_CEIL-k[j%3]*(1.-cut[j/3]/64.)*.0195/64.;
 }
+// Lip approach without a catch: gap kept up to the ceiling, else aimed at hold_target(0). Live 12-07: catches at 0.0271 held
+// 3 in a row, 0.0292 every other command, 0.0310 once (old keep 0.0285, aim 0.0276).
+inline bool approach_keeps(double gap){return gap<=HOLD_CEIL;}
+inline double approach_room(double gap){return gap-hold_target(0);}
+// Lip catch score: a drop costs, an end inside the hold band (to 7/256) wins, past it loses to any in-band catch.
+inline double lip_score(double dz,double gap)
+{
+    const double band=gap>.002&&gap<=HOLD_CEIL?3.:gap>HOLD_CEIL?-1.5:0.;
+    return (std::max)(dz,0.)*-60.+(std::max)(-dz,0.)*-4.+2.+band;
+}
 // A tick cut at `at`/64: what its first piece falls. z moves on the 1/64 grid (sv_jump_precision_enable), the rounding's rest
 // (m_flAccumulatedJumpError) goes on into the second piece. A catch keeps z, so the fall of the first piece is the height lost.
 inline double cut_fall(double vz,double gravity,int at,double remainder,double* rest=nullptr)

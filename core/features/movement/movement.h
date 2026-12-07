@@ -23,7 +23,7 @@ public:
 	static void Paint();
 
 	// detection sounds (combo: none / 4 wavs / custom in C:\botox-cs2\sounds), shared/trick_sound.cpp
-	enum TrickSound { trick_sound_eb, trick_sound_ps, trick_sound_tb, trick_sound_hit, trick_sound_hs, trick_sound_es, trick_sound_ls, trick_sound_max };
+	enum TrickSound { trick_sound_eb, trick_sound_ps, trick_sound_tb, trick_sound_hit, trick_sound_hs, trick_sound_es, trick_sound_max };
 
 	// any game / event thread: only queues, a worker loads / plays (no file io here); hit sound has its own voice
 	static void PlayTrickSound(int trick);

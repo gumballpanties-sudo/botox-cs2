@@ -5,6 +5,7 @@
 #include "../air_stuck/air_stuck.h"
 #include "../air_stuck/air_log.h"
 #include "edge_surf.h"
+#include "../leg_surf/leg_surf.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -408,19 +409,25 @@ bool replay(CUserCmd* cmd)
 
 namespace MovementInternal
 {
-	void TextureBug(CUserCmd* pCommand, const PreState&)
+	void TextureBug(CUserCmd* pCommand, const PreState& pre)
 	{
 		namespace tb = movement::texturebug;
 		TextureBugActive = false;
 
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
 		CCSPlayerController* pController = Globals::LocalPlayerController;
-		// One texturebug::run for both binds, AirStuck's options when its bind is on
+		// the tb bind = the leg surf engine (leg + bounce); the old texturebug only for the air stuck bind
 		const bool texture_active = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive();
 		const bool airstuck_active = AirStuckVars::Enabled && AirStuckVars::Key.IsActive();
 		if (AirStuckVars::Enabled)
 			AirStuckCore::scan_air_stuck_lips(pCommand);
-		if (!(texture_active || airstuck_active) || !pCommand || !pCommand->CSGOUserCmd.BaseUserCmd || !pPawn || !pController || !pPawn->IsEntityAlive())
+		if (pCommand && !airstuck_active && LegSurfRanCommand != pCommand->CommandNumber)
+		{
+			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, texture_active);
+			if (LegSurfHitCommand + 1 == pCommand->CommandNumber)
+				TextureBugHitAt = GetTickCount64();
+		}
+		if (!airstuck_active || !pCommand || !pCommand->CSGOUserCmd.BaseUserCmd || !pPawn || !pController || !pPawn->IsEntityAlive())
 		{
 			tb::air_end("airstuck bind released");
 			tb::reset();
@@ -443,19 +450,11 @@ namespace MovementInternal
 		}
 
 		tb::Options o;
-		o.search_ms = std::isfinite(TextureBugVars::SearchMs) ? std::clamp(TextureBugVars::SearchMs, 0.5f, 50.f) : 7.9f;
-		o.auto_crouch = TextureBugVars::AutoCrouch;
-		o.diagnostics = TextureBugVars::Diagnostics;
-		if (airstuck_active)
-		{
-			// AirStuck options
-			o = tb::Options{};
-			o.stationary = true;
-			o.silent = AirStuckVars::Silent;
-			o.auto_crouch = false;
-			o.hit_notification = AirStuckVars::HitNotification;
-			o.search_ms = std::isfinite(AirStuckVars::SearchMs) ? std::clamp(AirStuckVars::SearchMs, 0.5f, 50.f) : 7.9f;
-		}
+		o.stationary = true;
+		o.silent = AirStuckVars::Silent;
+		o.auto_crouch = false;
+		o.hit_notification = AirStuckVars::HitNotification;
+		o.search_ms = std::isfinite(AirStuckVars::SearchMs) ? std::clamp(AirStuckVars::SearchMs, 0.5f, 50.f) : 7.9f;
 
 		const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
 		const unsigned actor = static_cast<unsigned>(pawn ^ (pawn >> 32));
@@ -470,6 +469,8 @@ namespace MovementInternal
 	{
 		if (!TextureBugActive || !pCommand || !(Variables::Misc::TextureBug || AirStuckVars::Enabled))
 			return false;
+		if (LegSurfWrite(pCommand))
+			return true;
 
 		if (!movement::texturebug::replay(pCommand))
 			return false;

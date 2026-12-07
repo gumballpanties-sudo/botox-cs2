@@ -37,6 +37,9 @@ namespace MovementInternal
 		float JumpPressFrac = 0.f;
 		int TickBase = 0;          // the controller's m_nTickBase
 		float DuckAmount = 0.f;    // m_flDuckAmount
+		bool HasOrigin = false;    // scene node origin read
+		Vector3D Origin;
+		float LadderJumpTime = 0.f; // m_ignoreLadderJumpTime
 	};
 	// the player at the start of pCommand's tick and after one tick of it, run through the game's movement
 	bool TrialTick(CUserCmd* pCommand, TrialPlayer& start, TrialPlayer& after);
@@ -76,6 +79,11 @@ namespace MovementInternal
 	// on a ladder the cmd after a glide (caught anyway): jump off, keys out. true = it has the cmd
 	bool LadderGlideOff(CUserCmd* pCommand, const PreState& pre);
 	extern uint32_t GlideCommand;
+	Vector3D LadderNormal();
+	// Instant Descent: on a ladder, holding the key that climbs down. true = it has the cmd (RunLast writes it)
+	bool InstantDescent(CUserCmd* pCommand, const PreState& pre);
+	bool WriteInstantDescent(CUserCmd* pCommand);
+	extern uint32_t DescentCommand;
 
 	// ---- strafe\ ----
 

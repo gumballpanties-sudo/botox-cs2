@@ -348,9 +348,8 @@ namespace MovementInternal
 			(Variables::Misc::JumpBug && Variables::Misc::JumpBugKey.IsActive()) || Variables::Misc::EdgeBug || Variables::Misc::EdgeSkip ||
 			(Variables::Misc::RiseBug && Variables::Misc::RiseBugKey.IsActive()) ||
 			(Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive()) || (Variables::Misc::PixelSurf && Variables::Misc::PixelSurfKey.IsActive()) ||
-			(Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive()) || (Variables::Misc::LegSurf && Variables::Misc::LegSurfKey.IsActive()) ||
-			(Variables::Misc::NoLand && Variables::Misc::NoLandKey.IsActive()) || AnyFeatureWanted() || VelocityWanted() ||
-			(AirStuckVars::Enabled && AirStuckVars::Key.IsActive()) || FiremanVars::Enabled || MoriAs::Enabled || MoriFr::Enabled;
+			(Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive()) || AnyFeatureWanted() ||
+			(AirStuckVars::Enabled && AirStuckVars::Key.IsActive()) || FiremanVars::Enabled;
 	}
 
 	void ReplayRecord(CUserCmd* pCommand)

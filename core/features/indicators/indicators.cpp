@@ -23,6 +23,9 @@ namespace MovementInternal
 {
 	extern bool JumpBugActive, EdgeBugActive, PixelSurfActive, HeadSurfActive, TextureBugActive, EdgeSkipActive;
 	extern int EdgeSkipFired;
+	extern bool LegSurfActive;
+	extern std::uint32_t LegSurfHitCommand;
+	extern int LegSurfHitType;
 	extern std::uint32_t BhopPressCommand, EdgeBugSoundCommand, EdgeSkipSoundCommand;
 }
 
@@ -330,6 +333,8 @@ namespace
 		int m_fired_eb = 0, m_fired_ps = 0, m_fired_jb = 0, m_fired_tb = 0, m_fired_as = 0, m_fired_wc = 0, m_fired_fr = 0;
 		bool m_eb_plan = false, m_ps_plan = false, m_jb_plan = false, m_hs_plan = false, m_es_plan = false;
 		int m_surf_tick = -1000, m_eb_plan_tick = -1000; /* last cmd hs / ps / tb, eb owned the move */
+		int m_ls_ps_tick = -1000, m_ls_tb_tick = -1000; /* last cmd the leg surf engine owned for the ps / tb bind */
+		std::uint32_t m_ls_hit_seen = 0;
 		surf_sound_t m_ps_sound{ }, m_tb_sound{ };
 
 		int m_units_trick_tick = INT_MIN;
@@ -338,6 +343,10 @@ namespace
 		int m_units_air_tick = 0, m_units_land_tick = 0;
 		float m_units_res = 0.f, m_units_res_vert = 0.f;
 		float m_units = 0.f, m_units_vert = 0.f, m_units_time = -1.f;
+
+		unsigned m_takeoff_seq     = 0;
+		int m_takeoff_velocity     = 0;
+		float m_takeoff_stamina    = 0.f;
 
 		std::uint64_t m_buttons = 0;
 		int m_mouse_dx          = 0;
@@ -411,7 +420,43 @@ namespace
 		return false;
 	}
 
-	void units_track( det_t& d, const int tick, const bool ground, const bool was_ground, const std::uint8_t move_type, const Vector3D& origin )
+	/* bhop lands + jumps in one tick: ground never seen, so in-air jump impulse counts too */
+	constexpr bool took_off( const bool on_ground, const bool last_on_ground, const float vz, const float last_vz )
+	{
+		return !on_ground && ( last_on_ground || ( vz > 200.f && vz - last_vz > 200.f ) );
+	}
+	static_assert( took_off( false, true, 0.f, 0.f ) );
+	static_assert( took_off( false, false, 290.f, -300.f ) );
+	static_assert( !took_off( false, false, 280.f, 286.f ) );
+	static_assert( !took_off( true, false, 290.f, -300.f ) );
+	static_assert( !took_off( false, false, -50.f, -300.f ) );
+
+	/* landing point inside a land + jump tick, as tick fraction: fall then rise under gravity, solve dz for the split */
+	constexpr float hop_land_frac( const float dz, const float vz0, const float vz1, const float g_dt, const float dt )
+	{
+		const float den = vz1 - vz0 + g_dt;
+		if ( den <= 0.f )
+			return 1.f;
+		const float after = ( dz / dt - vz0 + 0.5f * g_dt ) / den;
+		return 1.f - ( after < 0.f ? 0.f : after > 1.f ? 1.f : after );
+	}
+	/* land at half tick: vz -300, gravity 800, jump 300 -> z -0.048828, vz 293.75 */
+	static_assert( hop_land_frac( -0.048828f, -300.f, 293.75f, 12.5f, 1.f / 64.f ) > 0.49f &&
+	               hop_land_frac( -0.048828f, -300.f, 293.75f, 12.5f, 1.f / 64.f ) < 0.51f );
+	static_assert( hop_land_frac( 0.f, 0.f, -12.5f, 12.5f, 1.f / 64.f ) == 1.f );
+
+	void units_land( det_t& d, const int tick, const Vector3D& at )
+	{
+		d.m_units_active    = false;
+		const float dx      = at.x - d.m_units_start.x, dy = at.y - d.m_units_start.y;
+		d.m_units_res       = std::sqrt( dx * dx + dy * dy ) + 32.f;
+		d.m_units_res_vert  = at.z - d.m_units_start.z;
+		d.m_units_land_tick = tick;
+		d.m_units_pending   = d.m_units_trick_tick < d.m_units_air_tick;
+	}
+
+	void units_track( det_t& d, const int tick, const bool ground, const bool was_ground, const bool hop, const std::uint8_t move_type, const Vector3D& origin,
+	                  const Vector3D& hop_land )
 	{
 		constexpr int k_confirm = 2;
 		if ( d.m_units_trick_tick > tick || d.m_units_land_tick > tick ) {
@@ -437,22 +482,17 @@ namespace
 		}
 
 		if ( !ground ) {
-			if ( was_ground || !d.m_units_active ) {
-				d.m_units_start    = was_ground ? d.m_prev_origin : origin;
+			if ( hop && d.m_units_active )
+				units_land( d, tick, hop_land );
+			if ( was_ground || hop || !d.m_units_active ) {
+				d.m_units_start    = was_ground ? d.m_prev_origin : hop ? hop_land : origin;
 				d.m_units_air_tick = d.m_units_land_tick ? std::max( tick, d.m_units_land_tick + k_confirm + 1 ) : tick;
 			}
 			d.m_units_active = true;
 			return;
 		}
-		if ( !d.m_units_active )
-			return;
-
-		d.m_units_active   = false;
-		const float dx     = origin.x - d.m_units_start.x, dy = origin.y - d.m_units_start.y;
-		d.m_units_res      = std::sqrt( dx * dx + dy * dy ) + 32.f;
-		d.m_units_res_vert = origin.z - d.m_units_start.z;
-		d.m_units_land_tick = tick;
-		d.m_units_pending   = d.m_units_trick_tick < d.m_units_air_tick;
+		if ( d.m_units_active )
+			units_land( d, tick, origin );
 	}
 
 	/* detections fire when a trick was PERFORMED: off cmd STARTs, never a plan */
@@ -559,7 +599,17 @@ namespace
 			return f;
 		};
 
-		const bool tb_phys = tb_face && prev_ok && d.m_prev_vz < 0.f;
+		/* leg surf engine: the bind that owned the ride names it (its holds look like a ps either way), a kept bounce counts once */
+		const bool ls_ps   = tick - d.m_ls_ps_tick <= 2;
+		const bool ls_tb   = tick - d.m_ls_tb_tick <= 2;
+		const std::uint32_t ls_hit_cmd = MovementInternal::LegSurfHitCommand;
+		const bool ls_hit  = ls_hit_cmd != d.m_ls_hit_seen && tick - static_cast< int >( ls_hit_cmd ) <= 3;
+		if ( ls_hit )
+			d.m_ls_hit_seen = ls_hit_cmd;
+		const bool ls_bounce = ls_hit && MovementInternal::LegSurfHitType == 4;
+		const bool tb_like = ( tb_face && !ls_ps ) || ( pinned && ls_tb );
+
+		const bool tb_phys = ( tb_like && prev_ok && d.m_prev_vz < 0.f ) || ( ls_bounce && ls_tb );
 		if ( fresh( tb_phys, d.m_tb_off ) ) {
 			d.m_fired_tb++;
 			print_detection( detect_tb, "texturebugged", pick_prefix( ) );
@@ -575,7 +625,7 @@ namespace
 				MESSAGE_INFO( "[mvfx] as vz=%.3f tick=%d", vz, tick );
 		}
 
-		const bool ps_phys = pinned && prev_pinned && speed > 0.f && !as_phys && !tb_face;
+		const bool ps_phys = ( pinned && prev_pinned && speed > 0.f && !as_phys && !tb_like ) || ( ls_bounce && ls_ps && !ls_tb );
 		if ( ps_phys )
 			d.m_units_trick_tick = tick;
 		if ( fresh( ps_phys, d.m_ps_off ) ) {
@@ -601,14 +651,31 @@ namespace
 			d.m_fired_fr++;
 
 		d.m_ps_now     = ps_phys;
-		d.m_tb_now     = tb_face;
+		d.m_tb_now     = tb_like;
 		d.m_as_now     = as_phys;
 		d.m_ladder_now = move == MOVETYPE_LADDER;
 
 		surf_sound( d.m_ps_sound, ps_phys, origin, Movement::trick_sound_ps );
 		surf_sound( d.m_tb_sound, tb_phys, origin, Movement::trick_sound_tb );
 
-		units_track( d, tick, ground, d.m_have && d.m_prev_ground, move, origin );
+		const bool took = d.m_have && d.m_prev_cmd + 1 == static_cast< std::uint32_t >( tick ) && move == MOVETYPE_WALK &&
+		                  took_off( ground, d.m_prev_ground, vz, d.m_prev_vz );
+		const bool hop  = took && !d.m_prev_ground;
+		Vector3D hop_land = origin;
+		if ( hop ) {
+			const Vector3D& p = d.m_prev_origin;
+			const float f     = hop_land_frac( origin.z - p.z, d.m_prev_vz, vz, 2.f * g, TICK_INTERVAL );
+			const float t     = f * TICK_INTERVAL;
+			hop_land          = Vector3D( p.x + ( origin.x - p.x ) * f, p.y + ( origin.y - p.y ) * f, p.z + d.m_prev_vz * t - g / TICK_INTERVAL * t * t );
+		}
+		if ( took ) {
+			d.m_takeoff_velocity = static_cast< int >( std::round( speed ) );
+			d.m_takeoff_stamina  = stamina_of( pawn );
+			++d.m_takeoff_seq;
+			n_indicators::dbg( "[spd] cmd take off v=%d hop=%d tick=%d", d.m_takeoff_velocity, hop ? 1 : 0, tick );
+		}
+
+		units_track( d, tick, ground, d.m_have && d.m_prev_ground, hop, move, origin, hop_land );
 
 		d.m_have        = true;
 		d.m_prev_cmd    = static_cast< std::uint32_t >( tick );
@@ -631,19 +698,9 @@ namespace
 		float m_take_off_until   = 0.f;
 		float m_last_vz          = 0.f;
 		unsigned m_seq           = 0;
+		unsigned m_cmd_seen      = 0;
 	};
 	speed_track_t s_speed{ };
-
-	/* bhop lands + jumps in one tick: paint never sees ground, so in-air jump impulse counts too */
-	constexpr bool took_off( const bool on_ground, const bool last_on_ground, const float vz, const float last_vz )
-	{
-		return !on_ground && ( last_on_ground || ( vz > 200.f && vz - last_vz > 200.f ) );
-	}
-	static_assert( took_off( false, true, 0.f, 0.f ) );
-	static_assert( took_off( false, false, 290.f, -300.f ) );
-	static_assert( !took_off( false, false, 280.f, 286.f ) );
-	static_assert( !took_off( true, false, 290.f, -300.f ) );
-	static_assert( !took_off( false, false, -50.f, -300.f ) );
 }
 
 float n_indicators::real_now( )
@@ -721,12 +778,17 @@ void f_indicators::on_paint( )
 	snap.m_velocity_modifier = velocity_modifier_of( pawn );
 
 	speed_track_t& s = s_speed;
-	if ( took_off( snap.m_on_ground, s.m_last_on_ground, velocity.z, s.m_last_vz ) ) {
-		s.m_take_off_velocity = snap.m_velocity;
-		s.m_take_off_stamina  = snap.m_stamina;
+	const det_t& d   = s_det;
+	/* paint misses most land + jump in one tick bhops (log 12-07: 47/155), cmd starts see all; paint only without cmds ( demo ) */
+	const bool cmd_live = d.m_cmd_time >= 0.f && now - d.m_cmd_time < 0.5f;
+	const bool off      = cmd_live ? d.m_takeoff_seq > s.m_cmd_seen : took_off( snap.m_on_ground, s.m_last_on_ground, velocity.z, s.m_last_vz );
+	s.m_cmd_seen        = d.m_takeoff_seq;
+	if ( off ) {
+		s.m_take_off_velocity = cmd_live ? d.m_takeoff_velocity : snap.m_velocity;
+		s.m_take_off_stamina  = cmd_live ? d.m_takeoff_stamina : snap.m_stamina;
 		s.m_take_off_until    = now + 2.f;
 		++s.m_seq;
-		n_indicators::dbg( "[spd] take off v=%d st=%.1f", snap.m_velocity, snap.m_stamina );
+		n_indicators::dbg( "[spd] take off v=%d st=%.1f cmd=%d", s.m_take_off_velocity, s.m_take_off_stamina, cmd_live ? 1 : 0 );
 	}
 	snap.m_last_velocity     = s.m_last_velocity;
 	snap.m_take_off_velocity = s.m_take_off_velocity;
@@ -740,8 +802,7 @@ void f_indicators::on_paint( )
 	s.m_last_on_ground = snap.m_on_ground;
 	s.m_last_vz        = velocity.z;
 
-	const det_t& d  = s_det;
-	snap.m_has_cmd  = snap.m_alive && d.m_cmd_time >= 0.f && now - d.m_cmd_time < 0.5f;
+	snap.m_has_cmd  = snap.m_alive && cmd_live;
 	snap.m_buttons  = d.m_buttons;
 	snap.m_mouse_dx = d.m_mouse_dx;
 
@@ -834,6 +895,10 @@ void f_indicators::on_create_move( CUserCmd* cmd )
 		s_det.m_eb_plan_tick = static_cast< int >( cmd->CommandNumber );
 	if ( s_det.m_ps_plan || s_det.m_hs_plan || MovementInternal::TextureBugActive )
 		s_det.m_surf_tick = static_cast< int >( cmd->CommandNumber );
+	if ( MovementInternal::LegSurfActive && MovementInternal::PixelSurfActive )
+		s_det.m_ls_ps_tick = static_cast< int >( cmd->CommandNumber );
+	if ( MovementInternal::LegSurfActive && MovementInternal::TextureBugActive )
+		s_det.m_ls_tb_tick = static_cast< int >( cmd->CommandNumber );
 
 	run_detections( cmd, pawn );
 }

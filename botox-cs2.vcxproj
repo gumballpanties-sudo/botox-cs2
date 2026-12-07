@@ -159,10 +159,26 @@
     <ClCompile Include="core\features\movement\jump\long_mini_jump.cpp" />
     <ClCompile Include="core\features\movement\ladder\fast_ladder.cpp" />
     <ClCompile Include="core\features\movement\ladder\ladder_edge_jump.cpp" />
+    <ClCompile Include="core\features\movement\ladder\instant_descent.cpp" />
     <ClCompile Include="core\features\movement\ladder\ladder_glide.cpp" />
     <ClCompile Include="core\features\movement\ladder\ladder_regrab.cpp" />
+    <ClCompile Include="core\features\movement\leg_surf\accel.cpp" />
+    <ClCompile Include="core\features\movement\leg_surf\acquire.cpp" />
+    <ClCompile Include="core\features\movement\leg_surf\assist.cpp" />
+    <ClCompile Include="core\features\movement\leg_surf\bounce.cpp" />
+    <ClCompile Include="core\features\movement\leg_surf\candidates.cpp" />
+    <ClCompile Include="core\features\movement\leg_surf\commit.cpp" />
+    <ClCompile Include="core\features\movement\leg_surf\leg_surf.cpp" />
+    <ClCompile Include="core\features\movement\leg_surf\sim.cpp" />
+    <ClCompile Include="core\features\movement\leg_surf\solver.cpp" />
+    <ClCompile Include="core\features\movement\leg_surf\wish.cpp" />
+    <ClCompile Include="core\features\movement\leg_surf\world.cpp">
+      <ObjectFileName>$(IntDir)leg_surf_world.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\leg_surf\write.cpp" />
     <ClCompile Include="core\features\movement\movement.cpp" />
     <ClCompile Include="core\features\movement\pixelsurf\pixelsurf.cpp" />
+    <ClCompile Include="core\features\movement\pixelsurf\pixelsurf_classic.cpp" />
     <ClCompile Include="core\features\movement\risebug\risebug.cpp" />
     <ClCompile Include="core\features\movement\risebug\wall_edges.cpp" />
     <ClCompile Include="core\features\movement\shared\air_model.cpp" />
@@ -190,12 +206,6 @@
     <ClCompile Include="core\features\movement\texturebug\texturebug_entry.cpp" />
     <ClCompile Include="core\features\movement\texturebug\texturebug_host.cpp" />
     <ClCompile Include="core\features\movement\texturebug\texturebug_route.cpp" />
-    <ClCompile Include="core\features\movement\wall_surf.cpp" />
-    <ClCompile Include="core\features\movement\wall_rows.cpp" />
-    <ClCompile Include="core\features\movement\velocity_movement.cpp" />
-    <ClCompile Include="core\features\movement\solace_common.cpp" />
-    <ClCompile Include="core\features\movement\solace_plan.cpp" />
-    <ClCompile Include="core\features\movement\solace_vars.cpp" />
     <ClCompile Include="core\features\oldhuds\cod4.cpp" />
     <ClCompile Include="core\features\oldhuds\gta.cpp" />
     <ClCompile Include="core\features\oldhuds\oldhuds.cpp" />
@@ -398,6 +408,9 @@
     <ClInclude Include="core\features\movement\shared\trick_plan.h" />
     <ClInclude Include="core\features\movement\strafe\advanced_strafe.h" />
     <ClInclude Include="core\features\movement\strafe\strafe_common.h" />
+    <ClInclude Include="core\features\movement\leg_surf\knobs.h" />
+    <ClInclude Include="core\features\movement\leg_surf\leg_surf.h" />
+    <ClInclude Include="core\features\movement\leg_surf\leg_surf_internal.h" />
     <ClInclude Include="core\features\movement\texturebug\cut_seed.h" />
     <ClInclude Include="core\features\movement\texturebug\edge_surf.h" />
     <ClInclude Include="core\features\movement\texturebug\head_wallbug.h" />
@@ -405,12 +418,6 @@
     <ClInclude Include="core\features\movement\texturebug\rise_acquisition.h" />
     <ClInclude Include="core\features\movement\texturebug\texturebug.h" />
     <ClInclude Include="core\features\movement\texturebug\texturebug_host.h" />
-    <ClInclude Include="core\features\movement\wall_surf.h" />
-    <ClInclude Include="core\features\movement\wall_rows.h" />
-    <ClInclude Include="core\features\movement\velocity_movement.h" />
-    <ClInclude Include="core\features\movement\solace_common.h" />
-    <ClInclude Include="core\features\movement\solace_plan.h" />
-    <ClInclude Include="core\features\movement\solace_vars.h" />
     <ClInclude Include="core\features\oldhuds\air_wings_mesh.h" />
     <ClInclude Include="core\features\oldhuds\cod4_data.h" />
     <ClInclude Include="core\features\oldhuds\cod4_expr.h" />
