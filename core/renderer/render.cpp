@@ -1284,6 +1284,11 @@ float botox_dpi_window_scale( const ImGuiWindow* root )
 	return window_unscaled( root ) ? 1.f : g_render.m_dpi_scale;
 }
 
+ImVec2 botox_client_scale( )
+{
+	return g_render.m_client_scale;
+}
+
 /* true = dpi_scale_overlays grows this list's vertices by m_dpi_scale (scaled windows, panel blocks on bg / fg) */
 static bool list_dpi_scaled( const ImDrawList* list )
 {
@@ -1622,6 +1627,32 @@ static void dpi_scale_overlays( ImDrawData* draw_data, const ImVec2 screen )
 	draw_data->FramebufferScale = ImVec2( 1.f, 1.f );
 }
 
+static ImVec2 target_size( ID3D11DeviceContext* context, const ImVec2 fallback )
+{
+	ID3D11RenderTargetView* view = nullptr;
+	context->OMGetRenderTargets( 1, &view, nullptr );
+	if ( !view )
+		return fallback;
+
+	ID3D11Resource* resource = nullptr;
+	view->GetResource( &resource );
+	view->Release( );
+
+	ID3D11Texture2D* texture = nullptr;
+	if ( resource ) {
+		resource->QueryInterface( IID_PPV_ARGS( &texture ) );
+		resource->Release( );
+	}
+	if ( !texture )
+		return fallback;
+
+	D3D11_TEXTURE2D_DESC desc{ };
+	texture->GetDesc( &desc );
+	texture->Release( );
+
+	return desc.Width && desc.Height ? ImVec2( static_cast< float >( desc.Width ), static_cast< float >( desc.Height ) ) : fallback;
+}
+
 static void render_lists(const ImDrawData* source, ImVector< ImDrawList* >& lists, float fade, float slide = 0.f )
 {
 	if ( lists.empty( ) )
@@ -1764,8 +1795,21 @@ void n_render::impl_t::on_present( void* window, ID3D11Device* device, ID3D11Dev
 	ImGui_ImplDX11_NewFrame( );
 	ImGui_ImplWin32_NewFrame( );
 
-	ImGuiIO& io         = ImGui::GetIO( );
-	const ImVec2 screen = io.DisplaySize;
+	ImGuiIO& io = ImGui::GetIO( );
+
+	/* game res below the window ( fullscreen windowed, dxgi stretch ): draw in backbuffer px, mouse from client px */
+	const ImVec2 client = io.DisplaySize, screen = target_size( context, client );
+	this->m_client_scale = client.x > 0.f && client.y > 0.f ? ImVec2( screen.x / client.x, screen.y / client.y ) : ImVec2( 1.f, 1.f );
+	if ( ImGui::IsMousePosValid( &io.MousePos ) )
+		io.MousePos = ImVec2( io.MousePos.x * this->m_client_scale.x, io.MousePos.y * this->m_client_scale.y );
+	io.DisplaySize = screen;
+	{
+		static ImVec2 s_logged{ };
+		if ( s_logged.x != client.x || s_logged.y != client.y ) {
+			s_logged = client;
+			botox_dbg_log( "[render] window %.0fx%.0f, backbuffer %.0fx%.0f", client.x, client.y, screen.x, screen.y );
+		}
+	}
 
 	this->m_dpi_scale       = wanted_dpi_scale( );
 	this->m_dpi_panel_scale = GET_VARIABLE( g_variables.m_dpi_scale_panels, bool ) ? this->m_dpi_scale : 1.f;

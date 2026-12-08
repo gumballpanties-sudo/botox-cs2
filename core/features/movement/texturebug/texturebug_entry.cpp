@@ -409,6 +409,8 @@ bool replay(CUserCmd* cmd)
 
 namespace MovementInternal
 {
+	uint32_t TextureBugEngineCommand = 0;
+
 	void TextureBug(CUserCmd* pCommand, const PreState& pre)
 	{
 		namespace tb = movement::texturebug;
@@ -423,6 +425,8 @@ namespace MovementInternal
 		if (pCommand && LegSurfRanCommand != pCommand->CommandNumber && (texture_active || airstuck_active || !head_bind))
 		{
 			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, (texture_active || airstuck_active) && LegSurfHeadWanted);
+			if (TextureBugActive)
+				TextureBugEngineCommand = pCommand->CommandNumber;
 			if (LegSurfHitCommand + 1 == pCommand->CommandNumber && (!LegSurfLastHead || LegSurfHitType == 5))
 				TextureBugHitAt = GetTickCount64();
 		}

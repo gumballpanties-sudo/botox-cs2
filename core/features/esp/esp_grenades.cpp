@@ -22,6 +22,7 @@
 
 bool view_is_mirroring( );               // view.cpp
 void view_screen_size( float& w, float& h ); // view.cpp
+float view_overlay_x( float x );         // view.cpp
 
 /* grenade path ( held, pin pulled ), live trajectories ( he / molotov in flight ) and proximity warning: botox csgo grenade_path /
    grenade_live look, cs2 physics = velocity projectile.trajectory ( hull 2, gravity 0.4, elasticity 0.45, player pass-through ) */
@@ -367,7 +368,7 @@ namespace
 		y               = w < 0.f ? sh : sh * 0.5f - y * sh * 0.5f;
 		if ( view_is_mirroring( ) )
 			x = sw - x;
-		return ImVec2( std::clamp( x, 50.f, ( std::max )( 50.f, sw - 50.f ) ), std::clamp( y, 50.f, ( std::max )( 50.f, sh - 50.f ) ) );
+		return ImVec2( view_overlay_x( std::clamp( x, 50.f, ( std::max )( 50.f, sw - 50.f ) ) ), std::clamp( y, 50.f, ( std::max )( 50.f, sh - 50.f ) ) );
 	}
 
 	void push_polyline( std::vector< n_esp::esp_draw_cmd_t >& out, const Vector3D& first, const std::vector< Vector3D >& points, const std::size_t from,

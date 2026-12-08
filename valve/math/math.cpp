@@ -5,6 +5,7 @@
 
 bool view_is_mirroring();
 void view_screen_size(float& w, float& h);
+float view_overlay_x(float x);
 
 int Math::CalculateSegments(float radius)
 {
@@ -48,6 +49,8 @@ bool Math::WorldToScreen(const Vector3D& worldPos, Vector2D& screenPos)
 
     if (view_is_mirroring())
         screenPos.x = screenW - screenPos.x;
+
+    screenPos.x = view_overlay_x(screenPos.x);
 
     return true;
 }

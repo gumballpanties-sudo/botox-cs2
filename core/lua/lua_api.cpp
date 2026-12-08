@@ -35,6 +35,8 @@
 #include "../../valve/globals.h"
 #include "../../ext/imgui/imgui.h"
 
+ImVec2 botox_client_scale( ); // render.cpp: backbuffer px per window client px
+
 #if __has_include( "../menu/menu.h" )
 #include "../menu/menu.h"
 #define LUA_MENU_OPEN ( g_menu.m_opened )
@@ -2194,8 +2196,12 @@ namespace
 	{
 		POINT point{ };
 		GetCursorPos( &point );
-		if ( window_focused( ) )
+		if ( window_focused( ) ) {
 			ScreenToClient( GetForegroundWindow( ), &point );
+			const ImVec2 scale = botox_client_scale( );
+			point.x            = static_cast< LONG >( point.x * scale.x );
+			point.y            = static_cast< LONG >( point.y * scale.y );
+		}
 		lua_pushinteger( L, point.x );
 		lua_pushinteger( L, point.y );
 		return 2;

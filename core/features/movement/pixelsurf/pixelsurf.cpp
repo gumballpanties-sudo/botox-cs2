@@ -54,11 +54,11 @@ namespace MovementInternal
 	}
 
 	// the ledge ride runs for the ps and the tb bind: engine alone caught 148 / 756 lab falls, hybrid 661.
-	// Not for tb while the air stuck bind is held: its hang search needs the engine on every airborne cmd
+	// Not while the air stuck bind is held: its hang search needs the engine on every airborne cmd
 	bool ClassicBindHeld()
 	{
-		return (Variables::Misc::PixelSurf && Variables::Misc::PixelSurfKey.IsActive()) ||
-			(Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive() && !(AirStuckVars::Enabled && AirStuckVars::Key.IsActive()));
+		return !(AirStuckVars::Enabled && AirStuckVars::Key.IsActive()) &&
+			((Variables::Misc::PixelSurf && Variables::Misc::PixelSurfKey.IsActive()) || (Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive()));
 	}
 
 	// hybrid: the ledge ride first (it holds the edge), the leg surf engine on cmds the ride does not steer

@@ -126,6 +126,9 @@ namespace n_render
 		float m_dpi_scale       = 1.f;
 		float m_dpi_panel_scale = 1.f;
 
+		/* backbuffer px per window client px ( != 1 when the game res is below the window ) */
+		ImVec2 m_client_scale{ 1.f, 1.f };
+
 		/* io.MousePos before the dpi remap = screen px */
 		ImVec2 screen_mouse( );
 		float m_screen_mouse_x = -FLT_MAX, m_screen_mouse_y = -FLT_MAX;

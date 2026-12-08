@@ -25,6 +25,8 @@
 
 bool view_is_mirroring( );                   // view.cpp
 void view_screen_size( float& w, float& h ); // view.cpp
+float view_overlay_x( float x );             // view.cpp
+float view_screen_x( float x );              // view.cpp
 
 namespace
 {
@@ -423,7 +425,7 @@ namespace
 					float x = sw * .5f * ( 1 + ( p.x * m[ 0 ] + p.y * m[ 1 ] + p.z * m[ 2 ] + m[ 3 ] ) / depth );
 					if ( mirror )
 						x = sw - x;
-					return ImVec2{ x, sh * .5f * ( 1 - ( p.x * m[ 4 ] + p.y * m[ 5 ] + p.z * m[ 6 ] + m[ 7 ] ) / depth ) };
+					return ImVec2{ view_overlay_x( x ), sh * .5f * ( 1 - ( p.x * m[ 4 ] + p.y * m[ 5 ] + p.z * m[ 6 ] + m[ 7 ] ) / depth ) };
 				};
 				const auto p = project( a, wa ), q = project( b, wb );
 				if ( std::isfinite( p.x ) && std::isfinite( p.y ) && std::isfinite( q.x ) && std::isfinite( q.y ) )
@@ -579,7 +581,7 @@ namespace
 		float sw = 0.f, sh = 0.f;
 		view_screen_size( sw, sh );
 		const float center_x = sw * 0.5f, center_y = sh * 0.5f;
-		float dx = screen.x - center_x, dy = screen.y - center_y;
+		float dx = view_screen_x( screen.x ) - center_x, dy = screen.y - center_y;
 		if ( w <= 0.f ) {
 			dx = -dx;
 			dy = -dy;
@@ -607,8 +609,9 @@ namespace
 		const float edge_x = std::clamp( center_x + dx * t_min, k_edge_padding, ( std::max )( k_edge_padding, sw - k_edge_padding ) );
 		const float edge_y = std::clamp( center_y + dy * t_min, k_edge_padding, ( std::max )( k_edge_padding, sh - k_edge_padding ) );
 		dir_angle          = std::atan2( dy, dx );
-		cx                 = edge_x - std::cos( dir_angle ) * k_arrow_tip_r;
+		cx                 = view_overlay_x( edge_x - std::cos( dir_angle ) * k_arrow_tip_r );
 		cy                 = edge_y - std::sin( dir_angle ) * k_arrow_tip_r;
+		dir_angle          = std::atan2( dy, view_overlay_x( center_x + dx ) - center_x );
 		return true;
 	}
 
@@ -871,6 +874,7 @@ bool n_vp_grenade::project_full( const Vector3D& p, ImVec2& screen, float& w, bo
 	if ( view_is_mirroring( ) )
 		screen.x = sw - screen.x;
 	on_screen = w > 0.001f && screen.x >= 0.f && screen.x <= sw && screen.y >= 0.f && screen.y <= sh;
+	screen.x  = view_overlay_x( screen.x );
 	return std::isfinite( screen.x ) && std::isfinite( screen.y );
 }
 

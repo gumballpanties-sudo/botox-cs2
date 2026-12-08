@@ -11,6 +11,7 @@
 
 void view_screen_size( float& w, float& h ); // view.cpp
 bool view_is_mirroring( );               // view.cpp
+float view_overlay_x( float x );         // view.cpp
 
 namespace n_vp_mapgeo
 {
@@ -130,6 +131,8 @@ namespace n_vp_mapgeo
 							p.x = sw - p.x;
 							q.x = sw - q.x;
 						}
+						p.x = view_overlay_x( p.x );
+						q.x = view_overlay_x( q.x );
 						const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
 						const float length = ux * ux + uy * uy + uz * uz;
 						const float t = length > 0 ? std::clamp( ( ( eye.x - a.x ) * ux + ( eye.y - a.y ) * uy + ( eye.z - a.z ) * uz ) / length, 0.f, 1.f ) : 0;

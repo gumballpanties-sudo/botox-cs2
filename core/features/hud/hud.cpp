@@ -309,8 +309,8 @@ bool n_hud::world_to_screen( const Vector3D& world, ImVec2& out )
 	Vector2D screen{ };
 	if ( !Math::WorldToScreen( world, screen ) )
 		return false;
-	/* flip world mirrors the frame image: world anchored draws mirror with it */
-	out = ImVec2( n_view::g_mirroring.load( ) ? g_ctx.m_width - screen.x : screen.x, screen.y );
+	/* Math::WorldToScreen already mirrors ( flip world ) and undoes the overlay stretch */
+	out = ImVec2( screen.x, screen.y );
 	return true;
 }
 

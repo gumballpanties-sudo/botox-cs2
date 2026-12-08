@@ -2050,6 +2050,7 @@ namespace
 namespace MovementInternal
 {
 	bool ClassicBindHeld();
+	extern uint32_t TextureBugEngineCommand; // texturebug_entry.cpp: last cmd the tb slot's engine owned
 
 	void PixelSurfClassic(CUserCmd* pCommand, const PreState& pre)
 	{
@@ -2067,7 +2068,9 @@ namespace MovementInternal
 		CBaseUserCmdPB* pBase = pCommand ? pCommand->CSGOUserCmd.BaseUserCmd : nullptr;
 		if (!pBase || !ClassicBindHeld() || !pPawn || !pController || !pPawn->IsEntityAlive())
 			return Reset("switched off");
-		if (EdgeBugActive || PixelSurfActive || RunHeld || EdgeAssistMoves(pCommand->CommandNumber))
+		// RunHeld from the tb slot's engine ride does not lock the ride out (the ps bind's engine ride does not either)
+		const bool runHeld = RunHeld && TextureBugEngineCommand + 1 != pCommand->CommandNumber;
+		if (EdgeBugActive || PixelSurfActive || runHeld || EdgeAssistMoves(pCommand->CommandNumber))
 		{
 			static ULONGLONG ownerLog = 0;
 			if (Every(ownerLog, 500))

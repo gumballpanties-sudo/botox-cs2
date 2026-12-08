@@ -75,16 +75,12 @@ void n_extras_net::bubbles_render( ImDrawList* list )
 	if ( s_bubbles.empty( ) )
 		return;
 
-	/* Math::WorldToScreen = logical DisplaySize, background list = screen px */
-	const ImVec2 display = ImGui::GetIO( ).DisplaySize;
-	const ImVec2 to_px( display.x > 0.f ? g_ctx.m_width / display.x : 1.f, display.y > 0.f ? g_ctx.m_height / display.y : 1.f );
-
 	const float phase = static_cast< float >( std::fmod( n_extras::now( ), static_cast< double >( k_period ) ) );
 	for ( const bubble_t& bubble : s_bubbles )
 		for ( int dot = 0; dot < 3; dot++ ) {
 			const float x = static_cast< float >( dot - 1 ) * 8.f * s_scale;
 			const float y = hop( phase - 0.1f * static_cast< float >( dot ) ) * s_scale;
-			list->AddCircleFilled( ImVec2( bubble.m_pos.x * to_px.x + x, bubble.m_pos.y * to_px.y - y ), 3.f * s_scale, s_color, 12 );
+			list->AddCircleFilled( ImVec2( bubble.m_pos.x + x, bubble.m_pos.y - y ), 3.f * s_scale, s_color, 12 );
 		}
 }
 

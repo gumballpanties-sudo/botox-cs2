@@ -508,6 +508,10 @@ void f_view::on_level_shutdown( ) { n_view::panorama_level_change( ); }
 
 bool view_is_mirroring( ) { return n_view::g_mirroring.load( ); }
 
+/* world projections already carry the aspect: undo the background list stretch ( csgo world_to_screen to_overlay_x ) */
+float view_overlay_x( const float x ) { return g_render.to_overlay_x( x ); }
+float view_screen_x( const float x ) { return g_render.to_screen_x( x ); }
+
 void view_screen_size( float& w, float& h )
 {
 	w = g_ctx.m_width;

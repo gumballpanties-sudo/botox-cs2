@@ -21,5 +21,5 @@ void RelativeMouseMode::OnMenuToggle( const bool open )
 	oSetRelativeMouseMode( input_system, open ? false : bGameRelative );
 
 	if ( open && Utils::SDL3::warpMouseInWindow )
-		Utils::SDL3::warpMouseInWindow( nullptr, g_ctx.m_width / 2, g_ctx.m_height / 2 );
+		Utils::SDL3::warpMouseInWindow( nullptr, g_ctx.m_width * 0.5f / g_render.m_client_scale.x, g_ctx.m_height * 0.5f / g_render.m_client_scale.y );
 }
