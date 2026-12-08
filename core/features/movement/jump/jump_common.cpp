@@ -202,9 +202,15 @@ namespace
 
 namespace MovementInternal::Jump
 {
+	static LandingTick cache;
+
+	void ForgetLanding()
+	{
+		cache.Command = 0;
+	}
+
 	const LandingTick& FindLanding(CUserCmd* pCommand)
 	{
-		static LandingTick cache;
 		if (cache.Command == pCommand->CommandNumber)
 			return cache;
 
@@ -220,6 +226,7 @@ namespace MovementInternal::Jump
 		cache.NextJumpFrac = NextJumpFrac(start);
 		cache.LandedBefore = start.LandedTick;
 		cache.LandedAfter = after.LandedTick;
+		cache.AfterSpeed = std::hypotf(after.Velocity.x, after.Velocity.y);
 
 		const bool recorded = after.HasLanded && (after.LandedTick != start.LandedTick || after.LandedFrac != start.LandedFrac);
 		cache.Lands = !cache.StartGround && (recorded || (after.Flags & FL_ONGROUND));

@@ -21,7 +21,7 @@ namespace MovementInternal
 		sw.AirStuck = bounce && AirStuckVars::Enabled && AirStuckVars::Key.IsActive();
 		sw.Accel = LegSurfVars::Accel;
 		// a rising tick only searches bounces: the bounce bind's own duck pose / assist
-		if (sw.AnyBounce() && (pre.Velocity.z > LegSurf::RISE_VZ || (!leg && !head)))
+		if (sw.AnyBounce() && (pre.Velocity.z > LegSurf::RISE_VZ || (!leg && !head && !sw.AirStuck)))
 		{
 			sw.DuckPose = Variables::Misc::BounceDuckPose;
 			sw.AssistFov = Variables::Misc::BounceAssistFov;
@@ -53,7 +53,16 @@ namespace MovementInternal
 		uint32_t ClassicCommand = 0;
 	}
 
+	// the ledge ride runs for the ps and the tb bind: engine alone caught 148 / 756 lab falls, hybrid 661.
+	// Not for tb while the air stuck bind is held: its hang search needs the engine on every airborne cmd
+	bool ClassicBindHeld()
+	{
+		return (Variables::Misc::PixelSurf && Variables::Misc::PixelSurfKey.IsActive()) ||
+			(Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive() && !(AirStuckVars::Enabled && AirStuckVars::Key.IsActive()));
+	}
+
 	// hybrid: the ledge ride first (it holds the edge), the leg surf engine on cmds the ride does not steer
+	// (tb bind alone: the engine runs at the tb slot, after edgebug)
 	void PixelSurfRide(CUserCmd* pCommand, const PreState& pre)
 	{
 		if (!pCommand)

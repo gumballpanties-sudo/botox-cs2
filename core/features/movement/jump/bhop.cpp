@@ -147,6 +147,83 @@ namespace
 	}
 
 	uint32_t BunnyHopCommand = 0;
+	uint32_t LandingDuckCommand = 0; // the last cmd our landing duck was held in
+	int LandingDuckCount = 0;
+
+	// game (0xb03e00): a press in the bhop window hops on the landing only if the landed 2D speed (after the landing clip: a
+	// prop edge / slope eats it, log 12-08 277.9 -> 43.8) is over the step's max speed, else a tick late. Trial never records
+	// the landing, so it skips that rule = says the press jumps. Ducked max speed = x0.34; in the air the duck is full at once
+	// (feet lift, the landing moves), so the landing is searched again with it
+	bool LandingDuck(CUserCmd* pCommand, const PreState& pre)
+	{
+		const uint32_t command = pCommand->CommandNumber;
+		if (!GET_VARIABLE(g_variables.m_mv_bhop_landing_duck, bool) || (pre.Buttons & IN_DUCK) || (Record.TakenButtons & IN_DUCK))
+		{
+			LandingDuckCommand = 0;
+			return false;
+		}
+
+		// held until the hop is taken (rising) or 16 cmds
+		if (LandingDuckCommand && LandingDuckCommand + 1 == command)
+		{
+			if ((!pre.OnGround && pre.Velocity.z > 0.f) || ++LandingDuckCount > 16)
+			{
+				LandingDuckCommand = 0;
+				return false;
+			}
+			TakeOver(pCommand, IN_DUCK, false);
+			HoldRecorded(pCommand, IN_DUCK, false);
+			ForgetLanding();
+			LandingDuckCommand = command;
+			return true;
+		}
+		LandingDuckCommand = 0;
+
+		if (pre.OnGround || pre.DuckAmount > 0.f)
+			return false;
+
+		const LandingTick& tick = FindLanding(pCommand);
+		if (!tick.Trial || !tick.Lands || !tick.Found)
+			return false;
+
+		// the landing step's max speed (0xb05450): weapon x landing penalty^2 x stamina
+		// ponytail: velocity modifier (tagging) + walk left out, add if a log shows them
+		const float vz = pre.Velocity.z - pre.Gravity * pre.GravityScale * tick.When * TICK_INTERVAL;
+		const float landing = std::fminf(1.f, std::fmaxf(0.2f, 1.f + vz * 0.0005f));
+		float maxSpeed = std::fminf(260.f, WeaponMaxSpeed(pre.MaxSpeed)) * landing * landing;
+		const uintptr_t pawn = reinterpret_cast<uintptr_t>(Globals::LocalPlayerPawn);
+		const uintptr_t services = pawn ? TrickCore::Read<uintptr_t>(pawn, TrickCore::Field("C_BasePlayerPawn", "m_pMovementServices"), 0) : 0;
+		const float stamina = services ? TrickCore::Read<float>(services, TrickCore::Field("CCSPlayer_MovementServices", "m_flStamina"), 0.f) : 0.f;
+		if (stamina > 0.f && std::isfinite(stamina))
+		{
+			const float left = std::fminf(1.f, std::fmaxf(0.f, 1.f - stamina / 100.f));
+			maxSpeed *= left * left;
+		}
+
+		const bool late = tick.AfterSpeed <= maxSpeed;
+		const bool fixable = tick.AfterSpeed > maxSpeed * 0.34f;
+		if (!late || !fixable)
+		{
+			static ULONGLONG lastSkip = 0;
+			if (late && LogEvery(lastSkip, 250))
+				MESSAGE_INFO("[jump] bhop landing duck: cmd %u late hop, duck can't save it (landed %.1f <= ducked max %.1f)", command, tick.AfterSpeed, maxSpeed * 0.34f);
+			return false;
+		}
+
+		TakeOver(pCommand, IN_DUCK, false);
+		AddButtonStep(pCommand, IN_DUCK, true, 0.f);
+		HoldRecorded(pCommand, IN_DUCK, true);
+		SortSubtickSteps(pCommand);
+		ForgetLanding();
+		LandingDuckCommand = command;
+		LandingDuckCount = 0;
+
+		static ULONGLONG lastLog = 0;
+		if (LogEvery(lastLog, 250))
+			MESSAGE_INFO("[jump] bhop landing duck: cmd %u landed %.1f <= max %.1f (landing vz %.1f, stamina %.1f) -> duck at 0, held to take off", command,
+				tick.AfterSpeed, maxSpeed, vz, stamina);
+		return true;
+	}
 }
 
 namespace MovementInternal
@@ -166,13 +243,14 @@ namespace MovementInternal
 		static uint32_t resultCommand = 0;
 		static float pressSpeed = 0.f;
 		static bool pressGround = false;
+		static bool pressDucked = false;
 		if (resultCommand == command)
 		{
 			resultCommand = 0;
 			static ULONGLONG lastResult = 0;
 			if (LogEvery(lastResult, 250))
-				MESSAGE_INFO("[jump] bhop result: cmd %u after a %s press starts %s, vz %.1f, speed %.1f -> %.1f", command, pressGround ? "ground start" : "landing tick",
-					pre.OnGround ? "ON THE GROUND (no jump)" : "in the air", pre.Velocity.z, pressSpeed, Speed2D(pre.Velocity));
+				MESSAGE_INFO("[jump] bhop result: cmd %u after a %s press starts %s, vz %.1f, speed %.1f -> %.1f%s", command, pressGround ? "ground start" : "landing tick",
+					pre.OnGround ? "ON THE GROUND (no jump)" : "in the air", pre.Velocity.z, pressSpeed, Speed2D(pre.Velocity), pressDucked ? ", landing duck" : "");
 		}
 
 		if (ConVarBool("sv_autobunnyhopping"))
@@ -187,6 +265,7 @@ namespace MovementInternal
 			return;
 
 		TakeOver(pCommand, IN_JUMP, false);
+		const bool landingDuck = LandingDuck(pCommand, pre);
 
 		JumpTiming timing;
 		ReadJumpTiming(pCommand, pre, timing);
@@ -250,6 +329,7 @@ namespace MovementInternal
 		resultCommand = command + 1;
 		pressSpeed = Speed2D(pre.Velocity);
 		pressGround = timing.Ground;
+		pressDucked = landingDuck;
 
 		static ULONGLONG lastLog = 0;
 		if (LogEvery(lastLog, 250))

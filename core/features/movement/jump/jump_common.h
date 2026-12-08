@@ -41,8 +41,15 @@ namespace MovementInternal::Jump
 		float Center = 1.f; // press at m_flLastLandedFrac = the window's middle; the window's first slot is its edge
 		float NextJumpFrac = 0.f;
 		int LandedBefore = 0, LandedAfter = 0;
+		float AfterSpeed = 0.f; // 2D speed at the tick's end, no press (the landing clip in it)
 		const char* How = "";
 	};
 
 	const LandingTick& FindLanding(CUserCmd* pCommand);
+	void ForgetLanding(); // the cmd changed after FindLanding (a duck of ours)
+}
+
+namespace MovementInternal
+{
+	float WeaponMaxSpeed(float servicesMax); // slow_walk.cpp
 }

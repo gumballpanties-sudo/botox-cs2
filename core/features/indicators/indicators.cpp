@@ -626,7 +626,9 @@ namespace
 				MESSAGE_INFO( "[mvfx] tb prev_vz=%.2f xy=%.1f sound=%d tick=%d", d.m_prev_vz, speed, GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ), tick );
 		}
 
-		const bool as_phys = pinned && vel.x == 0.f && vel.y == 0.f;
+		/* the engine's hang ends every tick at v (0,0,0) (game stop dead), not pinned: its kept type 5 names it */
+		const bool ls_as   = ls_hit && MovementInternal::LegSurfHitType == 5;
+		const bool as_phys = ( pinned && vel.x == 0.f && vel.y == 0.f ) || ls_as;
 		if ( fresh( as_phys, d.m_as_off ) ) {
 			d.m_fired_as++;
 			print_detection( detect_as, "airstucked", pick_prefix( ) );

@@ -37,6 +37,7 @@ namespace LegSurf
 			uint32_t Command = 0;
 			Kind Type = Kind::None;
 			bool Head = false;
+			bool Forced = false;    // a surf kept while its line's own bind was off: the air stuck bind's (top L128-139)
 			Plan P;
 			float Forward = 0.f, Left = 0.f, ViewYaw = 0.f;
 			TickRec Pred;
@@ -100,7 +101,7 @@ namespace LegSurf
 		{
 			bool Ok = false;
 			Vector3D Origin, Velocity;
-			bool Ground = false, Walk = true, Ducked = false;
+			bool Ground = false, Walk = true, Ducked = false, Apex = false;
 		};
 
 		struct Check
@@ -172,11 +173,90 @@ namespace LegSurf
 			hang.Stopped += speed < 1.f;
 			hang.Z1 = a.Origin.z;
 			hang.S1 = speed;
-			if (hang.Cmds == 3 && AirStuckVars::HitNotification)
+			if (speed < 1.f && hang.Stopped == 3 && AirStuckVars::HitNotification)
 				movement::texturebug::NotifyHit("AirStuck holding");
 			if (TrickCore::Every(hang.Log, 1000))
 				MESSAGE_INFO("[airstuck] engine hang: cmd %d, held z %d, stopped %d (live 2D < 1), live 2D %.3f, z %.4f, kept by type 5 %d / commit %d / surf %d, %.2f ms", hang.Cmds,
 					hang.Held, hang.Stopped, speed, a.Origin.z, hang.Hangs, hang.Commits, hang.Surfs, ms);
+		}
+
+		// one airborne stretch with the air stuck bind: why the hang search said no at the apex and where the feet came nearest a leg line
+		struct AsJump
+		{
+			bool On = false;
+			uint32_t Last = 0;
+			int Cmds = 0, Picks = 0, Kept = 0, Refused = 0, Count = 0;
+			const char* Reason[6] = {};
+			int Times[6] = {};
+			const char* Refusal = "";
+			float PrevVz = 0.f;
+			int ApexAt = -1, NearAt = -1;
+			float ApexZ = 0.f, ApexSpeed = 0.f, ApexGap = 0.f, ApexDz = NAN;
+			float NearDz = NAN, NearZ = 0.f, NearVz = 0.f, NearSpeed = 0.f, NearGap = 0.f;
+			const char *ApexWhy = "", *NearWhy = "";
+		} asJump;
+
+		void AsJumpEnd(const char* why)
+		{
+			AsJump& j = asJump;
+			if (j.On && j.Cmds > 0)
+			{
+				std::string reasons;
+				for (int i = 0; i < j.Count; ++i)
+					reasons += (i ? "; " : "") + std::string(j.Reason[i]) + " x" + std::to_string(j.Times[i]);
+				MESSAGE_INFO("[airstuck] engine jump over (%s): %d cmds, type 5 picked %d / kept %d / refused %d%s%s | apex at cmd %d: z %.3f, %.1f u/s, gap %.4f, feet - leg line %+.3f, %s | nearest leg line at cmd %d: feet %+.3f, z %.3f, vz %.1f, %.1f u/s, gap %.4f, %s | %s",
+					why, j.Cmds, j.Picks, j.Kept, j.Refused, j.Refused ? ", last " : "", j.Refused ? j.Refusal : "", j.ApexAt, j.ApexZ, j.ApexSpeed, j.ApexGap, j.ApexDz, j.ApexWhy,
+					j.NearAt, j.NearDz, j.NearZ, j.NearVz, j.NearSpeed, j.NearGap, j.NearWhy, reasons.c_str());
+			}
+			j = AsJump{};
+		}
+
+		void AsJumpAdd(uint32_t command, const Body& body, const char* why)
+		{
+			AsJump& j = asJump;
+			if (j.On && j.Last + 1 != command)
+				AsJumpEnd("cmds skipped");
+			const AirStuckStats& s = LastAirStuck;
+			const float speed = hypotf(body.P.Velocity.x, body.P.Velocity.y), vz = body.P.Velocity.z;
+			if (!j.On)
+			{
+				j.On = true;
+				j.PrevVz = vz;
+			}
+			const int at = j.Cmds++;
+			j.Last = command;
+			int k = 0;
+			while (k < j.Count && std::strcmp(j.Reason[k], why) != 0)
+				++k;
+			if (k < j.Count)
+				++j.Times[k];
+			else if (j.Count < 6)
+			{
+				j.Reason[j.Count] = why;
+				j.Times[j.Count++] = 1;
+			}
+			j.Picks += s.Pick >= 0;
+			const float dz = s.HasLeg ? s.FeetZ - s.LegZ : NAN;
+			if (j.ApexAt < 0 && j.PrevVz > 0.f && vz <= 0.f)
+			{
+				j.ApexAt = at;
+				j.ApexZ = body.P.Origin.z;
+				j.ApexSpeed = speed;
+				j.ApexGap = s.Gap;
+				j.ApexDz = dz;
+				j.ApexWhy = why;
+			}
+			if (std::isfinite(dz) && !(std::fabs(dz) >= std::fabs(j.NearDz)))
+			{
+				j.NearAt = at;
+				j.NearDz = dz;
+				j.NearZ = body.P.Origin.z;
+				j.NearVz = vz;
+				j.NearSpeed = speed;
+				j.NearGap = s.Gap;
+				j.NearWhy = why;
+			}
+			j.PrevVz = vz;
 		}
 
 		// why an airborne cmd was not taken, once a second
@@ -215,6 +295,7 @@ namespace LegSurf
 			out.Ground = (Read<uint32_t>(pawn, Field("C_BaseEntity", "m_fFlags"), 0) & FL_ONGROUND) != 0;
 			out.Walk = Read<uint8_t>(pawn, Field("C_BaseEntity", "m_nActualMoveType"), MovementInternal::MOVETYPE_WALK) == MovementInternal::MOVETYPE_WALK;
 			out.Ducked = Read<bool>(services, Field("CCSPlayer_MovementServices", "m_bDucked"), false);
+			out.Apex = Read<bool>(services, Field("CCSPlayer_MovementServices", "m_bJumpApexPending"), false);
 			out.Ok = out.Ok && TrickCore::Finite(out.Origin) && TrickCore::Finite(out.Velocity);
 			if (remainder)
 				*remainder = Read<float>(services, Field("CCSPlayer_MovementServices", "m_flAccumulatedJumpError"), 0.f);
@@ -417,25 +498,18 @@ namespace LegSurf
 			return nullptr;
 		}
 
-		// search L497-573, any vz: the duck alternative as SurfPath, then the hang search (null = type 5)
-		const char* AirStuckPath(CUserCmd* pCommand, const World& w, const Body& body, const Switches& sw, bool inDuck, float capMs, Result& r)
+		// search L497-573, any vz, then the hang search (null = type 5). The duck alternative is left out: Acquire's coast from the
+		// live body keeps its duck, so a toggled twin never gets a line (same for SurfPath's)
+		const char* AirStuckPath(CUserCmd* pCommand, const World& w, const Body& body, const Switches& sw, bool inDuck, double untilMs, Result& r)
 		{
 			const Check pc = PreCheck(pCommand, w, body, inDuck, sw.DuckPose, r.Work);
-			Body alt;
-			const Body* prim = &body;
-			const Body* sec = nullptr;
 			if (!pc.Stable)
 			{
-				if (!Toggle(w, body, alt))
-				{
-					LastAirStuck = AirStuckStats{};
-					LastAirStuck.Why = "as: no room to stand";
-					return LastAirStuck.Why;
-				}
-				prim = &alt;
-				sec = &body;
+				LastAirStuck = AirStuckStats{};
+				LastAirStuck.Why = "as: duck transition";
+				return LastAirStuck.Why;
 			}
-			if (AirStuck(w, *prim, sec, r, AirModel::Clock() + capMs))
+			if (AirStuck(w, body, nullptr, r, untilMs))
 				return nullptr;
 			return LastAirStuck.Why && *LastAirStuck.Why ? LastAirStuck.Why : "as: nothing found";
 		}
@@ -579,9 +653,7 @@ namespace MovementInternal
 		if (ownedLast && (Last.Type == Kind::Surf || Last.Type == Kind::Bounce || Last.Type == Kind::AirStuck))
 		{
 			LegSurfHitCommand = Last.Command;
-			// top L128-139: a surf whose line's own bind is off came from the air stuck bind
-			const bool forced = Last.Type == Kind::Surf && sw.AirStuck && !(Last.Head ? sw.Head : sw.Leg);
-			LegSurfHitType = static_cast<int>(forced ? Kind::AirStuck : Last.Type);
+			LegSurfHitType = static_cast<int>(Last.Forced ? Kind::AirStuck : Last.Type);
 			LegSurfLastHead = Last.Head;
 			LegSurfRideCmds = ride.Cmds;
 		}
@@ -591,20 +663,21 @@ namespace MovementInternal
 		Switches eff = sw;
 		eff.Leg = sw.Leg || sw.AirStuck;
 		eff.Head = sw.Head || sw.AirStuck;
+		if (!sw.AirStuck)
+			AsJumpEnd("bind released");
 
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
 		Tag = sw.Head && !sw.Leg ? "[leg surf] head" : "[leg surf]";
 		if (!(sw.Leg || sw.Head || sw.AnyBounce() || sw.AirStuck) || !pPawn || !Globals::LocalPlayerController || !pPawn->IsEntityAlive())
 			return RideEnd("switched off");
 
-		// the old air stuck had the last cmd: the engine still gets the first try on this one
-		const bool afterOld = sw.AirStuck && AirStuckOldCommand + 1 == command;
-		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || TextureBugActive || EdgeAssistMoves(command) || (RunHeld && !ownedLast && !afterOld && (eff.Leg || sw.AnyBounce())))
+		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || TextureBugActive || EdgeAssistMoves(command) || (RunHeld && !ownedLast && (eff.Leg || sw.AnyBounce())))
 		{
 			static ULONGLONG ownerLog = 0;
 			if (TrickCore::Every(ownerLog, 1000))
 				MESSAGE_INFO("[leg surf] another one has the movement: eb %d ps %d tb %d run %d assist %d", EdgeBugActive ? 1 : 0, (PixelSurfActive || PixelRecodeActive) ? 1 : 0,
 					TextureBugActive ? 1 : 0, RunHeld ? 1 : 0, EdgeAssistMoves(command) ? 1 : 0);
+			AsJumpEnd("another one has the movement");
 			return RideEnd("another one has the movement");
 		}
 
@@ -632,6 +705,7 @@ namespace MovementInternal
 				body.P.Velocity = at.Velocity;
 				body.P.OnGround = at.Ground;
 				body.P.Ducked = at.Ducked;
+				body.P.ApexPending = at.Apex;
 				body.Walk = at.Walk;
 				if (std::isfinite(remainder))
 					body.P.Remainder = remainder;
@@ -641,6 +715,7 @@ namespace MovementInternal
 		if (body.P.OnGround || !body.Walk)
 		{
 			follow = Follow{};
+			AsJumpEnd(body.P.OnGround ? "landed" : "not walking");
 			return RideEnd(body.P.OnGround ? "on the ground" : "not walking");
 		}
 
@@ -652,11 +727,16 @@ namespace MovementInternal
 		LastSolve = SolveStats{};
 		const int runs0 = CandRuns;
 		const char* asWhy = nullptr;
+		bool asLate = false;
 		if (sw.AirStuck)
 		{
 			const float capMs = std::isfinite(AirStuckVars::SearchMs) ? std::clamp(AirStuckVars::SearchMs, 0.5f, 50.f) : 7.9f;
+			const double asUntil = AirModel::Clock() + capMs;
 			const Stopwatch asClock;
-			asWhy = AirStuckPath(pCommand, w, body, eff, inDuck, capMs, r);
+			asWhy = AirStuckPath(pCommand, w, body, eff, inDuck, asUntil, r);
+			// the allowance is the cmd's: spent on the hang search -> no surf / bounce / assist search after it
+			asLate = r.Type != Kind::AirStuck && AirModel::Clock() >= asUntil;
+			AsJumpAdd(command, body, asWhy ? asWhy : "type 5");
 			const double asMs = asClock.Ms();
 			const AirStuckStats& s = LastAirStuck;
 			static ULONGLONG searchLog = 0, timeLog = 0;
@@ -728,7 +808,7 @@ namespace MovementInternal
 		}
 
 		double assistMs = 0.0;
-		if (!hung && eff.AssistFov > 0.f && eff.MaxTicks > 0)
+		if (!hung && !asLate && eff.AssistFov > 0.f && eff.MaxTicks > 0)
 		{
 			const Stopwatch assistClock;
 			Result steer;
@@ -778,6 +858,13 @@ namespace MovementInternal
 		else
 			reject = KeepRule(r, a, exact);
 
+		if (hung)
+		{
+			asJump.Kept += !reject;
+			asJump.Refused += reject != nullptr;
+			if (reject)
+				asJump.Refusal = reject;
+		}
 		if (reject)
 		{
 			save.Restore(pCommand);
@@ -813,6 +900,7 @@ namespace MovementInternal
 		Last.Left = body.LeftNow;
 		Last.ViewYaw = viewYaw;
 		Last.Pred = r.Pred;
+		Last.Forced = r.Type == Kind::Surf && sw.AirStuck && !(r.Head ? sw.Head : sw.Leg);
 		RideAdd(r, body, a, exact, ms);
 		const bool hangStart = hung && !hang.On;
 		HangAdd(r, body, a, ms);

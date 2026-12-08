@@ -2049,6 +2049,8 @@ namespace
 
 namespace MovementInternal
 {
+	bool ClassicBindHeld();
+
 	void PixelSurfClassic(CUserCmd* pCommand, const PreState& pre)
 	{
 		State.WriteAgain = false;
@@ -2063,7 +2065,7 @@ namespace MovementInternal
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
 		CCSPlayerController* pController = Globals::LocalPlayerController;
 		CBaseUserCmdPB* pBase = pCommand ? pCommand->CSGOUserCmd.BaseUserCmd : nullptr;
-		if (!pBase || !Variables::Misc::PixelSurf || !Variables::Misc::PixelSurfKey.IsActive() || !pPawn || !pController || !pPawn->IsEntityAlive())
+		if (!pBase || !ClassicBindHeld() || !pPawn || !pController || !pPawn->IsEntityAlive())
 			return Reset("switched off");
 		if (EdgeBugActive || PixelSurfActive || RunHeld || EdgeAssistMoves(pCommand->CommandNumber))
 		{
@@ -2270,7 +2272,7 @@ namespace MovementInternal
 	// the plan once more, as the last thing that touches the cmd (see WriteRiseBug). True: this cmd is the pixelsurf's.
 	bool WritePixelSurfClassic(CUserCmd* pCommand)
 	{
-		if (!PixelRecodeActive || !State.WriteAgain || State.Command != pCommand->CommandNumber || !Variables::Misc::PixelSurf)
+		if (!PixelRecodeActive || !State.WriteAgain || State.Command != pCommand->CommandNumber || !(Variables::Misc::PixelSurf || Variables::Misc::TextureBug))
 			return false;
 
 		CBaseUserCmdPB* pBase = pCommand->CSGOUserCmd.BaseUserCmd;

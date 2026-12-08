@@ -974,7 +974,7 @@ namespace LegSurf
 					Offer(p, r);
 			}
 
-			// deviation, air stuck only: 1-2/64 keeper presses and (64 - n)/64 fine brakes no family reaches; first, so the sink stops on a hang
+			// deviation, air stuck only: 1-2/64 keeper presses and short brakes no family reaches; first, so the sink stops on a hang
 			void HangFamily()
 			{
 				b.Pool = 0;
@@ -985,44 +985,44 @@ namespace LegSurf
 						if (Pass(r))
 							Offer(p, r);
 					};
+				// press k/64 at frame angle `a`, then coast: stop dead in the coast with what the press left
+				const auto press = [&](int k, double a)
+					{
+						Plan p = Shaped(0, a);
+						p.Type = 2;
+						p.N = k;
+						p.Fwd0 = true;
+						p.Fwd1 = false;
+						p.Yaw1 = p.Yaw0;
+						offer(p);
+					};
 				if (s.Speed2D < 1.f)
 				{
+					// from a stop only a 1/64 press keeps the catch (2/64 catches in the press, the coast then drops)
 					for (const int k : { 1, 2 })
-						for (const bool early : { true, false })
-							for (const double lean : { 0.0, 30.0, -30.0, 60.0, -60.0 })
-							{
-								if (b.Out())
-									return;
-								Plan p = Shaped(0, 90.0 + back * lean);
-								p.Type = 2;
-								p.N = early ? k : 64 - k;
-								p.Fwd0 = early;
-								p.Fwd1 = !early;
-								p.Yaw1 = p.Yaw0;
-								offer(p);
-							}
+						for (const double lean : { 0.0, 30.0, -30.0, 60.0, -60.0 })
+						{
+							if (b.Out() || (k == 2 && !(s.Speed2D > 0.5f)))
+								return;
+							press(k, 90.0 + back * lean);
+						}
 					return;
 				}
-				// brake piece first (both accel halves land in it), stop dead in the coast after it
+				// brake piece first (both accel halves land in it), aimed to leave a small into-wall speed for the catch
 				if (s.Speed2D < s.AccelTick)
-				{
-					const int k0 = static_cast<int>(Rnd(s.Speed2D / (s.AccelTick / 64.0)));
-					for (const int k : { k0, k0 - 1, k0 + 1 })
-						for (const double lean : { 2.0, 5.0, 10.0 })
+					for (const double into : { 0.15, 0.3, 0.6 })
+					{
+						const double da = -s.VAlong, di = into - s.VInto;
+						const double a = std::atan2(di, da) * 57.29577951308232;
+						const int k0 = static_cast<int>(Rnd(std::hypot(da, di) / (s.AccelTick / 64.0)));
+						for (const int k : { k0, k0 - 1, k0 + 1 })
 						{
 							if (b.Out())
 								return;
-							if (k < 1 || k > 63)
-								continue;
-							Plan p = Shaped(0, 90.0 + back * (90.0 - lean));
-							p.Type = 2;
-							p.N = k;
-							p.Fwd0 = true;
-							p.Fwd1 = false;
-							p.Yaw1 = p.Yaw0;
-							offer(p);
+							if (1 <= k && k <= 63)
+								press(k, a);
 						}
-				}
+					}
 				if (!(s.Speed2D < 0.5f * s.AccelTick))
 					return;
 				// stop dead sees the brake piece's first accel half only
@@ -1912,7 +1912,8 @@ namespace LegSurf
 					Rising();
 				else
 				{
-					if (AsMode && s.LegFlag)
+					// in the verify (nested) only the cheap keeper of a hang, the rest as decoded
+					if (AsMode && s.LegFlag && (!nested || s.Speed2D < 1.f))
 						HangFamily();
 					if (s.LegFlag && s.MeshPlane && !groundLeg && s.HasLeg)
 						CutSearch();

@@ -17,6 +17,9 @@ namespace TrickCore
 	// m_Collision when it is the engine's hull for the duck state, else the engine's (+-16, 0 .. 72 / 54)
 	void PlayerHull(uintptr_t pawn, uintptr_t services, Vector3D& mins, Vector3D& maxs);
 
+	// the active weapon's VData m_flMaxSpeed[m_weaponMode], capped by the services' m_flMaxspeed: the wish speed the air move gets
+	float WeaponMaxSpeed(uintptr_t pawn, float servicesMax);
+
 	// the convars' values
 	float Gravity();
 	float StandableNormal();

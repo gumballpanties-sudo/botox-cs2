@@ -1889,6 +1889,7 @@ namespace n_variables
 #include "vars_vp_removals.inc"
 #include "vars_vp_hud.inc"
 #include "vars_vp_items.inc"
+		ADD_VARIABLE( bool, m_mv_bhop_landing_duck, false );
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

@@ -14,6 +14,7 @@ void n_menu::impl_t::tab_movement( )
 					"bunny hop settings",
 					[ & ]( ) {
 						ImGui::Checkbox( "legit bhop##mvbhoplegit", &GET_VARIABLE( g_variables.m_mv_bhop_legit, bool ) );
+						ImGui::Checkbox( "duck slow landings##mvbhoplandduck", &GET_VARIABLE( g_variables.m_mv_bhop_landing_duck, bool ) );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}

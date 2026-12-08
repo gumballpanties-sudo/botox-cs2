@@ -660,13 +660,16 @@ namespace LegSurf
 				out.Why = st.Why = why;
 				return false;
 			};
-		// deviation: a clock cap on top of the unit budgets
-		const auto late = [&]()
+		// deviation: a clock cap on top of the unit budgets; the search gets 85 % of it so the verify is not starved (lab: 60 % lost hangs)
+		const double now = AirModel::Clock();
+		const double searchUntil = untilMs > 0.0 ? now + 0.85 * (untilMs - now) : 0.0;
+		const auto lateBy = [&](double until)
 			{
-				const bool l = untilMs > 0.0 && AirModel::Clock() >= untilMs;
+				const bool l = until > 0.0 && AirModel::Clock() >= until;
 				st.OutOfTime = st.OutOfTime || l;
 				return l;
 			};
+		const auto late = [&]() { return lateBy(searchUntil); };
 
 		Sit p = MakeSit(&prim, sec);
 		++out.Work;
@@ -685,6 +688,11 @@ namespace LegSurf
 		st.Leg = p.LegFlag;
 		st.Head = p.HeadFlag;
 		st.Gap = p.Gap;
+		st.HasLeg = p.HasLeg;
+		st.HasHead = p.HasHead;
+		st.FeetZ = prim.P.Origin.z;
+		st.LegZ = p.LegZ;
+		st.HeadZ = p.HeadZ;
 		if (!go)
 			return fail("as: gap / no line");
 
@@ -733,7 +741,7 @@ namespace LegSurf
 			// srch L791-826: the first whose next tick still catches (own plan as prev), shared budget
 			for (int i = 0; i < n && pick < 0 && budget > 0; ++i)
 			{
-				if (i > 0 && late())
+				if (i > 0 && lateBy(untilMs))
 					break;
 				const Body end = Run(w, p, kept[i].C.P);
 				++out.Work;

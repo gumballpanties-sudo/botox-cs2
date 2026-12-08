@@ -225,7 +225,9 @@ namespace LegSurf
 	{
 		const char* Why = "";
 		bool Rising = false, Leg = false, Head = false, Prev = false, OutOfTime = false;
+		bool HasLeg = false, HasHead = false;   // acquire's lines (Leg / Head = the gate's flags)
 		float Gap = 0.f, Speed0 = 0.f, PickSpeed = 0.f;
+		float FeetZ = 0.f, LegZ = 0.f, HeadZ = 0.f;
 		int Cands = 0, Kept = 0, Tried = 0, Pick = -1, BudgetLeft = 0;
 	};
 	extern AirStuckStats LastAirStuck;

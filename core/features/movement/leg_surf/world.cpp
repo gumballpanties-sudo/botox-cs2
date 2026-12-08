@@ -83,6 +83,7 @@ namespace LegSurf
 			out.P.Remainder = 0.f;
 		out.P.Friction = TrickCore::PositiveOr(pre.SurfaceFriction, 1.f);
 		out.P.Ducked = TrickCore::Read<bool>(services, TrickCore::Field("CCSPlayer_MovementServices", "m_bDucked"), false);
+		out.P.ApexPending = TrickCore::Read<bool>(services, TrickCore::Field("CCSPlayer_MovementServices", "m_bJumpApexPending"), false);
 		out.P.OnGround = pre.OnGround;
 
 		out.Ok = services && TrickCore::Finite(pre.Origin) && TrickCore::Finite(pre.Velocity);

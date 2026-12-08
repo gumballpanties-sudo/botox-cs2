@@ -2,7 +2,7 @@
 #include "../shared/trick_common.h"
 #include "../../../config/variables.h"
 
-namespace
+namespace MovementInternal
 {
 	// the active weapon's VData m_flMaxSpeed[m_weaponMode], capped by the services' m_flMaxspeed
 	float WeaponMaxSpeed(float servicesMax)

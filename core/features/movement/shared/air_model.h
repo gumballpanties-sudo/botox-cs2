@@ -20,6 +20,7 @@ namespace AirModel
 		float MaxSpeed = 250.f;
 		float AirWishSpeed = 30.f;
 		float AirAccelerate = 12.f;
+		float ApexFloor = -6.25f;     // the jump's apex step splits the move while vz at entry is above this
 	};
 
 	struct Player
@@ -32,6 +33,7 @@ namespace AirModel
 		bool OnGround = false;
 		bool Touched = false;         // the last tick met something
 		bool Stopped = false;         // the last tick's move ended in a zero exit: velocity exactly 0
+		bool ApexPending = false;     // m_bJumpApexPending: the jump's apex step is still to come
 	};
 
 	// debug: TryPlayerMove's sweeps while set (one thread, set + clear around one run)

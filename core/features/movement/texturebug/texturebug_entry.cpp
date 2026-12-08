@@ -409,20 +409,15 @@ bool replay(CUserCmd* cmd)
 
 namespace MovementInternal
 {
-	uint32_t AirStuckOldCommand = 0;
-
 	void TextureBug(CUserCmd* pCommand, const PreState& pre)
 	{
 		namespace tb = movement::texturebug;
 		TextureBugActive = false;
 
-		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
-		CCSPlayerController* pController = Globals::LocalPlayerController;
-		// the tb bind = the leg surf engine (leg; bounce / air stuck = own binds, join this call); the old texturebug = the air stuck bind's fallback
+		// the tb bind = the leg surf engine (leg; bounce / air stuck = own binds, join this call). The old texturebug class steered
+		// every air stuck approach and caught nothing live (12-08 log): no bind runs it any more
 		const bool texture_active = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive();
 		const bool airstuck_active = AirStuckVars::Enabled && AirStuckVars::Key.IsActive();
-		if (airstuck_active)
-			AirStuckCore::scan_air_stuck_lips(pCommand);
 		// hs bind without the tb / air stuck bind: the head surf slot makes this cmd's engine call
 		const bool head_bind = Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive();
 		if (pCommand && LegSurfRanCommand != pCommand->CommandNumber && (texture_active || airstuck_active || !head_bind))
@@ -431,51 +426,8 @@ namespace MovementInternal
 			if (LegSurfHitCommand + 1 == pCommand->CommandNumber && (!LegSurfLastHead || LegSurfHitType == 5))
 				TextureBugHitAt = GetTickCount64();
 		}
-		if (!airstuck_active || !pCommand || !pCommand->CSGOUserCmd.BaseUserCmd || !pPawn || !pController || !pPawn->IsEntityAlive())
-		{
-			tb::air_end("airstuck bind released");
-			tb::reset();
-			return;
-		}
-
-		// the engine had the first try; the old air stuck below only on cmds it did not take
-		if (TextureBugActive)
-		{
-			tb::air_end("engine owns the command");
-			movement::stuck::drop_head_stuck();
-			return;
-		}
-
-		// Pixelsurf and edgebug own the command before Texturebug (stuck::yield drops the published head stuck)
-		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || EdgeAssistMoves(pCommand->CommandNumber))
-		{
-			tb::air_end("pixelsurf / edgebug owns the command");
-			movement::stuck::drop_head_stuck();
-			return;
-		}
-
-		const uintptr_t services = TrickCore::Read<uintptr_t>(reinterpret_cast<uintptr_t>(pPawn), TrickCore::Field("C_BasePlayerPawn", "m_pMovementServices"), 0);
-		if (!services)
-		{
-			tb::reset();
-			return;
-		}
-
-		tb::Options o;
-		o.stationary = true;
-		o.silent = AirStuckVars::Silent;
-		o.auto_crouch = false;
-		o.hit_notification = AirStuckVars::HitNotification;
-		o.search_ms = std::isfinite(AirStuckVars::SearchMs) ? std::clamp(AirStuckVars::SearchMs, 0.5f, 50.f) : 7.9f;
-
-		const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
-		const unsigned actor = static_cast<unsigned>(pawn ^ (pawn >> 32));
-		bool hit = false;
-		TextureBugActive = tb::run(pCommand, pPawn, reinterpret_cast<void*>(services), pController, actor, pCommand->CommandNumber, true, o, hit);
-		if (TextureBugActive)
-			AirStuckOldCommand = pCommand->CommandNumber;
-		if (hit)
-			TextureBugHitAt = GetTickCount64();
+		tb::air_end("airstuck bind released");
+		tb::reset();
 	}
 
 	// the published input again over what ran after the texturebug (later frames of a command: ReplayCurrent)

@@ -1264,25 +1264,6 @@ namespace
 		return true;
 	}
 
-	// the probe only: a whole trial per nudge costs too much
-	bool EvaluateRailAt(void* pContext, const EdgePolicy::Move& move, const EdgePolicy::Outcome& start, EdgePolicy::Outcome& out)
-	{
-		RailSearch& rail = *static_cast<RailSearch*>(pContext);
-		Search& search = *rail.pSearch;
-		if (!rail.pCall || (HeadSearchDeadline < 1e29 && AirModel::Clock() >= HeadSearchDeadline) || ElapsedMs(search) >= (std::min)(rail.Until, HeadSearchLimit))
-			return false;
-
-		const HeadPlan plan = RailPlan(search, move);
-		const float origin[3] = { start.Origin.x, start.Origin.y, start.Origin.z };
-		const float velocity[3] = { start.Velocity.x, start.Velocity.y, start.Velocity.z };
-		AirProbe::Result result;
-		rail.pCall->RunFrom(origin, velocity, static_cast<float>(start.Remainder), plan.Yaw, plan.Left, result);
-		out.Origin = EdgePolicy::Vec{ result.Origin[0], result.Origin[1], result.Origin[2] };
-		out.Velocity = EdgePolicy::Vec{ result.Velocity[0], result.Velocity[1], result.Velocity[2] };
-		out.Remainder = result.Remainder;
-		return true;
-	}
-
 	EdgePolicy::Met TraceRail(void* pContext, const EdgePolicy::Vec& start, const EdgePolicy::Vec& end, EdgePolicy::Vec& normal, float& fraction)
 	{
 		RailSearch& rail = *static_cast<RailSearch*>(pContext);
@@ -1718,7 +1699,7 @@ namespace
 		int found = 0;
 		for (int i = 0; i < ENTRY_PUSHES && found < ENTRY_HITS; ++i)
 		{
-			if ((i & 7) == 0 && ElapsedMs(*p.pSearch) >= p.Until)
+			if ((i & 7) == 0 && (ElapsedMs(*p.pSearch) >= p.Until || (HeadSearchDeadline < 1e29 && AirModel::Clock() >= HeadSearchDeadline)))
 				break;
 			const double add = low * std::pow(high / low, std::fmod(p.Phase + i * 0.6180339887498949, 1.0));
 			const double c = (in.WishSpeed - add) / reach;
@@ -1807,7 +1788,7 @@ namespace
 
 		for (const Height& height : heights)
 		{
-			if (count.Cuts >= ENTRY_CUTS || ElapsedMs(search) >= until)
+			if (count.Cuts >= ENTRY_CUTS || ElapsedMs(search) >= until || (HeadSearchDeadline < 1e29 && AirModel::Clock() >= HeadSearchDeadline))
 				break;
 			++count.Cuts;
 
@@ -1973,7 +1954,6 @@ namespace
 		in.Seed = search.Command->CommandNumber;
 		in.MaxTries = RAIL_TRIES;
 		in.Trace = TraceRail;
-		in.EvaluateAt = EvaluateRailAt;
 		in.KeepSpeed = 0.6;
         in.PreserveProgress=true;in.AllowEndBrake=Variables::Misc::HeadSurfReverseBrake;
 		in.HoldCeil = head_policy::HOLD_CEIL;
@@ -2224,10 +2204,11 @@ namespace
 			plan = entered.Plan;
 			cut = static_cast<float>(entered.At) / 64.f;
 			result = entered.Result;
+			Surf.Rescued += !deep;
 			caught = moved = true;
 		}
         else if(lost){
-            const bool rescued=pRail&&InBudget(search)&&RescueRail(search,rail,*pRail,1,plan,cut,result);
+            const bool rescued=pRail&&(InBudget(search)||entering.Cuts)&&RescueRail(search,rail,*pRail,1,plan,cut,result);
             if(!rescued){
                 static constexpr const char* KINDS[]={"none","creep","catch","hold"};
                 const double before=in.AlongX*in.Velocity.x+in.AlongY*in.Velocity.y,after=in.AlongX*result.Velocity.x+in.AlongY*result.Velocity.y;

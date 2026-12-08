@@ -50,10 +50,13 @@ namespace
 		return Vector3D(world.Maxs.x, world.Maxs.y, ducked ? DUCK_TOP : STAND_TOP);
 	}
 
-	bool Trace(Rules& world, const Vector3D& start, const Vector3D& end, const Vector3D& mins, const Vector3D& maxs, CGameTrace& trace)
+	// refused = the trace budget is out (the synthetic trace must not read as a hit)
+	bool Trace(Rules& world, const Vector3D& start, const Vector3D& end, const Vector3D& mins, const Vector3D& maxs, CGameTrace& trace, bool* refused = nullptr)
 	{
-		TraceHull("air model", start, end, mins, maxs, trace);
-		return trace.Fraction < 1.f || StartSolid(trace);
+		const bool ran = TraceHull("air model", start, end, mins, maxs, trace);
+		if (refused)
+			*refused = !ran;
+		return ran && (trace.Fraction < 1.f || StartSolid(trace));
 	}
 
 	// where a move of `left` seconds ends, z on the 1/64 grid and what that leaves over
@@ -135,7 +138,10 @@ namespace
 				end = Along(end, planes[0], CLIP);
 
 			CGameTrace trace{};
-			const bool hit = Trace(world, o, end, world.Mins, maxs, trace);
+			bool refused = false;
+			const bool hit = Trace(world, o, end, world.Mins, maxs, trace, &refused);
+			if (refused)
+				return false;
 			const float fraction = hit ? trace.Fraction : 1.f;
 			float counted = fraction;
 			if (all == 0.f && counted < 1.f && CLIP <= speed * left && counted * speed * left < CLIP)
@@ -265,17 +271,45 @@ namespace AirModel
 		if (!Finite(out.Gravity) || out.Gravity < 1.f)
 			out.Gravity = 800.f;
 		out.Standable = StandableNormal();
-		out.MaxSpeed = PositiveOr(Read<float>(services, Field("CPlayer_MovementServices", "m_flMaxspeed"), 250.f), 250.f);
+		// the weapon caps the wish speed (live 12-08: a brake tick got 240 / 250 of the predicted speed-up with a pistol)
+		out.MaxSpeed = WeaponMaxSpeed(pawn, PositiveOr(Read<float>(services, Field("CPlayer_MovementServices", "m_flMaxspeed"), 250.f), 250.f));
 		out.AirWishSpeed = PositiveOr(ConVarFloat("sv_air_max_wishspeed", 30.f), 30.f);
 		out.AirAccelerate = PositiveOr(ConVarFloat("sv_airaccelerate", 12.f), 12.f);
+		// AirMove 0x1808e5bda..0x1808e5c0d: -(1/64 * sv_gravity * 0.5), the gravity scale not applied
+		out.ApexFloor = -(0.015625f * (Gravity() * 0.5f));
 	}
 
 	void Tick(Rules& world, Player& player, float wishX, float wishY, float strength, float time)
 	{
+		// AirMove 0x1808e5bab: the jump's apex flag is read (and cleared) once vz is no longer rising
+		bool apex = false;
+		if (player.ApexPending && !(0.f < player.Velocity.z))
+		{
+			apex = player.Velocity.z > world.ApexFloor;
+			player.ApexPending = false;
+		}
 		const Vector3D late = Accelerate(world, player, wishX, wishY, strength, time);
 		const float half = world.Gravity * 0.5f * time;
-		player.Velocity.z -= half;
-		player.Stopped = TryPlayerMove(world, player, time);
+		player.Velocity.z = (player.Velocity.z - world.Gravity * time) + half;
+		const float flat = std::sqrt(player.Velocity.x * player.Velocity.x + player.Velocity.y * player.Velocity.y);
+		if (apex && flat > 0.f)
+		{
+			// 0x1808e6019: flat move (3/32 at least along the wish), then the vertical one, velocity restored: never a zero exit
+			const Vector3D keep = player.Velocity;
+			player.Velocity.z = 0.f;
+			if (flat * time < 0.09375f)
+			{
+				const float s = strength > 0.f ? (1.f / time) * 0.09375f : 0.f;
+				player.Velocity = Vector3D(wishX * s, wishY * s, 0.f);
+			}
+			TryPlayerMove(world, player, time);
+			player.Velocity = Vector3D(0.f, 0.f, keep.z);
+			TryPlayerMove(world, player, time);
+			player.Velocity = keep;
+			player.Stopped = false;
+		}
+		else
+			player.Stopped = TryPlayerMove(world, player, time);
 		if (!player.Stopped)
 		{
 			player.Velocity.x += late.x;
@@ -287,9 +321,11 @@ namespace AirModel
 
 	void Free(const Rules& world, Player& player, float wishX, float wishY, float strength)
 	{
+		if (player.ApexPending && !(0.f < player.Velocity.z))
+			player.ApexPending = false;
 		const Vector3D late = Accelerate(world, player, wishX, wishY, strength, TICK_F);
 		const float half = world.Gravity * 0.5f * TICK_F;
-		player.Velocity.z -= half;
+		player.Velocity.z = (player.Velocity.z - world.Gravity * TICK_F) + half;
 		player.Origin = EndOf(player.Origin, player.Velocity, TICK_F, player.Remainder);
 		player.Velocity.x += late.x;
 		player.Velocity.y += late.y;
