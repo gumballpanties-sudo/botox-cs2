@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "esp.h"
+#include "vp_grenade.h"
 #include "../../cache/cache.h"
 #include "../../config/variables.h"
 #include "../../menu/menu_deps.h"
@@ -387,7 +388,120 @@ namespace
 		}
 	}
 
+	/* Mori RenderTrajectory glow: 6 widening layers, alpha fades along the path */
+	void push_glow( std::vector< n_esp::esp_draw_cmd_t >& out, const Vector3D& first, const std::vector< Vector3D >& points, const std::size_t from,
+	                const std::uint32_t col, const float thickness, const float intensity )
+	{
+		if ( intensity <= 0.f || from > points.size( ) )
+			return;
+		std::vector< ImVec2 > screen;
+		std::vector< bool > valid;
+		screen.reserve( points.size( ) - from + 1 );
+		ImVec2 s{ };
+		valid.push_back( w2s( first, s ) );
+		screen.push_back( s );
+		for ( std::size_t i = from; i < points.size( ); ++i ) {
+			valid.push_back( w2s( points[ i ], s ) );
+			screen.push_back( s );
+		}
+		const std::size_t count = screen.size( );
+		if ( count < 2 )
+			return;
+		constexpr int k_layers       = 6;
+		constexpr float k_max_spread = 6.f;
+		for ( int layer = k_layers; layer >= 1; --layer ) {
+			const float layer_t   = static_cast< float >( layer ) / k_layers;
+			const float width     = thickness + k_max_spread * intensity * layer_t * 2.f;
+			const float alpha_mul = intensity * 0.18f * std::pow( 1.f - layer_t, 2.4f );
+			for ( std::size_t i = 1; i < count; ++i ) {
+				if ( !valid[ i - 1 ] || !valid[ i ] )
+					continue;
+				const float t = static_cast< float >( i ) / static_cast< float >( count - 1 );
+				const float a = ( 1.f - t * 0.5f ) * alpha_mul;
+				if ( a <= 0.001f )
+					continue;
+				n_esp::push_line( out, screen[ i - 1 ], screen[ i ], ( col & ~IM_COL32_A_MASK ) | ( static_cast< std::uint32_t >( a * 255.f ) << IM_COL32_A_SHIFT ), width );
+			}
+		}
+	}
+
+	/* Mori ComputeDamageAtEndpoint: he only, gauss sigma 116.6 in 350u, armour 0.6 / overflow, clamped to health */
+	int mori_he_damage( const Vector3D& end, C_CSPlayerPawn* pawn )
+	{
+		if ( !pawn || pawn->GetHealth( ) <= 0 || !pawn->GetSceneNode( ) )
+			return 0;
+		const Vector3D center = pawn->GetSceneNode( )->GetAbsOrigin( ) + Vector3D( 0.f, 0.f, 36.f );
+		const float distance  = ( center - end ).Length( );
+		if ( distance > 350.f )
+			return 0;
+		const hull_hit_t los = trace( end + Vector3D( 0.f, 0.f, 2.f ), center, nullptr, false, 0x1C3003ull );
+		if ( los.hit && los.fraction < 0.97f && los.entity != pawn )
+			return 0;
+		constexpr float sigma = 116.6f;
+		float damage          = 99.f * std::exp( -( distance * distance ) / ( 2.f * sigma * sigma ) );
+		const int armor       = pawn->GetArmor( );
+		if ( armor > 0 ) {
+			const float to_health = damage * 0.6f;
+			damage                = damage - to_health <= static_cast< float >( armor ) ? to_health : damage - static_cast< float >( armor );
+		}
+		return std::clamp( static_cast< int >( damage ), 0, pawn->GetHealth( ) );
+	}
+
+	bool is_enemy( C_BaseEntity* pawn, C_CSPlayerPawn* local )
+	{
+		return pawn->GetTeamNum( ) != local->GetTeamNum( ) || cvar_float( "mp_teammates_are_enemies", 0.f ) != 0.f;
+	}
+
+	/* best damage on a live, non-dormant enemy; -1 = none hit */
+	int best_enemy_damage( const Vector3D& end, C_CSPlayerPawn* local )
+	{
+		int best = -1;
+		for ( const auto& entry : Cache::GetEntitiesFromCache( ) ) {
+			C_BaseEntity* const e = entry.pBaseEntity;
+			if ( !e || e == local || !is_player_pawn( e ) || e->GetHealth( ) <= 0 || !e->GetSceneNode( ) || !is_enemy( e, local ) ||
+			     read_field< bool >( e->GetSceneNode( ), "CGameSceneNode", "m_bDormant" ) )
+				continue;
+			const int dmg = mori_he_damage( end, reinterpret_cast< C_CSPlayerPawn* >( e ) );
+			if ( dmg > 0 && dmg > best )
+				best = dmg;
+		}
+		return best;
+	}
+
+	/* Mori RenderDamagePrediction: "N HP" under the crosshair, local hit in damage colour, else best enemy in safe colour */
+	void draw_predict_damage( std::vector< n_esp::esp_draw_cmd_t >& out, const Vector3D& end, C_CSPlayerPawn* local )
+	{
+		const int local_damage = mori_he_damage( end, local );
+		const int enemy_damage = ( std::max )( 0, best_enemy_damage( end, local ) );
+		if ( local_damage <= 0 && enemy_damage <= 0 )
+			return;
+		const bool local_lethal = local_damage > 0 && local_damage >= local->GetHealth( );
+		int shown               = 0;
+		c_color color{ };
+		if ( local_lethal || ( local_damage >= enemy_damage && local_damage > 0 ) ) {
+			shown = local_damage;
+			color = GET_VARIABLE( g_variables.m_grenade_predict_damage_color, c_color );
+		} else if ( enemy_damage > local_damage ) {
+			shown = enemy_damage;
+			color = GET_VARIABLE( g_variables.m_grenade_predict_damage_safe_color, c_color );
+		}
+		if ( shown <= 0 )
+			return;
+		static constexpr int k_fonts[ 3 ] = { n_esp::esp_font_small, n_esp::esp_font_bold, n_esp::esp_font_text }; // pixel / bold / default
+		const int font = k_fonts[ std::clamp( GET_VARIABLE( g_variables.m_grenade_predict_damage_font, int ), 0, 2 ) ];
+		const std::string text = std::to_string( shown ) + " HP";
+		float sw = 0.f, sh = 0.f;
+		view_screen_size( sw, sh );
+		const ImVec2 size      = n_esp::measure_text( font, text.c_str( ) );
+		const std::uint32_t c  = color.get_u32( );
+		const std::uint32_t a  = ( c >> IM_COL32_A_SHIFT ) & 0xFF;
+		n_esp::push_text( out, font, ImVec2( std::floor( sw * 0.5f - size.x * 0.5f ), std::floor( sh * 0.5f + 35.f ) ), text, c,
+		                  IM_COL32( 0, 0, 0, static_cast< int >( a * 0.85f ) ), 1 );
+	}
+
 	/* ---- held grenade path ---- */
+	float g_last_throw = -1.f;
+
 	struct held_t {
 		Vector3D origin{ }, velocity{ };
 		e_kind kind = kind_none;
@@ -412,16 +526,30 @@ namespace
 		                                                                           SchemaManager::GetOffset( "CCSWeaponBaseVData", "m_szName" ) )
 		                                   : nullptr;
 		const e_kind kind = name && *name && !IsBadStringPtrA( *name, 64 ) ? kind_of_weapon( *name ) : kind_none;
-		if ( kind == kind_none || !read_field< bool >( weapon, "C_BaseCSGrenade", "m_bPinPulled" ) || !Interfaces::pCSGOInput )
+		if ( kind == kind_none || !Interfaces::pCSGOInput )
+			return;
+
+		/* Mori RenderPreview: hidden while the throw runs and 0.75 s after it unless the pin is pulled again; pin pulled only = botox csgo look */
+		const bool pin         = read_field< bool >( weapon, "C_BaseCSGrenade", "m_bPinPulled" );
+		const float throw_time = read_field< float >( weapon, "C_BaseCSGrenade", "m_fThrowTime" );
+		if ( throw_time > 0.f ) {
+			g_last_throw = GlobalVars::CurTime( );
+			return;
+		}
+		if ( !pin && ( GET_VARIABLE( g_variables.m_grenade_path_pin_pulled_only, bool ) ||
+		               ( g_last_throw >= 0.f && GlobalVars::CurTime( ) - g_last_throw >= 0.f && GlobalVars::CurTime( ) - g_last_throw < 0.75f ) ) )
 			return;
 
 		const Vector3D* const view = Interfaces::pCSGOInput->GetViewAngles( );
 		if ( !view )
 			return;
 
-		float strength = std::clamp( read_field< float >( weapon, "C_BaseCSGrenade", "m_flThrowStrength", 1.f ), 0.f, 1.f );
-		if ( std::fabs( strength - 0.5f ) <= 0.1f )
-			strength = 0.5f;
+		float strength = 1.f;
+		if ( pin ) {
+			strength = std::clamp( read_field< float >( weapon, "C_BaseCSGrenade", "m_flThrowStrength", 1.f ), 0.f, 1.f );
+			if ( std::fabs( strength - 0.5f ) <= 0.1f )
+				strength = 0.5f;
+		}
 
 		float pitch = std::remainder( view->x, 360.f );
 		pitch -= ( 90.f - std::fabs( pitch ) ) * 10.f / 90.f;
@@ -434,7 +562,20 @@ namespace
 		const Vector3D origin = trace( eye, eye + forward * k_forward_offset, local, true ).end - forward * k_pull_back;
 
 		const float throw_velocity = std::clamp( read_field< float >( vdata, "CCSWeaponBaseVData", "m_flThrowVelocity", 750.f ) * 0.9f, 15.f, 750.f );
-		const Vector3D velocity    = forward * ( ( strength * 0.7f + 0.3f ) * throw_velocity ) + local->GetAbsVelocity( ) * k_velocity_inherit;
+		Vector3D velocity          = forward * ( ( strength * 0.7f + 0.3f ) * throw_velocity ) + local->GetAbsVelocity( ) * k_velocity_inherit;
+
+		/* velocity render_preview straight throw: keep only the inherit part along the throw ( the cmd angle fix cancels the rest ) */
+		if ( GET_VARIABLE( g_variables.m_grenade_straight_throw, bool ) ) {
+			const Vector3D player = local->GetAbsVelocity( );
+			if ( dot( player, player ) >= 1.f ) {
+				velocity              = velocity - player * k_velocity_inherit;
+				const float len       = velocity.Length( );
+				if ( len > 1e-4f ) {
+					const Vector3D dir = velocity * ( 1.f / len );
+					velocity           = velocity + dir * dot( player * k_velocity_inherit, dir );
+				}
+			}
+		}
 
 		if ( kind != g_held.kind || ( origin - g_held.origin ).Length( ) > 0.05f || ( velocity - g_held.velocity ).Length( ) > 0.05f ) {
 			g_held.kind     = kind;
@@ -446,12 +587,18 @@ namespace
 		if ( !sim.valid )
 			return;
 
-		const std::uint32_t line_col   = GET_VARIABLE( g_variables.m_grenade_path_color, c_color ).get_u32( );
+		/* Mori trajectory hit colour / velocity will deal damage held colour: he end point reaches an enemy */
+		const bool hits_enemy          = kind == kind_he && best_enemy_damage( sim.end, local ) > 0;
+		const std::uint32_t line_col   = GET_VARIABLE( hits_enemy ? g_variables.m_grenade_path_hit_color : g_variables.m_grenade_path_color, c_color ).get_u32( );
 		const std::uint32_t bounce_col = GET_VARIABLE( g_variables.m_grenade_path_bounce_color, c_color ).get_u32( );
 		const std::uint32_t det_col    = GET_VARIABLE( g_variables.m_grenade_path_detonate_color, c_color ).get_u32( );
 		const float thickness          = GET_VARIABLE( g_variables.m_grenade_path_thickness, float );
 
+		if ( GET_VARIABLE( g_variables.m_grenade_path_glow, bool ) )
+			push_glow( out, sim.points[ 0 ], sim.points, 1, line_col, thickness, std::clamp( GET_VARIABLE( g_variables.m_grenade_path_glow_strength, float ), 0.f, 1.f ) );
 		push_polyline( out, sim.points[ 0 ], sim.points, 1, line_col, thickness );
+		if ( kind == kind_he && GET_VARIABLE( g_variables.m_grenade_predict_damage, bool ) )
+			draw_predict_damage( out, sim.end, local );
 		for ( const Vector3D& b : sim.bounces ) {
 			ImVec2 s{ };
 			if ( w2s( b, s ) )
@@ -598,7 +745,7 @@ namespace
 			for ( int i = 1; i <= n; ++i ) {
 				const float a = sweep * static_cast< float >( i ) / n;
 				const ImVec2 p( c.x + std::cos( a ) * ( radius - 1.f ), c.y + std::sin( a ) * ( radius - 1.f ) );
-				n_esp::push_line( out, prev, p, IM_COL32( 255, 255, 255, 200 ), 2.f );
+				n_esp::push_line( out, prev, p, GET_VARIABLE( g_variables.m_grenade_warning_color, c_color ).get_u32( ), 2.f );
 				prev = p;
 			}
 		}
@@ -635,6 +782,7 @@ namespace
 	{
 		const bool paths   = GET_VARIABLE( g_variables.m_grenade_trajectories, bool );
 		const bool warning = GET_VARIABLE( g_variables.m_grenade_warning, bool ) && local->GetHealth( ) > 0;
+		const bool indicators = GET_VARIABLE( g_variables.m_grenade_indicators, bool );
 		const Vector3D local_origin = local->GetSceneNode( ) ? local->GetSceneNode( )->GetAbsOrigin( ) : Vector3D( );
 		const std::uint32_t path_col = GET_VARIABLE( g_variables.m_grenade_trajectories_color, c_color ).get_u32( );
 
@@ -711,12 +859,41 @@ namespace
 			const Vector3D now_pos = entity->GetSceneNode( )->GetAbsOrigin( );
 			r.index     = advance_index( r, now_pos );
 
+			/* velocity landing indicators: every thrower, timer = flight left */
+			if ( indicators && r.sim.end_tick > 0 && r.index < static_cast< std::size_t >( r.sim.end_tick ) ) {
+				const bool fire = kind == kind_molotov;
+				if ( fire ? GET_VARIABLE( g_variables.m_grenade_indicator_molotov, bool ) : GET_VARIABLE( g_variables.m_grenade_indicator_he, bool ) ) {
+					n_vp_grenade::indicator_style_t style;
+					if ( fire ) {
+						style.arc           = GET_VARIABLE( g_variables.m_grenade_indicator_molotov_arc_color, c_color ).get_u32( );
+						style.icon          = GET_VARIABLE( g_variables.m_grenade_indicator_molotov_icon_color, c_color ).get_u32( );
+						style.background    = GET_VARIABLE( g_variables.m_grenade_indicator_molotov_background_color, c_color ).get_u32( );
+						style.glow          = GET_VARIABLE( g_variables.m_grenade_indicator_molotov_glow, bool );
+						style.glow_strength = GET_VARIABLE( g_variables.m_grenade_indicator_molotov_glow_strength, float );
+					} else {
+						style.arc           = GET_VARIABLE( g_variables.m_grenade_indicator_he_arc_color, c_color ).get_u32( );
+						style.icon          = GET_VARIABLE( g_variables.m_grenade_indicator_he_icon_color, c_color ).get_u32( );
+						style.background    = GET_VARIABLE( g_variables.m_grenade_indicator_he_background_color, c_color ).get_u32( );
+						style.glow          = GET_VARIABLE( g_variables.m_grenade_indicator_he_glow, bool );
+						style.glow_strength = GET_VARIABLE( g_variables.m_grenade_indicator_he_glow_strength, float );
+					}
+					const float frac = std::clamp( 1.f - static_cast< float >( r.index ) / static_cast< float >( r.sim.end_tick ), 0.f, 1.f );
+					n_vp_grenade::push_landing_indicator( out, r.sim.end, frac, fire, style );
+				}
+			}
+
 			const bool suppressed = kind == kind_molotov && in_smoke( r.sim.end, entities );
 			if ( suppressed )
 				continue;
 
-			if ( paths )
-				push_polyline( out, now_pos, r.sim.points, r.index + 1, path_col, 2.f );
+			if ( paths ) {
+				const bool hits_enemy = kind == kind_he && best_enemy_damage( r.sim.end, local ) > 0;
+				const std::uint32_t col =
+					hits_enemy ? GET_VARIABLE( g_variables.m_grenade_trajectories_hit_color, c_color ).get_u32( ) : path_col;
+				if ( GET_VARIABLE( g_variables.m_grenade_path_glow, bool ) )
+					push_glow( out, now_pos, r.sim.points, r.index + 1, col, 2.f, std::clamp( GET_VARIABLE( g_variables.m_grenade_path_glow_strength, float ), 0.f, 1.f ) );
+				push_polyline( out, now_pos, r.sim.points, r.index + 1, col, 2.f );
+			}
 
 			if ( !warning )
 				continue;
@@ -738,10 +915,16 @@ namespace
 void n_esp::collect_grenades( std::vector< esp_draw_cmd_t >& out )
 {
 	const bool path = GET_VARIABLE( g_variables.m_grenade_path, bool );
-	const bool live = GET_VARIABLE( g_variables.m_grenade_trajectories, bool ) || GET_VARIABLE( g_variables.m_grenade_warning, bool );
+	const bool live = GET_VARIABLE( g_variables.m_grenade_trajectories, bool ) || GET_VARIABLE( g_variables.m_grenade_warning, bool ) ||
+	                  GET_VARIABLE( g_variables.m_grenade_indicators, bool );
 	C_CSPlayerPawn* const local = C_CSPlayerPawn::GetLocalPlayer( );
+	if ( local )
+		n_vp_grenade::collect( out );
+	else
+		n_vp_grenade::reset( );
 	if ( !local || ( !path && !live ) ) {
-		reset_grenades( );
+		g_held = { };
+		g_records.clear( );
 		return;
 	}
 
@@ -758,6 +941,8 @@ void n_esp::collect_grenades( std::vector< esp_draw_cmd_t >& out )
 
 void n_esp::reset_grenades( )
 {
-	g_held = { };
+	g_held       = { };
+	g_last_throw = -1.f;
 	g_records.clear( );
+	n_vp_grenade::reset( );
 }

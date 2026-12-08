@@ -28,13 +28,24 @@ namespace MovementInternal
 		constexpr uint32_t TOP_WAIT = 64;
 		static uint32_t jumpCommand = 0;
 		static uint32_t topCommand = 0;
+		const bool onLadder = MoveTypeNow() == MOVETYPE_LADDER;
 		if (!enabled)
 		{
-			jumpCommand = topCommand = 0;
-			return false;
+			jumpCommand = 0;
+			// 12-08 log: armed tops died silent, the key let go before the landing; the exit (key held) decided it
+			if (!topCommand)
+				return false;
 		}
 
 		const uint32_t command = pCommand->CommandNumber;
+		if (topCommand && onLadder)
+		{
+			if (command > topCommand + 1)
+				MESSAGE_INFO("[ladder] edge jump: top jump from cmd %u dropped at cmd %u: back on the ladder before a landing (fell short of the lip)", topCommand, command);
+			topCommand = 0;
+			if (!enabled)
+				return false;
+		}
 		if (jumpCommand && command == jumpCommand + 1)
 		{
 			KeepMoveKeys(pCommand, pre, 0);
@@ -50,8 +61,6 @@ namespace MovementInternal
 				NoteJumpPress(command, when);
 				EdgeJumpCommand = command;
 			};
-
-		const bool onLadder = MoveTypeNow() == MOVETYPE_LADDER;
 
 		// the one-tick trial caught 3 top exits in the 12-05 log and missed the rest (user "still doesn't work on tops"): the first
 		// cmd off a ladder that was being climbed arms the top jump as well
@@ -119,7 +128,6 @@ namespace MovementInternal
 
 		if (!onLadder || (pre.Buttons & IN_JUMP))
 			return false;
-		topCommand = 0;
 
 		// the cmd as you made it leaves the ladder this tick: it is the last ladder tick
 		TrialPlayer start, after;

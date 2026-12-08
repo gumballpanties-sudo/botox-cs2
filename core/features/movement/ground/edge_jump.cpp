@@ -15,13 +15,14 @@ namespace MovementInternal
 		const bool edgeKey = GET_VARIABLE(g_variables.m_mv_edge_jump, bool) && BindActive(g_variables.m_mv_edge_jump_key);
 		const bool longKey = GET_VARIABLE(g_variables.m_mv_long_jump, bool) && GET_VARIABLE(g_variables.m_mv_long_jump_edge_jump, bool) && BindActive(g_variables.m_mv_long_jump_key);
 		const bool miniKey = GET_VARIABLE(g_variables.m_mv_mini_jump, bool) && GET_VARIABLE(g_variables.m_mv_mini_jump_edge_jump, bool) && BindActive(g_variables.m_mv_mini_jump_key);
+		// before the key gate: a top jump armed at the ladder exit lands 24-48 cmds later, often after the key is let go
+		const bool ladders = (edgeKey && GET_VARIABLE(g_variables.m_mv_edge_jump_ladder, bool)) || (longKey && GET_VARIABLE(g_variables.m_mv_long_jump_edge_jump_ladder, bool));
+		if (LadderEdgeJump(pCommand, pre, ladders))
+			return;
 		if (!edgeKey && !longKey && !miniKey)
 			return;
 
 		const uint32_t command = pCommand->CommandNumber;
-		const bool ladders = (edgeKey && GET_VARIABLE(g_variables.m_mv_edge_jump_ladder, bool)) || (longKey && GET_VARIABLE(g_variables.m_mv_long_jump_edge_jump_ladder, bool));
-		if (LadderEdgeJump(pCommand, pre, ladders))
-			return;
 
 		if (!pre.OnGround || (pre.Buttons & IN_JUMP) || MoveTypeNow() != MOVETYPE_WALK)
 			return;

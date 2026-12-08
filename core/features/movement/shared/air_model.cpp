@@ -102,7 +102,14 @@ namespace
 		return !player.OnGround && player.Velocity.z > 0.f && player.Velocity.z <= 140.f ? 0.25f : 1.f;
 	}
 
-	void TryPlayerMove(Rules& world, Player& player, float time)
+	// the game's IsValidGround 0x1808d9980 for a world / prop hit (player hits: team rules there, treated as world here)
+	bool ValidGround(const Rules& world, const CGameTrace& trace)
+	{
+		return trace.Entity != nullptr && !StartSolid(trace) && trace.Normal.z >= world.Standable;
+	}
+
+	// true = one of the game's zero exits ended the move: velocity and the tick's late halves are all dropped
+	bool TryPlayerMove(Rules& world, Player& player, float time)
 	{
 		const Vector3D maxs = Top(world, player.Ducked);
 		Vector3D& o = player.Origin;
@@ -114,6 +121,7 @@ namespace
 		const Vector3D primal = v;
 		Vector3D original = v;
 		const float size = (std::max)(1.f, Length(v));
+		const bool airborne = !player.OnGround;
 		player.Touched = false;
 
 		for (int bump = 0; bump < 4; ++bump)
@@ -147,11 +155,18 @@ namespace
 				break;
 
 			player.Touched = true;
-			left -= left * fraction;
+			left -= left * counted;
 			if (count > 4)
 			{
 				v = Vector3D(0.f, 0.f, 0.f);
-				break;
+				return true;
+			}
+
+			// stop dead (0x1808e904b): falling onto a standable hit slower than 1 u/s flat
+			if (airborne && v.z < 0.f && ValidGround(world, trace) && std::sqrt(v.x * v.x + v.y * v.y) < 1.f)
+			{
+				v = Vector3D(0.f, 0.f, 0.f);
+				return true;
 			}
 
 			planes[count++] = trace.Normal;
@@ -179,7 +194,7 @@ namespace
 				if (count != 2)
 				{
 					v = Vector3D(0.f, 0.f, 0.f);
-					break;
+					return true;
 				}
 
 				Vector3D crease = Cross(planes[0], planes[1]);
@@ -193,12 +208,16 @@ namespace
 			if (Dot(v, primal) <= 0.f)
 			{
 				v = Vector3D(0.f, 0.f, 0.f);
-				break;
+				return true;
 			}
 		}
 
 		if (all == 0.f && count > 0)
+		{
 			v = Vector3D(0.f, 0.f, 0.f);
+			return true;
+		}
+		return false;
 	}
 
 	// 2 units down, then the quarters of the hull
@@ -256,10 +275,13 @@ namespace AirModel
 		const Vector3D late = Accelerate(world, player, wishX, wishY, strength, time);
 		const float half = world.Gravity * 0.5f * time;
 		player.Velocity.z -= half;
-		TryPlayerMove(world, player, time);
-		player.Velocity.x += late.x;
-		player.Velocity.y += late.y;
-		player.Velocity.z -= half;
+		player.Stopped = TryPlayerMove(world, player, time);
+		if (!player.Stopped)
+		{
+			player.Velocity.x += late.x;
+			player.Velocity.y += late.y;
+			player.Velocity.z -= half;
+		}
 		Categorize(world, player);
 	}
 
@@ -273,6 +295,7 @@ namespace AirModel
 		player.Velocity.y += late.y;
 		player.Velocity.z -= half;
 		player.Touched = false;
+		player.Stopped = false;
 		player.OnGround = false;
 		player.Friction = FrictionOf(player);
 	}

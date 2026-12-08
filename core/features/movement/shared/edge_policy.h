@@ -78,6 +78,7 @@ namespace EdgePolicy
 		bool AllowEndBrake = true;
 		double HoldCeil = 0.0;               // > 0 (head surf): a hold / catch ending farther off the wall than this costs, and is pulled back
 		EvaluateAtFn EvaluateAt = nullptr;   // set (head surf): a catch is run again from starts 1 ulp off, one that drops there costs
+		bool Head = false;                   // head surf: catches / holds nearer the face than head_policy::GAP_FLOOR lose
 		std::vector<Rail> Rails;            // those that go up the Along way, by Inside
 	};
 

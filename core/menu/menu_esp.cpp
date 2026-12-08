@@ -2,6 +2,11 @@
 #include "menu_esp_state.h"
 #include "menu_internal.h"
 
+void menu_vp_items( );
+void menu_vp_grenade( );
+void menu_vp_items_dropped( );
+void menu_vp_items_preview( );
+
 void esp_ui::draw_page( )
 {
 	constexpr int bar_side_corner      = 4;
@@ -10,6 +15,7 @@ void esp_ui::draw_page( )
 
 	if ( menu_group_begin( "players" ) ) {
 		ImGui::Checkbox( "esp preview", &GET_VARIABLE( g_variables.m_players_preview, bool ) );
+		menu_vp_items_preview( );
 		ImGui::Checkbox( "players", &GET_VARIABLE( g_variables.m_players, bool ) );
 		if ( GET_VARIABLE( g_variables.m_players, bool ) ) {
 			ImGui::OptionPopup(
@@ -276,83 +282,6 @@ void esp_ui::draw_page( )
 				ImVec2( 220.f, -1.f ) );
 		}
 
-		ImGui::Checkbox( "player glow", &GET_VARIABLE( g_variables.m_glow_enable, bool ) );
-		if ( GET_VARIABLE( g_variables.m_glow_enable, bool ) ) {
-			ImGui::OptionPopup(
-				"player glow settings",
-				[ & ]( ) {
-					const bool legacy   = GET_VARIABLE( g_variables.m_glow_legacy, bool );
-					const bool gradient = !legacy && GET_VARIABLE( g_variables.m_glow_gradient, bool );
-
-					ImGui::ColorEdit4( gradient ? "visible inner##player vis glow color" : "player visible##player vis glow color", &GET_VARIABLE( g_variables.m_glow_vis_color, c_color ),
-				                       color_picker_alpha_flags );
-
-					if ( gradient )
-						ImGui::ColorEdit4( "visible outer##player vis glow outer color", &GET_VARIABLE( g_variables.m_glow_vis_outer_color, c_color ), color_picker_alpha_flags );
-
-					ImGui::ColorEdit4( gradient ? "invisible inner##player invis glow color" : "player invisible##player invis glow color",
-				                       &GET_VARIABLE( g_variables.m_glow_invis_color, c_color ), color_picker_alpha_flags );
-
-					if ( gradient )
-						ImGui::ColorEdit4( "invisible outer##player invis glow outer color", &GET_VARIABLE( g_variables.m_glow_invis_outer_color, c_color ), color_picker_alpha_flags );
-
-					ImGui::Checkbox( "accent wave##player glow", &GET_VARIABLE( g_variables.m_glow_wave, bool ) );
-					if ( GET_VARIABLE( g_variables.m_glow_wave, bool ) ) {
-						ImGui::ColorEdit4( "wave color##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_color, c_color ), color_picker_no_alpha_flags );
-						ImGui::SliderFloat( "wave speed##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_speed, float ), 0.05f, 4.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp );
-						if ( !legacy )
-							ImGui::SliderFloat( "wave size##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_size, float ), 0.05f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp );
-						ImGui::SliderFloat( "wave strength##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_strength, float ), 0.f, 1.f, "%.2f",
-					                        ImGuiSliderFlags_AlwaysClamp );
-						if ( !legacy ) {
-							ImGui::SliderFloat( "wave angle##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_angle, float ), -180.f, 180.f, "%.0f deg",
-						                        ImGuiSliderFlags_AlwaysClamp );
-							ImGui::Checkbox( "follow player##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_player, bool ) );
-						}
-					}
-
-					ImGui::Checkbox( "edge pulse##player glow", &GET_VARIABLE( g_variables.m_glow_pulse, bool ) );
-					if ( GET_VARIABLE( g_variables.m_glow_pulse, bool ) ) {
-						ImGui::SliderFloat( "pulse speed##player glow pulse", &GET_VARIABLE( g_variables.m_glow_pulse_speed, float ), 0.1f, 4.f, "%.1fx", ImGuiSliderFlags_AlwaysClamp );
-						ImGui::SliderFloat( "pulse min##player glow pulse", &GET_VARIABLE( g_variables.m_glow_pulse_min, float ), 0.f, 95.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp );
-					}
-
-					ImGui::Checkbox( "legacy##player glow", &GET_VARIABLE( g_variables.m_glow_legacy, bool ) );
-					if ( legacy ) {
-						ImGui::Combo( "style##player glow legacy", &GET_VARIABLE( g_variables.m_glow_legacy_style, int ), "default\0rim\0outline\0pulse\0" );
-						return;
-					}
-
-					ImGui::Checkbox( "normal blending##player glow", &GET_VARIABLE( g_variables.m_glow_normal_blend, bool ) );
-
-					if ( GET_VARIABLE( g_variables.m_glow_normal_blend, bool ) )
-						ImGui::SliderFloat( "thickness##player glow", &GET_VARIABLE( g_variables.m_glow_thickness, float ), 2.f, 30.f, "%.0f px", ImGuiSliderFlags_AlwaysClamp );
-
-					ImGui::Checkbox( "gradient##player glow", &GET_VARIABLE( g_variables.m_glow_gradient, bool ) );
-
-					if ( gradient )
-						ImGui::SliderFloat( "inner size##player glow gradient", &GET_VARIABLE( g_variables.m_glow_gradient_inner, float ), 0.f, 100.f, "%.0f%%",
-					                        ImGuiSliderFlags_AlwaysClamp );
-				},
-				ImVec2( 220.f, -1.f ) );
-		}
-
-		ImGui::Checkbox( "internal player glow", &GET_VARIABLE( g_variables.m_inner_glow, bool ) );
-		if ( GET_VARIABLE( g_variables.m_inner_glow, bool ) ) {
-			ImGui::OptionPopup(
-				"internal player glow settings",
-				[ & ]( ) {
-					ImGui::ColorEdit4( "player visible##inner glow vis color", &GET_VARIABLE( g_variables.m_inner_glow_vis_color, c_color ), color_picker_alpha_flags );
-					ImGui::ColorEdit4( "player invisible##inner glow invis color", &GET_VARIABLE( g_variables.m_inner_glow_invis_color, c_color ), color_picker_alpha_flags );
-					ImGui::SliderFloat( "intensity##inner glow", &GET_VARIABLE( g_variables.m_inner_glow_intensity, float ), 0.25f, 4.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp );
-				},
-				ImVec2( 220.f, -1.f ) );
-		}
-
-		ImGui::EndDisabled( );
-
-		ImGui::BeginDisabled( !GET_VARIABLE( g_variables.m_players, bool ) );
-
 		ImGui::Checkbox( "player avatar", &GET_VARIABLE( g_variables.m_players_avatar, bool ) );
 		if ( GET_VARIABLE( g_variables.m_players_avatar, bool ) ) {
 			ImGui::OptionPopup(
@@ -424,71 +353,7 @@ void esp_ui::draw_page( )
 	}
 	menu_group_end( );
 
-	if ( menu_group_begin( "edicts" ) ) {
-		ImGui::Checkbox( "dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons, bool ) );
-		if ( GET_VARIABLE( g_variables.m_dropped_weapons, bool ) ) {
-			ImGui::OptionPopup(
-				"dropped weapons settings",
-				[ & ]( ) {
-					ImGui::Checkbox( "bounding box##dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons_box, bool ) );
-					if ( GET_VARIABLE( g_variables.m_dropped_weapons_box, bool ) ) {
-						ImGui::ColorEdit4( "box color##dropped weapons bounding box color", &GET_VARIABLE( g_variables.m_dropped_weapons_box_color, c_color ), color_picker_alpha_flags );
-
-						ImGui::Checkbox( "corner bounding box##dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons_box_corner, bool ) );
-						ImGui::Checkbox( "bounding box outline##dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons_box_outline, bool ) );
-
-						if ( GET_VARIABLE( g_variables.m_dropped_weapons_box_outline, bool ) )
-							ImGui::ColorEdit4( "outline color##dropped weapons bounding box outline color", &GET_VARIABLE( g_variables.m_dropped_weapons_box_outline_color, c_color ),
-						                       color_picker_alpha_flags );
-					}
-
-					ImGui::Checkbox( "name##dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons_name, bool ) );
-					if ( GET_VARIABLE( g_variables.m_dropped_weapons_name, bool ) ) {
-						ImGui::SameLine( );
-						ImGui::ColorEdit4( "##dropped weapons name color", &GET_VARIABLE( g_variables.m_dropped_weapons_name_color, c_color ), color_picker_alpha_flags );
-					}
-
-					ImGui::Checkbox( "icons##dropped weapons icon", &GET_VARIABLE( g_variables.m_dropped_weapons_icon, bool ) );
-					if ( GET_VARIABLE( g_variables.m_dropped_weapons_icon, bool ) ) {
-						ImGui::SameLine( );
-						ImGui::ColorEdit4( "##dropped weapons icon color", &GET_VARIABLE( g_variables.m_dropped_weapons_icon_color, c_color ), color_picker_alpha_flags );
-					}
-
-					ImGui::Checkbox( "glow##dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons_glow, bool ) );
-					if ( GET_VARIABLE( g_variables.m_dropped_weapons_glow, bool ) ) {
-						ImGui::ColorEdit4( "glow visible##dropped weapons glow vis color", &GET_VARIABLE( g_variables.m_dropped_weapons_glow_vis_color, c_color ),
-					                       color_picker_alpha_flags );
-						ImGui::ColorEdit4( "glow invisible##dropped weapons glow invis color", &GET_VARIABLE( g_variables.m_dropped_weapons_glow_invis_color, c_color ),
-					                       color_picker_alpha_flags );
-					}
-				},
-				ImVec2( 220.f, -1.f ) );
-		}
-
-		ImGui::Checkbox( "planted bomb", &GET_VARIABLE( g_variables.m_bomb_esp, bool ) );
-		if ( GET_VARIABLE( g_variables.m_bomb_esp, bool ) ) {
-			ImGui::OptionPopup(
-				"planted bomb settings",
-				[ & ]( ) {
-					ImGui::Checkbox( "icon##bomb esp", &GET_VARIABLE( g_variables.m_bomb_esp_icon, bool ) );
-					ImGui::Checkbox( "countdown##bomb esp", &GET_VARIABLE( g_variables.m_bomb_esp_timer, bool ) );
-
-					ImGui::ColorEdit4( "ticking##bomb esp color", &GET_VARIABLE( g_variables.m_bomb_esp_color, c_color ), color_picker_alpha_flags );
-
-					ImGui::ColorEdit4( "defuse in time##bomb esp defuse color", &GET_VARIABLE( g_variables.m_bomb_esp_defuse_color, c_color ), color_picker_alpha_flags );
-
-					ImGui::ColorEdit4( "defuse too late##bomb esp fail color", &GET_VARIABLE( g_variables.m_bomb_esp_fail_color, c_color ), color_picker_alpha_flags );
-				},
-				ImVec2( 220.f, -1.f ) );
-		}
-
-		ImGui::Checkbox( "bomb timer bar", &GET_VARIABLE( g_variables.m_bomb_timer_bar, bool ) );
-		if ( GET_VARIABLE( g_variables.m_bomb_timer_bar, bool ) ) {
-			ImGui::OptionPopup(
-				"bomb timer bar settings", [ & ]( ) { ImGui::SliderInt( "height##bomb timer bar", &GET_VARIABLE( g_variables.m_bomb_timer_bar_position, int ), 0, 1000, "%d px" ); },
-				ImVec2( 220.f, -1.f ) );
-		}
-
+	if ( menu_group_begin( "grenades" ) ) {
 		ImGui::Checkbox( "thrown projectiles", &GET_VARIABLE( g_variables.m_thrown_objects, bool ) );
 		if ( GET_VARIABLE( g_variables.m_thrown_objects, bool ) ) {
 			ImGui::OptionPopup(
@@ -504,6 +369,12 @@ void esp_ui::draw_page( )
 						ImGui::SameLine( );
 						ImGui::ColorEdit4( "##thrown objects icon color", &GET_VARIABLE( g_variables.m_thrown_objects_icon_color, c_color ), color_picker_alpha_flags );
 					}
+					ImGui::MultiCombo( "types##thrown projectile filter", GET_VARIABLE( g_variables.m_thrown_objects_types, std::vector< bool > ),
+					                   { "he grenade", "flashbang", "smoke", "molotov", "decoy" },
+					                   GET_VARIABLE( g_variables.m_thrown_objects_types, std::vector< bool > ).size( ) );
+					ImGui::SliderFloat( "max distance##thrown projectile filter", &GET_VARIABLE( g_variables.m_thrown_objects_max_distance, float ), 0.f, 200.f,
+					                    GET_VARIABLE( g_variables.m_thrown_objects_max_distance, float ) <= 0.f ? "no limit" : "%.0fm",
+					                    ImGuiSliderFlags_AlwaysClamp );
 				},
 				ImVec2( 220.f, -1.f ) );
 		}
@@ -518,6 +389,7 @@ void esp_ui::draw_page( )
 					ImGui::ColorEdit4( "detonation##grenade path detonate color", &GET_VARIABLE( g_variables.m_grenade_path_detonate_color, c_color ), color_picker_alpha_flags );
 
 					ImGui::Checkbox( "effect radius##grenade path", &GET_VARIABLE( g_variables.m_grenade_path_radius, bool ) );
+					ImGui::Checkbox( "pin pulled only##grenade path", &GET_VARIABLE( g_variables.m_grenade_path_pin_pulled_only, bool ) );
 
 					ImGui::SliderFloat( "thickness##grenade path", &GET_VARIABLE( g_variables.m_grenade_path_thickness, float ), 1.f, 5.f, "%.1f px" );
 				},
@@ -531,6 +403,11 @@ void esp_ui::draw_page( )
 		}
 
 		ImGui::Checkbox( "grenade proximity warning", &GET_VARIABLE( g_variables.m_grenade_warning, bool ) );
+		if ( GET_VARIABLE( g_variables.m_grenade_warning, bool ) ) {
+			ImGui::SameLine( );
+			ImGui::ColorEdit4( "##grenade warning color", &GET_VARIABLE( g_variables.m_grenade_warning_color, c_color ), color_picker_alpha_flags );
+		}
+		menu_vp_grenade( );
 	}
 	menu_group_end( );
 
@@ -592,6 +469,160 @@ void esp_ui::draw_page( )
 		}
 
 		ImGui::EndDisabled( );
+	}
+	menu_group_end( );
+
+	if ( menu_group_begin( "glow" ) ) {
+		ImGui::Checkbox( "player glow", &GET_VARIABLE( g_variables.m_glow_enable, bool ) );
+		if ( GET_VARIABLE( g_variables.m_glow_enable, bool ) ) {
+			ImGui::OptionPopup(
+				"player glow settings",
+				[ & ]( ) {
+					const bool legacy   = GET_VARIABLE( g_variables.m_glow_legacy, bool );
+					const bool gradient = !legacy && GET_VARIABLE( g_variables.m_glow_gradient, bool );
+
+					ImGui::ColorEdit4( gradient ? "visible inner##player vis glow color" : "player visible##player vis glow color", &GET_VARIABLE( g_variables.m_glow_vis_color, c_color ),
+				                       color_picker_alpha_flags );
+
+					if ( gradient )
+						ImGui::ColorEdit4( "visible outer##player vis glow outer color", &GET_VARIABLE( g_variables.m_glow_vis_outer_color, c_color ), color_picker_alpha_flags );
+
+					ImGui::ColorEdit4( gradient ? "invisible inner##player invis glow color" : "player invisible##player invis glow color",
+				                       &GET_VARIABLE( g_variables.m_glow_invis_color, c_color ), color_picker_alpha_flags );
+
+					if ( gradient )
+						ImGui::ColorEdit4( "invisible outer##player invis glow outer color", &GET_VARIABLE( g_variables.m_glow_invis_outer_color, c_color ), color_picker_alpha_flags );
+
+					ImGui::Checkbox( "accent wave##player glow", &GET_VARIABLE( g_variables.m_glow_wave, bool ) );
+					if ( GET_VARIABLE( g_variables.m_glow_wave, bool ) ) {
+						ImGui::ColorEdit4( "wave color##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_color, c_color ), color_picker_no_alpha_flags );
+						ImGui::SliderFloat( "wave speed##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_speed, float ), 0.05f, 4.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp );
+						if ( !legacy )
+							ImGui::SliderFloat( "wave size##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_size, float ), 0.05f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "wave strength##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_strength, float ), 0.f, 1.f, "%.2f",
+					                        ImGuiSliderFlags_AlwaysClamp );
+						if ( !legacy ) {
+							ImGui::SliderFloat( "wave angle##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_angle, float ), -180.f, 180.f, "%.0f deg",
+						                        ImGuiSliderFlags_AlwaysClamp );
+							ImGui::Checkbox( "follow player##player glow wave", &GET_VARIABLE( g_variables.m_glow_wave_player, bool ) );
+						}
+					}
+
+					ImGui::Checkbox( "edge pulse##player glow", &GET_VARIABLE( g_variables.m_glow_pulse, bool ) );
+					if ( GET_VARIABLE( g_variables.m_glow_pulse, bool ) ) {
+						ImGui::SliderFloat( "pulse speed##player glow pulse", &GET_VARIABLE( g_variables.m_glow_pulse_speed, float ), 0.1f, 4.f, "%.1fx", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "pulse min##player glow pulse", &GET_VARIABLE( g_variables.m_glow_pulse_min, float ), 0.f, 95.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp );
+					}
+
+					ImGui::Checkbox( "legacy##player glow", &GET_VARIABLE( g_variables.m_glow_legacy, bool ) );
+					if ( legacy ) {
+						ImGui::Combo( "style##player glow legacy", &GET_VARIABLE( g_variables.m_glow_legacy_style, int ), "default\0rim\0outline\0pulse\0" );
+						return;
+					}
+
+					ImGui::Checkbox( "normal blending##player glow", &GET_VARIABLE( g_variables.m_glow_normal_blend, bool ) );
+
+					if ( GET_VARIABLE( g_variables.m_glow_normal_blend, bool ) )
+						ImGui::SliderFloat( "thickness##player glow", &GET_VARIABLE( g_variables.m_glow_thickness, float ), 2.f, 30.f, "%.0f px", ImGuiSliderFlags_AlwaysClamp );
+
+					ImGui::Checkbox( "gradient##player glow", &GET_VARIABLE( g_variables.m_glow_gradient, bool ) );
+
+					if ( gradient )
+						ImGui::SliderFloat( "inner size##player glow gradient", &GET_VARIABLE( g_variables.m_glow_gradient_inner, float ), 0.f, 100.f, "%.0f%%",
+					                        ImGuiSliderFlags_AlwaysClamp );
+				},
+				ImVec2( 220.f, -1.f ) );
+		}
+
+		/* inner glow targets come from the player esp pass ( esp.cpp collect_players ), player glow runs alone */
+		ImGui::BeginDisabled( !GET_VARIABLE( g_variables.m_players, bool ) );
+		ImGui::Checkbox( "internal player glow", &GET_VARIABLE( g_variables.m_inner_glow, bool ) );
+		if ( GET_VARIABLE( g_variables.m_inner_glow, bool ) ) {
+			ImGui::OptionPopup(
+				"internal player glow settings",
+				[ & ]( ) {
+					ImGui::ColorEdit4( "player visible##inner glow vis color", &GET_VARIABLE( g_variables.m_inner_glow_vis_color, c_color ), color_picker_alpha_flags );
+					ImGui::ColorEdit4( "player invisible##inner glow invis color", &GET_VARIABLE( g_variables.m_inner_glow_invis_color, c_color ), color_picker_alpha_flags );
+					ImGui::Checkbox( "follow bones##inner glow", &GET_VARIABLE( g_variables.m_inner_glow_bones, bool ) );
+					if ( GET_VARIABLE( g_variables.m_inner_glow_bones, bool ) )
+						ImGui::SliderFloat( "width##inner glow", &GET_VARIABLE( g_variables.m_inner_glow_bone_width, float ), 10.f, 150.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp );
+					else
+						ImGui::SliderFloat( "size##inner glow", &GET_VARIABLE( g_variables.m_inner_glow_size, float ), 2.f, 30.f, "%.0f px", ImGuiSliderFlags_AlwaysClamp );
+					ImGui::SliderFloat( "intensity##inner glow", &GET_VARIABLE( g_variables.m_inner_glow_intensity, float ), 0.25f, 4.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp );
+				},
+				ImVec2( 220.f, -1.f ) );
+		}
+		ImGui::EndDisabled( );
+	}
+	menu_group_end( );
+
+	if ( menu_group_begin( "items" ) ) {
+		ImGui::Checkbox( "dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons, bool ) );
+		if ( GET_VARIABLE( g_variables.m_dropped_weapons, bool ) ) {
+			ImGui::OptionPopup(
+				"dropped weapons settings",
+				[ & ]( ) {
+					ImGui::Checkbox( "bounding box##dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons_box, bool ) );
+					if ( GET_VARIABLE( g_variables.m_dropped_weapons_box, bool ) ) {
+						ImGui::ColorEdit4( "box color##dropped weapons bounding box color", &GET_VARIABLE( g_variables.m_dropped_weapons_box_color, c_color ), color_picker_alpha_flags );
+
+						ImGui::Checkbox( "corner bounding box##dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons_box_corner, bool ) );
+						ImGui::Checkbox( "bounding box outline##dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons_box_outline, bool ) );
+
+						if ( GET_VARIABLE( g_variables.m_dropped_weapons_box_outline, bool ) )
+							ImGui::ColorEdit4( "outline color##dropped weapons bounding box outline color", &GET_VARIABLE( g_variables.m_dropped_weapons_box_outline_color, c_color ),
+						                       color_picker_alpha_flags );
+					}
+
+					ImGui::Checkbox( "name##dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons_name, bool ) );
+					if ( GET_VARIABLE( g_variables.m_dropped_weapons_name, bool ) ) {
+						ImGui::SameLine( );
+						ImGui::ColorEdit4( "##dropped weapons name color", &GET_VARIABLE( g_variables.m_dropped_weapons_name_color, c_color ), color_picker_alpha_flags );
+					}
+
+					ImGui::Checkbox( "icons##dropped weapons icon", &GET_VARIABLE( g_variables.m_dropped_weapons_icon, bool ) );
+					if ( GET_VARIABLE( g_variables.m_dropped_weapons_icon, bool ) ) {
+						ImGui::SameLine( );
+						ImGui::ColorEdit4( "##dropped weapons icon color", &GET_VARIABLE( g_variables.m_dropped_weapons_icon_color, c_color ), color_picker_alpha_flags );
+					}
+
+					ImGui::Checkbox( "glow##dropped weapons", &GET_VARIABLE( g_variables.m_dropped_weapons_glow, bool ) );
+					if ( GET_VARIABLE( g_variables.m_dropped_weapons_glow, bool ) ) {
+						ImGui::ColorEdit4( "glow visible##dropped weapons glow vis color", &GET_VARIABLE( g_variables.m_dropped_weapons_glow_vis_color, c_color ),
+					                       color_picker_alpha_flags );
+						ImGui::ColorEdit4( "glow invisible##dropped weapons glow invis color", &GET_VARIABLE( g_variables.m_dropped_weapons_glow_invis_color, c_color ),
+					                       color_picker_alpha_flags );
+					}
+					menu_vp_items_dropped( );
+				},
+				ImVec2( 220.f, -1.f ) );
+		}
+
+		ImGui::Checkbox( "planted bomb", &GET_VARIABLE( g_variables.m_bomb_esp, bool ) );
+		if ( GET_VARIABLE( g_variables.m_bomb_esp, bool ) ) {
+			ImGui::OptionPopup(
+				"planted bomb settings",
+				[ & ]( ) {
+					ImGui::Checkbox( "icon##bomb esp", &GET_VARIABLE( g_variables.m_bomb_esp_icon, bool ) );
+					ImGui::Checkbox( "countdown##bomb esp", &GET_VARIABLE( g_variables.m_bomb_esp_timer, bool ) );
+
+					ImGui::ColorEdit4( "ticking##bomb esp color", &GET_VARIABLE( g_variables.m_bomb_esp_color, c_color ), color_picker_alpha_flags );
+
+					ImGui::ColorEdit4( "defuse in time##bomb esp defuse color", &GET_VARIABLE( g_variables.m_bomb_esp_defuse_color, c_color ), color_picker_alpha_flags );
+
+					ImGui::ColorEdit4( "defuse too late##bomb esp fail color", &GET_VARIABLE( g_variables.m_bomb_esp_fail_color, c_color ), color_picker_alpha_flags );
+				},
+				ImVec2( 220.f, -1.f ) );
+		}
+
+		ImGui::Checkbox( "bomb timer bar", &GET_VARIABLE( g_variables.m_bomb_timer_bar, bool ) );
+		if ( GET_VARIABLE( g_variables.m_bomb_timer_bar, bool ) ) {
+			ImGui::OptionPopup(
+				"bomb timer bar settings", [ & ]( ) { ImGui::SliderInt( "height##bomb timer bar", &GET_VARIABLE( g_variables.m_bomb_timer_bar_position, int ), 0, 1000, "%d px" ); },
+				ImVec2( 220.f, -1.f ) );
+		}
+
+		menu_vp_items( );
 	}
 	menu_group_end( );
 

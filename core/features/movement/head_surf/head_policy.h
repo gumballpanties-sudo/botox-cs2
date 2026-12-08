@@ -6,6 +6,10 @@ namespace head_policy
 // hold / catch gap = 7/256 - k*(1-n/64)*0.0195/64,
 // cut n in {8,4,16}/64, k in {.5,.25,.75}. Live 12-06: holds at 0.0226 / 0.0258 kept, lost at 0.0278 / 0.0292.
 constexpr double HOLD_CEIL=7./256.;
+// nearer the face holds are full stops: the chain breaks
+constexpr double GAP_FLOOR=.009;
+// a hold needs the tick's fall over the top's height over the lip; after one the fall is 12..13/64: 1..4/64 chains, 5..6/64 often
+constexpr double BAND_LOW=1./64.,BAND_HIGH=4./64.,BAND_EDGE=6./64.;
 inline double hold_target(int i)
 {
     static constexpr double cut[3]={8.,4.,16.},k[3]={.5,.25,.75};

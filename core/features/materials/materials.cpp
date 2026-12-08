@@ -248,11 +248,9 @@ namespace
 		g_event_manager = event_manager( );
 		if ( !g_event_manager )
 			return;
-		const bool impact  = seh_add_listener( g_event_manager, "bullet_impact" );
-		const bool step    = seh_add_listener( g_event_manager, "player_footstep" );
-		g_listening        = impact || step;
+		g_listening        = seh_add_listener( g_event_manager, "bullet_impact" );
 		g_listen_failed    = !g_listening;
-		MESSAGE_INFO( "[f_materials] listen ( manager %p ) bullet_impact %d player_footstep %d", g_event_manager, impact ? 1 : 0, step ? 1 : 0 );
+		MESSAGE_INFO( "[f_materials] listen ( manager %p ) bullet_impact %d", g_event_manager, g_listening ? 1 : 0 );
 	}
 
 	void unlisten( )
@@ -393,26 +391,55 @@ namespace
 		return effect;
 	}
 
-	void footstep( )
+	void footstep( C_CSPlayerPawn* pawn, const bool landed )
 	{
-		C_CSPlayerPawn* pawn = n_materials::local_pawn( );
-		chain_t& c           = chain( );
-		void* manager        = n_materials::particle_manager( );
-		if ( !pawn || !pawn->IsEntityAlive( ) || !manager || !c.m_particle || !c.m_point )
+		chain_t& c    = chain( );
+		void* manager = n_materials::particle_manager( );
+		CGameSceneNode* node = pawn->GetSceneNode( );
+		if ( !manager || !c.m_particle || !c.m_point || !node )
 			return;
 
 		const char* path = k_footstep_particles[ std::clamp( GET_VARIABLE( g_variables.m_footstep_fx_type, int ), 0, 6 ) ];
 		n_materials::precache( path, 'fcpv' );
 
-		CGameSceneNode* node = pawn->GetSceneNode( );
-		if ( !node )
-			return;
 		const Vector3D origin = node->GetAbsOrigin( );
 		const int effect      = seh_particle( &c, manager, path, &origin );
 
 		static int s_logged = 0;
-		if ( s_logged++ < 3 )
-			MESSAGE_INFO( "[f_materials] footstep fx %s effect %d", path, effect );
+		if ( s_logged++ < 5 )
+			MESSAGE_INFO( "[f_materials] footstep fx %s %s effect %d at %.0f %.0f %.0f", landed ? "land" : "step", path, effect, origin.x, origin.y, origin.z );
+	}
+
+	/* own step clock = sdk CBasePlayer::UpdateStepSound ( walk 400 ms, run 300 ms, ladder 350 ms, speed >= 90, run >= 220 ) + landing.
+	   the server's player_footstep reached the client ~once a minute ( log 12-08: 3 in 76 s while moving ) */
+	float g_step_next  = 0.f;
+	bool g_step_ground = true;
+
+	void footstep_frame( )
+	{
+		C_CSPlayerPawn* pawn = n_materials::local_pawn( );
+		if ( !GET_VARIABLE( g_variables.m_footstep_fx, bool ) || !pawn || !pawn->IsEntityAlive( ) ) {
+			g_step_ground = true;
+			return;
+		}
+
+		const int move_type = pawn->GetMoveType( );
+		const bool ladder   = move_type == MOVETYPE_LADDER;
+		const bool ground   = ( pawn->GetFlags( ) & FL_ONGROUND ) != 0;
+		const bool landed   = ground && !g_step_ground;
+		g_step_ground       = ground;
+		if ( move_type == MOVETYPE_NOCLIP )
+			return;
+
+		const float now      = n_materials::now( );
+		const Vector3D vel   = pawn->GetAbsVelocity( );
+		const float speed    = std::sqrt( vel.x * vel.x + vel.y * vel.y + vel.z * vel.z );
+		const bool moving    = ladder || ( ground && vel.x * vel.x + vel.y * vel.y > 1e-8f );
+		if ( !landed && ( !moving || speed < 90.f || now < g_step_next ) )
+			return;
+
+		g_step_next = now + ( ladder ? 0.35f : speed < 220.f ? 0.4f : 0.3f );
+		footstep( pawn, landed );
 	}
 
 	/* tier1 MurmurHash2, GameEventKeySymbol_t seed */
@@ -592,7 +619,7 @@ void** n_materials::create_material( const char* name, const char* kv3 )
 }
 
 /* CMaterialSystem2 vtable[14] FindOrCreateFromResource ( materialsystem2 0x180037280: 'vmat' name -> resource system [79] load ).
-   the strong handle is never released: the material stays resident and *handle stays the live CMaterial2 */
+   handle lives until level shutdown only ( g_loaded cleared there ): the next map frees + reuses the slot */
 void** n_materials::load_material( const char* vmat )
 {
 	if ( const auto it = g_loaded.find( vmat ); it != g_loaded.end( ) )
@@ -758,6 +785,7 @@ void f_materials::on_frame_stage( const int stage )
 	g_no_ragdolls.apply( GET_VARIABLE( g_variables.m_remove_ragdolls, bool ), 1.0 );
 
 	smoke_frame( false );
+	footstep_frame( );
 	n_materials::textures_frame( false );
 	n_materials::sheen_frame( false );
 	n_materials::chams_frame( false );
@@ -768,15 +796,7 @@ void f_materials::on_paint( ) { }
 void f_materials::on_render( ImDrawList* ) { }
 void f_materials::on_create_move( CUserCmd* ) { }
 
-void f_materials::on_event( void* event, const char* name )
-{
-	if ( g_ctx.m_unloading || !event || !name || std::strcmp( name, "player_footstep" ) != 0 || !GET_VARIABLE( g_variables.m_footstep_fx, bool ) )
-		return;
-
-	const int slot = n_materials::local_slot( );
-	if ( slot >= 0 && n_materials::event_int( event, "userid" ) == slot )
-		footstep( );
-}
+void f_materials::on_event( void*, const char* ) { }
 
 void f_materials::on_level_init( const char* ) { std::fill( std::begin( g_was_alive ), std::end( g_was_alive ), false ); }
 
@@ -785,4 +805,6 @@ void f_materials::on_level_shutdown( )
 	g_smokes.clear( );
 	std::fill( std::begin( g_was_alive ), std::end( g_was_alive ), false );
 	n_materials::textures_level_shutdown( );
+	g_loaded.clear( );
+	g_precached.clear( );
 }

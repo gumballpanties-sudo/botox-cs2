@@ -19,6 +19,7 @@
 
 #include <Windows.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -136,6 +137,50 @@ namespace
 	{
 		return def_idx == 0 || ( def_idx >= 41 && def_idx <= 49 ) || def_idx == 57 || def_idx == 59 || def_idx >= 500;
 	}
+
+	// botox csgo weapon_group, order = m_aimbot_class_*: pistol, heavy pistol, rifle, smg, sniper, scout, heavy; -1 = general
+	int weapon_class( const std::uint16_t def_idx )
+	{
+		switch ( def_idx ) {
+		case 4: case 2: case 36: case 30: case 63: case 61: case 32: case 3: return 0;   // glock elite p250 tec9 cz75 usp p2000 fiveseven
+		case 1: case 64: return 1;                                                         // deagle revolver
+		case 7: case 8: case 10: case 13: case 16: case 60: case 39: return 2;             // ak aug famas galil m4a4 m4a1s sg553
+		case 17: case 33: case 24: case 19: case 26: case 34: case 23: return 3;           // mac10 mp7 ump p90 bizon mp9 mp5sd
+		case 9: case 11: case 38: return 4;                                                // awp g3sg1 scar20
+		case 40: return 5;                                                                 // ssg08
+		case 35: case 25: case 29: case 14: case 28: case 27: return 6;                    // nova xm sawedoff m249 negev mag7
+		default: return -1;
+		}
+	}
+
+	struct aim_settings_t {
+		float fov, smooth, rcs_scale;
+		std::uint32_t hitboxes; // bit per slot: head, neck, chest, stomach
+	};
+
+	std::uint32_t hitbox_mask( const std::vector< bool >& v, const std::size_t base )
+	{
+		std::uint32_t m = 0;
+		for ( std::size_t s = 0; s < 4 && base + s < v.size( ); ++s )
+			if ( v[ base + s ] )
+				m |= 1u << s;
+		return m;
+	}
+
+	aim_settings_t weapon_settings( const std::uint16_t def_idx )
+	{
+		const int c = weapon_class( def_idx );
+		if ( c >= 0 && GET_VARIABLE( g_variables.m_aimbot_class_override, std::vector< bool > )[ c ] )
+			return { GET_VARIABLE( g_variables.m_aimbot_class_fov, std::vector< float > )[ c ],
+			         GET_VARIABLE( g_variables.m_aimbot_class_smooth, std::vector< float > )[ c ],
+			         GET_VARIABLE( g_variables.m_aimbot_class_rcs_scale, std::vector< float > )[ c ],
+			         hitbox_mask( GET_VARIABLE( g_variables.m_aimbot_class_hitboxes, std::vector< bool > ), static_cast< std::size_t >( c ) * 7 ) };
+		return { GET_VARIABLE( g_variables.m_aimbot_fov, float ), GET_VARIABLE( g_variables.m_aimbot_smooth, float ),
+		         GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) ? GET_VARIABLE( g_variables.m_aimbot_rcs_scale, float ) : 0.f,
+		         hitbox_mask( GET_VARIABLE( g_variables.m_aimbot_hitboxes, std::vector< bool > ), 0 ) };
+	}
+
+	std::atomic< float > g_draw_fov{ 0.f }; // createmove -> render thread
 
 	Vector3D get_aim_punch( C_CSPlayerPawn* pawn )
 	{
@@ -297,7 +342,7 @@ void f_aimbot::on_render( ImDrawList* list )
 	if ( !Interfaces::pEngineClient || !Interfaces::pEngineClient->IsInGame( ) )
 		return;
 
-	const float fov = GET_VARIABLE( g_variables.m_aimbot_fov, float );
+	const float fov = g_draw_fov.load( );
 	if ( fov <= 0.f || fov >= 90.f )
 		return;
 
@@ -320,15 +365,19 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 	n_grenade_aim::latch( cmd );
 	run_triggerbot( local_pawn, local_ctrl, cmd );
 
-	if ( !GET_VARIABLE( g_variables.m_aimbot_enable, bool ) || !key_active( GET_VARIABLE( g_variables.m_aimbot_key, key_bind_t ) ) )
+	if ( !GET_VARIABLE( g_variables.m_aimbot_enable, bool ) )
 		return;
 
 	std::uint16_t weapon_def = 0;
-	if ( Globals::ActiveWeapon ) {
+	if ( Globals::ActiveWeapon )
 		weapon_def = reinterpret_cast< C_BaseEntity* >( Globals::ActiveWeapon )->GetAttributeManager( ).GetEconItemView( ).GetDefinitionIndex( );
-		if ( is_non_gun( weapon_def ) )
-			return;
-	}
+	const aim_settings_t settings = weapon_settings( weapon_def );
+	g_draw_fov.store( Globals::ActiveWeapon && is_non_gun( weapon_def ) ? 0.f : settings.fov );
+
+	if ( !key_active( GET_VARIABLE( g_variables.m_aimbot_key, key_bind_t ) ) )
+		return;
+	if ( Globals::ActiveWeapon && is_non_gun( weapon_def ) )
+		return;
 
 	Vector3D* base_view = cmd->GetViewAngles( );
 	Vector3D* cam_view  = Interfaces::pCSGOInput ? Interfaces::pCSGOInput->GetViewAngles( ) : nullptr;
@@ -338,15 +387,15 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 
 	const Vector3D local_eye = Prediction::ShootPosition( cmd );
 	const Vector3D punch     = get_aim_punch( local_pawn );
-	const float rcs_scale    = GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) ? GET_VARIABLE( g_variables.m_aimbot_rcs_scale, float ) : 0.f;
+	const float rcs_scale    = settings.rcs_scale;
 	const Vector3D cur_aim   = normalize_angles( *active_view + punch * rcs_scale );
 
-	const float max_fov      = GET_VARIABLE( g_variables.m_aimbot_fov, float );
+	const float max_fov      = settings.fov;
 	const bool teammates     = GET_VARIABLE( g_variables.m_aimbot_teammates, bool );
 	const bool vis_check     = GET_VARIABLE( g_variables.m_aimbot_vis_check, bool );
 	const bool autowall      = GET_VARIABLE( g_variables.m_aimbot_autowall, bool );
 	const int min_damage     = GET_VARIABLE( g_variables.m_aimbot_min_damage, int );
-	const int hitbox_mode    = GET_VARIABLE( g_variables.m_aimbot_hitbox, int );
+	const std::uint32_t hitbox_mask = settings.hitboxes;
 	const uint8_t local_team = local_pawn->GetTeamNum( );
 
 	// fixed indices shift on agent models with a different skeleton: by-name hitbox centre first, index only as fallback
@@ -404,17 +453,14 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 			}
 		};
 
-		if ( hitbox_mode >= 0 && hitbox_mode < 4 ) {
-			try_bone( hitbox_mode );
-		} else {
-			for ( int s = 0; s < 4; ++s )
+		for ( int s = 0; s < 4; ++s )
+			if ( hitbox_mask & ( 1u << s ) )
 				try_bone( s );
-		}
 	}
 
 	static Vector3D s_old_punch{ };
 	if ( !found ) {
-		if ( GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) && cmd->IsHeld( IN_ATTACK ) && local_pawn->GetShotsFired( ) > 1 ) {
+		if ( rcs_scale > 0.f && cmd->IsHeld( IN_ATTACK ) && local_pawn->GetShotsFired( ) > 1 ) {
 			const Vector3D delta = ( punch - s_old_punch ) * rcs_scale;
 			Vector3D rcs_ang     = normalize_angles( *active_view - delta );
 			if ( !GET_VARIABLE( g_variables.m_aimbot_silent, bool ) && Interfaces::pCSGOInput )
@@ -438,7 +484,7 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 		target = apply_nospread( Globals::ActiveWeapon, cmd->Base( )->RandomSeed, target );
 
 	const bool silent  = GET_VARIABLE( g_variables.m_aimbot_silent, bool );
-	const float smooth = silent ? 1.f : ( std::max )( GET_VARIABLE( g_variables.m_aimbot_smooth, float ), 1.f );
+	const float smooth = silent ? 1.f : ( std::max )( settings.smooth, 1.f );
 	Vector3D final_ang = *active_view;
 	if ( smooth > 1.f ) {
 		const float dp = target.x - active_view->x;

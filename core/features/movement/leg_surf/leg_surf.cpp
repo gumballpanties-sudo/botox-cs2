@@ -1,12 +1,19 @@
 #include "leg_surf.h"
 #include "../shared/trick_plan.h"
+#include "../texturebug/knobs.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
+
+namespace movement::texturebug
+{
+	void NotifyHit(const char* message);
+}
 
 namespace MovementInternal
 {
@@ -72,6 +79,15 @@ namespace LegSurf
 			float Z0 = 0.f, Z1 = 0.f, S0 = 0.f, S1 = 0.f, Low = 0.f;
 		} ride;
 
+		// the kept cmds from the first kept type 5 on, while the ride lasts
+		struct Hang
+		{
+			bool On = false;
+			int Cmds = 0, Hangs = 0, Commits = 0, Surfs = 0, Held = 0, Stopped = 0;
+			float Z0 = 0.f, Z1 = 0.f, S0 = 0.f, S1 = 0.f;
+			ULONGLONG Log = 0;
+		} hang;
+
 		struct Misses
 		{
 			ULONGLONG Last = 0;
@@ -94,6 +110,12 @@ namespace LegSurf
 
 		void RideEnd(const char* why)
 		{
+			if (hang.On)
+			{
+				MESSAGE_INFO("[airstuck] engine hang over: %d cmds (%d type 5, %d commit, %d surf, %d held z, %d stopped), z %.3f -> %.3f, %.1f -> %.1f u/s: %s", hang.Cmds, hang.Hangs,
+					hang.Commits, hang.Surfs, hang.Held, hang.Stopped, hang.Z0, hang.Z1, hang.S0, hang.S1, why);
+			}
+			hang = Hang{};
 			if (ride.On)
 			{
 				MESSAGE_INFO("%s ride over: %d cmds (%d held z, %d solved, %d commit, %d bounce, %d assist, %d kept on tolerance%s), z %.3f -> %.3f, %.1f -> %.1f u/s (lowest %.1f): %s",
@@ -125,6 +147,36 @@ namespace LegSurf
 			ride.Z1 = a.Origin.z;
 			ride.S1 = speed;
 			ride.Low = (std::min)(ride.Low, speed);
+		}
+
+		void HangAdd(const Result& r, const Body& body, const After& a, double ms)
+		{
+			if (!hang.On && r.Type != Kind::AirStuck)
+				return;
+			const float speed = hypotf(a.Velocity.x, a.Velocity.y);
+			if (!hang.On)
+			{
+				hang.On = true;
+				hang.Z0 = body.P.Origin.z;
+				hang.S0 = hypotf(body.P.Velocity.x, body.P.Velocity.y);
+				hang.Log = GetTickCount64();
+				MESSAGE_INFO("[airstuck] engine hang start: %s%s, z %.3f, %.1f -> %.1f u/s predicted, vz %.2f -> %.2f, gap %.5f, wall %.3f %.3f", r.Why, r.Head ? " head" : "", body.P.Origin.z,
+					hang.S0, hypotf(r.Pred.Vx, r.Pred.Vy), body.P.Velocity.z, r.Pred.Vz, r.Gap, r.Nx, r.Ny);
+			}
+			const bool commit = r.Type == Kind::Surf && std::strcmp(r.Why, "commit") == 0;
+			++hang.Cmds;
+			hang.Hangs += r.Type == Kind::AirStuck;
+			hang.Commits += commit;
+			hang.Surfs += r.Type == Kind::Surf && !commit;
+			hang.Held += a.Origin.z == body.P.Origin.z;
+			hang.Stopped += speed < 1.f;
+			hang.Z1 = a.Origin.z;
+			hang.S1 = speed;
+			if (hang.Cmds == 3 && AirStuckVars::HitNotification)
+				movement::texturebug::NotifyHit("AirStuck holding");
+			if (TrickCore::Every(hang.Log, 1000))
+				MESSAGE_INFO("[airstuck] engine hang: cmd %d, held z %d, stopped %d (live 2D < 1), live 2D %.3f, z %.4f, kept by type 5 %d / commit %d / surf %d, %.2f ms", hang.Cmds,
+					hang.Held, hang.Stopped, speed, a.Origin.z, hang.Hangs, hang.Commits, hang.Surfs, ms);
 		}
 
 		// why an airborne cmd was not taken, once a second
@@ -365,6 +417,29 @@ namespace LegSurf
 			return nullptr;
 		}
 
+		// search L497-573, any vz: the duck alternative as SurfPath, then the hang search (null = type 5)
+		const char* AirStuckPath(CUserCmd* pCommand, const World& w, const Body& body, const Switches& sw, bool inDuck, float capMs, Result& r)
+		{
+			const Check pc = PreCheck(pCommand, w, body, inDuck, sw.DuckPose, r.Work);
+			Body alt;
+			const Body* prim = &body;
+			const Body* sec = nullptr;
+			if (!pc.Stable)
+			{
+				if (!Toggle(w, body, alt))
+				{
+					LastAirStuck = AirStuckStats{};
+					LastAirStuck.Why = "as: no room to stand";
+					return LastAirStuck.Why;
+				}
+				prim = &alt;
+				sec = &body;
+			}
+			if (AirStuck(w, *prim, sec, r, AirModel::Clock() + capMs))
+				return nullptr;
+			return LastAirStuck.Why && *LastAirStuck.Why ? LastAirStuck.Why : "as: nothing found";
+		}
+
 		// top 2: bit-exact, else still in the air, same duck and (hold types) z / vz near the prediction
 		const char* KeepRule(const Result& r, const After& a, bool& exact)
 		{
@@ -379,9 +454,12 @@ namespace LegSurf
 			// approach holds nothing: duck held while the game still ducks in (sim hull is instant) is fine
 			if (a.Ducked != r.Duck && r.Type != Kind::Approach)
 				return "kept check: duck differs";
-			const bool holdType = r.Type == Kind::Surf || r.Type == Kind::Bounce;
+			const bool holdType = r.Type == Kind::Surf || r.Type == Kind::Bounce || r.Type == Kind::AirStuck;
 			if (holdType && !(std::fabs(a.Velocity.z - q.Vz) < 1.f && std::fabs(a.Origin.z - q.Origin.z) < 0.02f))
 				return "kept check: z / vz off";
+			// top L446-449
+			if (r.Type == Kind::AirStuck && !(hypotf(q.Vx, q.Vy) + 1.f > hypotf(a.Velocity.x, a.Velocity.y)))
+				return "kept check: faster than the hang";
 			return nullptr;
 		}
 
@@ -498,21 +576,30 @@ namespace MovementInternal
 		}
 
 		const bool ownedLast = Last.Valid && Last.Command + 1 == command;
-		if (ownedLast && (Last.Type == Kind::Surf || Last.Type == Kind::Bounce))
+		if (ownedLast && (Last.Type == Kind::Surf || Last.Type == Kind::Bounce || Last.Type == Kind::AirStuck))
 		{
 			LegSurfHitCommand = Last.Command;
-			LegSurfHitType = static_cast<int>(Last.Type);
+			// top L128-139: a surf whose line's own bind is off came from the air stuck bind
+			const bool forced = Last.Type == Kind::Surf && sw.AirStuck && !(Last.Head ? sw.Head : sw.Leg);
+			LegSurfHitType = static_cast<int>(forced ? Kind::AirStuck : Last.Type);
 			LegSurfLastHead = Last.Head;
 			LegSurfRideCmds = ride.Cmds;
 		}
 		Last.Valid = false;
 
+		// search L973-974: the air stuck bind searches both lines; the binds themselves name the hits
+		Switches eff = sw;
+		eff.Leg = sw.Leg || sw.AirStuck;
+		eff.Head = sw.Head || sw.AirStuck;
+
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
 		Tag = sw.Head && !sw.Leg ? "[leg surf] head" : "[leg surf]";
-		if (!(sw.Leg || sw.Head || sw.AnyBounce()) || !pPawn || !Globals::LocalPlayerController || !pPawn->IsEntityAlive())
+		if (!(sw.Leg || sw.Head || sw.AnyBounce() || sw.AirStuck) || !pPawn || !Globals::LocalPlayerController || !pPawn->IsEntityAlive())
 			return RideEnd("switched off");
 
-		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || TextureBugActive || EdgeAssistMoves(command) || (RunHeld && !ownedLast && (sw.Leg || sw.AnyBounce())))
+		// the old air stuck had the last cmd: the engine still gets the first try on this one
+		const bool afterOld = sw.AirStuck && AirStuckOldCommand + 1 == command;
+		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || TextureBugActive || EdgeAssistMoves(command) || (RunHeld && !ownedLast && !afterOld && (eff.Leg || sw.AnyBounce())))
 		{
 			static ULONGLONG ownerLog = 0;
 			if (TrickCore::Every(ownerLog, 1000))
@@ -564,9 +651,36 @@ namespace MovementInternal
 		const char* why = nullptr;
 		LastSolve = SolveStats{};
 		const int runs0 = CandRuns;
-		if (body.P.Velocity.z > RISE_VZ)
+		const char* asWhy = nullptr;
+		if (sw.AirStuck)
 		{
-			if (sw.AnyBounce())
+			const float capMs = std::isfinite(AirStuckVars::SearchMs) ? std::clamp(AirStuckVars::SearchMs, 0.5f, 50.f) : 7.9f;
+			const Stopwatch asClock;
+			asWhy = AirStuckPath(pCommand, w, body, eff, inDuck, capMs, r);
+			const double asMs = asClock.Ms();
+			const AirStuckStats& s = LastAirStuck;
+			static ULONGLONG searchLog = 0, timeLog = 0;
+			if (TrickCore::Every(searchLog, 1000))
+				MESSAGE_INFO("[airstuck] engine search: %s (rising %d leg %d head %d, gap %.5f, prev %d), %.1f u/s in, %d cands %d kept %d tried, pick %d at %.1f u/s, verify budget left %d, work %d, %.2f ms",
+					asWhy ? asWhy : "type 5", s.Rising ? 1 : 0, s.Leg ? 1 : 0, s.Head ? 1 : 0, s.Gap, s.Prev ? 1 : 0, s.Speed0, s.Cands, s.Kept, s.Tried, s.Pick, s.PickSpeed, s.BudgetLeft,
+					r.Work, asMs);
+			if (s.OutOfTime && TrickCore::Every(timeLog, 1000))
+				MESSAGE_INFO("[airstuck] engine out of time: %.2f of %.1f ms (%s, %d cands %d tried)", asMs, capMs, asWhy ? asWhy : "type 5", s.Cands, s.Tried);
+		}
+		// type 5 ends the search (srch L947-949): no bounce, surf or assist this cmd
+		const bool hung = r.Type == Kind::AirStuck;
+		const int asWork = hung ? 0 : r.Work;
+		if (!hung)
+		{
+			AirStuckPrevOff();
+			r = Result{};
+			r.Duck = body.P.Ducked;
+		}
+		if (hung)
+			why = nullptr;
+		else if (body.P.Velocity.z > RISE_VZ)
+		{
+			if (eff.AnyBounce())
 			{
 				live = LiveCheck{};
 				live.Cmd = pCommand;
@@ -578,7 +692,7 @@ namespace MovementInternal
 				live.W = &w;
 				live.B = &body;
 				BounceGameCheck = GameKeepsBounce;
-				why = BouncePath(pCommand, w, body, sw, inDuck, r);
+				why = BouncePath(pCommand, w, body, eff, inDuck, r);
 				BounceGameCheck = nullptr;
 				live.Cmd = nullptr;
 				static ULONGLONG checkLog = 0;
@@ -590,10 +704,11 @@ namespace MovementInternal
 			else
 				why = "rising";
 		}
-		else if (sw.Leg || sw.Head)
-			why = SurfPath(pCommand, w, body, sw, inDuck, r);
+		else if (eff.Leg || eff.Head)
+			why = SurfPath(pCommand, w, body, eff, inDuck, r);
 		else
 			why = "falling, leg surf off";
+		r.Work += asWork;
 		const double searchMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 		const double searchQueryMs = QueryMs, searchTrialMs = trialMs;
 		const int searchQueries = Queries, searchTrials = trials;
@@ -607,17 +722,17 @@ namespace MovementInternal
 			coast.Yaw0 = coast.Yaw1 = FLT_MIN;
 			const TickRec c = SimPlan(w, body, coast);
 			const Vector3D d = ownedLast ? body.P.Origin - Last.Pred.Origin : Vector3D(NAN, NAN, NAN);
-			MESSAGE_INFO("[leg surf] after catch +%d: start - predicted d %.4f %.4f %.4f, vz %.3f (predicted %.3f), gap %.5f, coast dz %.4f gap %.5f vz %.3f, now type %d (%s) %s",
-				follow.K, d.x, d.y, d.z, body.P.Velocity.z, ownedLast ? Last.Pred.Vz : NAN, gapAt(body.P.Origin), body.P.Origin.z - c.Origin.z, gapAt(c.Origin), c.Vz,
-				static_cast<int>(r.Type), r.Why ? r.Why : "", why ? why : "");
+			MESSAGE_INFO("[leg surf] after catch +%d: start - predicted d %.4f %.4f %.4f, vz %.3f (predicted %.3f), 2D %.3f, gap %.5f, coast dz %.4f gap %.5f vz %.3f, now type %d (%s) %s",
+				follow.K, d.x, d.y, d.z, body.P.Velocity.z, ownedLast ? Last.Pred.Vz : NAN, hypotf(body.P.Velocity.x, body.P.Velocity.y), gapAt(body.P.Origin), body.P.Origin.z - c.Origin.z,
+				gapAt(c.Origin), c.Vz, static_cast<int>(r.Type), r.Why ? r.Why : "", why ? why : "");
 		}
 
 		double assistMs = 0.0;
-		if (sw.AssistFov > 0.f && sw.MaxTicks > 0)
+		if (!hung && eff.AssistFov > 0.f && eff.MaxTicks > 0)
 		{
 			const Stopwatch assistClock;
 			Result steer;
-			Switches legOnly = sw;
+			Switches legOnly = eff;
 			legOnly.Head = false;
 			if (Assist(w, body, legOnly, r, CandRuns != runs0, steer))
 				r = steer;
@@ -635,6 +750,9 @@ namespace MovementInternal
 		if (r.Type == Kind::None)
 		{
 			const char* reason = why ? why : (r.Why && *r.Why ? r.Why : "nothing found");
+			// the air stuck bind: its own reason (the surf path behind it found nothing either)
+			if (asWhy)
+				reason = asWhy;
 			Miss(reason);
 			return RideEnd(reason);
 		}
@@ -655,6 +773,8 @@ namespace MovementInternal
 			reject = "kept check: plan not writable";
 		else if (!Trial(pCommand, a))
 			reject = "kept check: no trial";
+		else if (a.Ground)
+			reject = "kept check: plan lands (jumpbug / bhop get the cmd)"; // owning it skips jb + bhop in Movement::Run
 		else
 			reject = KeepRule(r, a, exact);
 
@@ -662,14 +782,22 @@ namespace MovementInternal
 		{
 			save.Restore(pCommand);
 			Record = record;
+			// top RejectReset: u16 0x1b8 = 0 (seed and the air stuck prev)
 			DropSeed();
+			AirStuckPrevOff();
 			AssistReject();
-			static ULONGLONG rejectLog = 0;
+			static ULONGLONG rejectLog = 0, hangRejectLog = 0;
 			if (TrickCore::Every(rejectLog, 250))
 			{
 				MESSAGE_INFO("[leg surf] %s: type %d (%s), live - predicted d %.4f %.4f %.4f, vz %.3f (predicted %.3f), ground %d/%d, ducked %d/%d, gap %.5f", reject,
 					static_cast<int>(r.Type), r.Why, a.Origin.x - r.Pred.Origin.x, a.Origin.y - r.Pred.Origin.y, a.Origin.z - r.Pred.Origin.z, a.Velocity.z, r.Pred.Vz,
 					a.Ground ? 1 : 0, r.Pred.Ended ? 1 : 0, a.Ducked ? 1 : 0, r.Duck ? 1 : 0, r.Gap);
+			}
+			if (hung && TrickCore::Every(hangRejectLog, 250))
+			{
+				MESSAGE_INFO("[airstuck] engine %s: live 2D %.3f predicted %.3f, live - predicted d %.4f %.4f %.4f, vz %.3f (predicted %.3f), z %.4f, gap %.5f", reject,
+					hypotf(a.Velocity.x, a.Velocity.y), hypotf(r.Pred.Vx, r.Pred.Vy), a.Origin.x - r.Pred.Origin.x, a.Origin.y - r.Pred.Origin.y, a.Origin.z - r.Pred.Origin.z,
+					a.Velocity.z, r.Pred.Vz, body.P.Origin.z, r.Gap);
 			}
 			Miss(reject);
 			return RideEnd(reject);
@@ -686,6 +814,8 @@ namespace MovementInternal
 		Last.ViewYaw = viewYaw;
 		Last.Pred = r.Pred;
 		RideAdd(r, body, a, exact, ms);
+		const bool hangStart = hung && !hang.On;
+		HangAdd(r, body, a, ms);
 
 		static ULONGLONG looseLog = 0;
 		if (!exact && TrickCore::Every(looseLog, 1000))
@@ -693,8 +823,9 @@ namespace MovementInternal
 				a.Origin.x - r.Pred.Origin.x, a.Origin.y - r.Pred.Origin.y, a.Origin.z - r.Pred.Origin.z, a.Velocity.x - r.Pred.Vx, a.Velocity.y - r.Pred.Vy, a.Velocity.z - r.Pred.Vz,
 				trials, trialMs);
 
-		// a catch or hold this cmd (vz reset near the hold value): the next 3 cmds tell whether the game keeps it
-		if (r.Type == Kind::Surf && r.Pred.Vz > -9.5f && body.P.Velocity.z <= -9.5f + 3.f && r.LineValid)
+		// a catch or hold this cmd (vz reset near the hold value) or a hang's first: the next 3 cmds tell whether the game keeps it
+		const bool caught = r.Type == Kind::Surf && r.Pred.Vz > -9.5f && body.P.Velocity.z <= -9.5f + 3.f;
+		if ((caught || hangStart) && r.LineValid)
 		{
 			follow = Follow{};
 			follow.Left = 3;
@@ -702,8 +833,9 @@ namespace MovementInternal
 			follow.Ny = r.Ny;
 			follow.Gap = r.Gap;
 			follow.From = body.P.Origin;
-			MESSAGE_INFO("%s catch kept (%s%s): z %.4f -> %.4f predicted, vz %.3f -> %.3f, gap %.5f -> %.5f, live z %.4f vz %.3f", Tag, r.Why, r.Head ? ", head" : "", body.P.Origin.z, r.Pred.Origin.z,
-				body.P.Velocity.z, r.Pred.Vz, r.Gap, r.Gap + r.Nx * (r.Pred.Origin.x - body.P.Origin.x) + r.Ny * (r.Pred.Origin.y - body.P.Origin.y), a.Origin.z, a.Velocity.z);
+			if (caught)
+				MESSAGE_INFO("%s catch kept (%s%s): z %.4f -> %.4f predicted, vz %.3f -> %.3f, gap %.5f -> %.5f, live z %.4f vz %.3f", Tag, r.Why, r.Head ? ", head" : "", body.P.Origin.z, r.Pred.Origin.z,
+					body.P.Velocity.z, r.Pred.Vz, r.Gap, r.Gap + r.Nx * (r.Pred.Origin.x - body.P.Origin.x) + r.Ny * (r.Pred.Origin.y - body.P.Origin.y), a.Origin.z, a.Velocity.z);
 		}
 	}
 

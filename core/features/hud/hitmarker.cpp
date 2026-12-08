@@ -1,5 +1,6 @@
 #include "hud.h"
 #include "../movement/movement.h"
+#include "vp_impacts.h"
 
 
 #include <algorithm>
@@ -169,6 +170,8 @@ void n_hud::hit_level_change( )
 
 void n_hud::hit_render( )
 {
+	n_vp_impacts::render( );
+
 	if ( const unsigned serial = g_hit_serial; serial != g_hit_seen ) {
 		g_hit_seen        = serial;
 		s_show_hitmarker  = true;

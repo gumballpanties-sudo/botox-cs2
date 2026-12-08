@@ -2,6 +2,7 @@
 #include "../materials/materials.h"
 #include "../../renderer/drawing.h"
 #include "../hud/hud.h"
+#include "../hud/vp_impacts.h"
 
 #include <algorithm>
 #include <cmath>
@@ -108,6 +109,20 @@ namespace
 			list.pop_front( );
 	}
 
+	/* tracer style 4 = velocity particle tracer ( spawned once, the vpcf fades itself ), 0..3 = screen beams below */
+	constexpr int k_tracer_particle = 4;
+
+	void add_tracer( const Vector3D& from, const Vector3D& to, const float now, const bool team )
+	{
+		if ( GET_VARIABLE( g_variables.m_bullet_tracers_sprite, int ) == k_tracer_particle ) {
+			n_vp_impacts::particle_tracer( from, to,
+			                               GET_VARIABLE( team ? g_variables.m_bullet_tracers_team_color : g_variables.m_bullet_tracers_local_color, c_color ),
+			                               std::clamp( GET_VARIABLE( g_variables.m_bullet_tracers_life, float ), 0.1f, 10.f ) );
+			return;
+		}
+		push_capped( g_tracers, tracer_t{ from, to, now, team }, 256 );
+	}
+
 	void on_shot( C_CSPlayerPawn* pawn )
 	{
 		if ( !Interfaces::pCSGOInput )
@@ -134,7 +149,7 @@ namespace
 			push_capped( g_boxes, point_t{ hit, now }, 256 );
 
 		if ( GET_VARIABLE( g_variables.m_bullet_tracers, bool ) && GET_VARIABLE( g_variables.m_bullet_tracers_local, bool ) )
-			push_capped( g_tracers, tracer_t{ eye, hit, now }, 256 );
+			add_tracer( eye, hit, now, false );
 	}
 
 	/* botox delusional / airplane trail: one segment per 4 u moved, so the count follows speed * life, not fps */
@@ -293,11 +308,13 @@ static void bullet_impact( void* event )
 	if ( trace.Fraction < 0.99f || !sane_position( from ) )
 		return;
 
-	push_capped( g_tracers, tracer_t{ from, position, now, true }, 256 );
+	add_tracer( from, position, now, true );
 }
 
 void n_world::bullets_event( void* event, const char* name )
 {
+	n_vp_impacts::on_event( event, name );
+
 	if ( std::strcmp( name, "bullet_impact" ) == 0 ) {
 		bullet_impact( event );
 		return;
@@ -339,6 +356,7 @@ void n_world::bullets_event( void* event, const char* name )
 
 void n_world::bullets_paint( )
 {
+	n_vp_impacts::on_paint( );
 	const float now = n_world::now( );
 
 	if ( !GET_VARIABLE( g_variables.m_bullet_tracers, bool ) )
@@ -412,6 +430,7 @@ void n_world::bullets_paint( )
 
 void n_world::bullets_reset( )
 {
+	n_vp_impacts::reset( );
 	g_tracers.clear( );
 	g_own_impacts.clear( );
 	g_boxes.clear( );

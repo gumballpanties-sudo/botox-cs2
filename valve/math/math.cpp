@@ -20,9 +20,15 @@ int Math::CalculateSegments(float radius)
     return segments;
 }
 
+const float (*Math::ViewMatrix())[4][4]
+{
+    static const float(*matrix)[4][4] = reinterpret_cast<const float(*)[4][4]>(Utils::Memory::RelativeAddress(Utils::Memory::SignatureScan("client.dll", "48 8D 0D ? ? ? ? 48 89 44 24 ? 48 89 4C 24 ? 4C 8D 0D"), 3, 7));
+    return matrix;
+}
+
 bool Math::WorldToScreen(const Vector3D& worldPos, Vector2D& screenPos)
 {
-    static float(*ViewMatrix)[4][4] = reinterpret_cast<float(*)[4][4]>(Utils::Memory::RelativeAddress(Utils::Memory::SignatureScan("client.dll", "48 8D 0D ? ? ? ? 48 89 44 24 ? 48 89 4C 24 ? 4C 8D 0D"), 3, 7));
+    const float(*ViewMatrix)[4][4] = Math::ViewMatrix();
 
     if (!ViewMatrix)
         return false;

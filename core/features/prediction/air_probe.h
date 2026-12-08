@@ -55,8 +55,9 @@ namespace AirProbe
 	// the game's air move was found and hooked
 	bool Ready();
 
-	// The next trial's own command (not the ones before it) calls the handler in its first air move.
-	void Arm(HandlerFn handler, void* pContext);
+	// The next trial's own command (not the ones before it) calls the handler in its first air move, or `airMove` air moves later
+	// (1: the second piece of a tick cut in two).
+	void Arm(HandlerFn handler, void* pContext, int airMove = 0);
 
 	// no call any more. True: the handler was called.
 	bool Disarm();

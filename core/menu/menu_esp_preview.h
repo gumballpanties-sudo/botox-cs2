@@ -44,7 +44,19 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		const ImVec2 body( pos.x + padding, pos.y + menu_band_height + padding );
 		const ImVec2 body_end( body.x + body_size.x, body.y + body_size.y );
 		const float rounding = ImMax( style.WindowRounding - 2.f, 0.f );
-		list->AddRectFilled( body, body_end, ImGui::GetColorU32( ImGuiCol_ChildBg ) | IM_COL32_A_MASK, rounding );
+		const int background = GET_VARIABLE( g_variables.m_vp_items_preview_background, int );
+		if ( background == 0 )
+			list->AddRectFilled( body, body_end, ImGui::GetColorU32( ImGuiCol_ChildBg ) | IM_COL32_A_MASK, rounding );
+		else if ( background == 2 ) {
+			constexpr float cell = 10.f;
+			list->PushClipRect( body, body_end, true );
+			for ( float cy = body.y; cy < body_end.y; cy += cell )
+				for ( float cx = body.x; cx < body_end.x; cx += cell ) {
+					const bool odd = ( ( static_cast< int >( ( cx - body.x ) / cell ) + static_cast< int >( ( cy - body.y ) / cell ) ) & 1 ) != 0;
+					list->AddRectFilled( ImVec2( cx, cy ), ImVec2( cx + cell, cy + cell ), odd ? IM_COL32( 40, 40, 44, 230 ) : IM_COL32( 24, 24, 27, 230 ) );
+				}
+			list->PopClipRect( );
+		}
 
 		static float s_split = 0.96f;
 		static bool s_drag   = false; // split handle; model does not turn
@@ -171,11 +183,12 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		player.alpha          = 1.f;
 		player.name           = "botox";
 		player.bot            = false;
-		player.health         = 87;
-		player.health_factor  = 0.87f;
+		player.health         = std::clamp( GET_VARIABLE( g_variables.m_vp_items_preview_health, int ), 0, 100 );
+		player.health_factor  = static_cast< float >( player.health ) / 100.f;
 		player.distance       = 420.f;
 		player.weapon_def_idx = agent ? 40 : 7; // agent holds the ssg 08, outline = ak-47
-		player.ammo_factor    = 0.72f;
+		player.ammo_factor    = static_cast< float >( std::clamp( GET_VARIABLE( g_variables.m_vp_items_preview_ammo, int ), 0, ( std::max )( 1, GET_VARIABLE( g_variables.m_vp_items_preview_max_ammo, int ) ) ) ) /
+		                        static_cast< float >( ( std::max )( 1, GET_VARIABLE( g_variables.m_vp_items_preview_max_ammo, int ) ) );
 		player.money          = 4200;
 		std::fill_n( player.flags, static_cast< int >( player_flags_max ), true ); // preview shows every flag picked in the menu
 

@@ -77,6 +77,7 @@ namespace
 	{
 		bool Release = false; // the duck let go
 		bool Press = false;   // the duck pressed now, let go in the next command
+		bool Coast = false;   // with a cut: no key before it, the plan's key from it on
 	};
 
 	// taken back when a later pass goes over the same cmd
@@ -242,6 +243,8 @@ namespace
 		int Refused = 0;
 		int PickRobust = 0, PickFragile = 0;    // rail catches written, checked from starts 1 ulp off
 		int TriedRobust = 0, TriedFragile = 0;  // every checked catch of the searches
+		int EntryTries = 0, Entered = 0, DeepKept = 0;  // band entry searches, cut catches taken, deep catches kept
+		int EntryBands[4]{};
 		float StartZ = 0.f;
 		float LastZ = 0.f;
 		float LipZ = 0.f;
@@ -253,6 +256,7 @@ namespace
 	ULONGLONG ComingOff = 0;
 	ULONGLONG RailLog = 0;
 	ULONGLONG RailTimeLog = 0;
+	ULONGLONG EntryLog = 0;
 	ULONGLONG FaceLog = 0;
 	ULONGLONG PhaseLog = 0;
 	uint32_t ScannedCommand = 0;
@@ -285,6 +289,9 @@ namespace
 		MESSAGE_INFO("[headsurf] surf fragility: written %d robust / %d fragile (of %d / %d catches tried); the game kept %d robust, %d fragile, lost %d robust, %d fragile",
 			Surf.PickRobust, Surf.PickFragile, Surf.TriedRobust, Surf.TriedFragile, FragileSeen[0], FragileSeen[1], FragileSeen[2], FragileSeen[3]);
 		std::fill(std::begin(FragileSeen), std::end(FragileSeen), 0);
+		if (Surf.EntryTries > 0)
+			MESSAGE_INFO("[headsurf] surf entries: %d of %d band entries taken (bands %d / %d / %d / %d), %d deep catches kept", Surf.Entered, Surf.EntryTries,
+				Surf.EntryBands[0], Surf.EntryBands[1], Surf.EntryBands[2], Surf.EntryBands[3], Surf.DeepKept);
 	}
 
 	bool RunEndedSinceStage = false;
@@ -376,9 +383,34 @@ namespace
 		pCommand->ButtonState.ValueScroll &= ~static_cast<uint64_t>(IN_DUCK);
 	}
 
+	// the first piece without a key (the held one of the cmd must not leak into it), the plan's key at the cut
+	void CoastFirstPiece(CUserCmd* pCommand, float startForward, float startLeft, const HeadPlan& plan, float cut)
+	{
+		auto& moves = pCommand->CSGOUserCmd.BaseUserCmd->SubtickMoves;
+		const int count = StepCount(pCommand);
+		CSubtickMoveStep* pFirst = moves.pRep && count > 0 ? moves.pRep->tElements[0] : nullptr;
+		if (!pFirst || pFirst->Buttons != 0 || pFirst->When > 0.f)
+			return;
+		for (int i = 1; i < count; ++i)
+		{
+			CSubtickMoveStep* pStep = moves.pRep->tElements[i];
+			if (!pStep || pStep->Buttons != 0 || pStep->When != cut)
+				continue;
+			pFirst->SetBits(MOVESTEP_BITS_ANALOG_FORWARD_DELTA | MOVESTEP_BITS_ANALOG_LEFT_DELTA);
+			pFirst->AnalogForwardDelta = -startForward;
+			pFirst->AnalogLeftDelta = -startLeft;
+			pStep->SetBits(MOVESTEP_BITS_ANALOG_FORWARD_DELTA | MOVESTEP_BITS_ANALOG_LEFT_DELTA);
+			pStep->AnalogForwardDelta = plan.Forward;
+			pStep->AnalogLeftDelta = plan.Left;
+			return;
+		}
+	}
+
 	void Apply(CUserCmd* pCommand, float startForward, float startLeft, float viewYaw, const HeadPlan& plan, float cut, bool duckHeld)
 	{
 		ApplyMove(pCommand, startForward, startLeft, viewYaw, plan, cut, SILENT);
+		if (plan.Coast && cut > 0.f && cut < 1.f)
+			CoastFirstPiece(pCommand, startForward, startLeft, plan, cut);
 		DropEmptySteps(pCommand);
 
 		if (plan.Press)
@@ -1603,6 +1635,235 @@ namespace
 		return false;
 	}
 
+	// ---- band entry ----
+	// the tick cut (n/64 no key, then a push) so the catch lands 1..6/64 over the lip where holds chain; push windows are 0.001 deg
+	constexpr double ENTRY_MS = 2.5;
+	constexpr double ENTRY_LATEST = 7.0;       // ms into the search: keeps the slowest cmds where they were
+	constexpr int ENTRY_CUTS = 4;
+	constexpr int ENTRY_PUSHES = 96;           // per cut
+	constexpr int ENTRY_HITS = 3;
+
+	struct EntryHit
+	{
+		HeadPlan Plan;
+		int At = 0;
+		int Band = -1;                           // 0: 1..4/64, 1: 5..6/64, 2 / 3: the same one free tick lower
+		double Inside = 0.0, Gap = 0.0, Add = 0.0, Score = 1e9;
+		TrialResult Result;
+	};
+
+	struct EntryCount
+	{
+		int Cuts = 0, Pushes = 0, Holds = 0, Checks = 0;
+		const char* Refused = nullptr;
+		double Ms = 0.0;
+	};
+
+	int EntryBand(double inside, double next)
+	{
+		const double e = 1e-6;
+		if (inside >= head_policy::BAND_LOW - e && inside <= head_policy::BAND_EDGE + e)
+			return inside <= head_policy::BAND_HIGH + e ? 0 : 1;
+		const double lower = inside - next;
+		if (lower >= head_policy::BAND_LOW - e && lower <= head_policy::BAND_EDGE + e)
+			return lower <= head_policy::BAND_HIGH + e ? 2 : 3;
+		return -1;
+	}
+
+	struct EntryProbe
+	{
+		Search* pSearch = nullptr;
+		const EdgePolicy::Input* pIn = nullptr;
+		double Inside = 0.0, StartZ = 0.0, Below = 0.0, Along = 0.0, Gravity = 800.0, Phase = 0.0, Until = 0.0;
+		float Piece = 0.f;
+		int Pushes = 0, Holds = 0;
+		EntryHit Best;
+		const char* Refused = nullptr;
+	};
+
+	// in the air move of the second piece of a trial of the cut plan
+	void EntryHandler(AirProbe::Call& call, void* pContext)
+	{
+		EntryProbe& p = *static_cast<EntryProbe*>(pContext);
+		const EdgePolicy::Input& in = *p.pIn;
+		if (std::fabs(call.FrameTime() - p.Piece) > 1e-6f)
+		{
+			p.Refused = "piece";
+			return;
+		}
+		if (std::fabs(call.Forward()) > std::fabs(call.Side()) * 1e-4f || call.Side() == 0.f)
+		{
+			p.Refused = "move";
+			return;
+		}
+
+		const float* o = call.Origin();
+		const float* v = call.Velocity();
+		const double inside = p.Inside + (static_cast<double>(o[2]) - p.StartZ);
+		const double gap0 = in.NormalX * o[0] + in.NormalY * o[1] - in.Face;
+		if (!(inside < p.Below) || gap0 < head_policy::GAP_FLOOR || gap0 >= EdgePolicy::WINDOW)
+		{
+			p.Refused = "cut";
+			return;
+		}
+
+		// the yaw of a push that adds `add` along it, toward the wall on the way along
+		const double closing = -(in.NormalX * v[0] + in.NormalY * v[1]);
+		const double travel = in.AlongX * v[0] + in.AlongY * v[1];
+		const double reach = std::hypot(closing, travel), toward = std::atan2(travel, closing);
+		const double piece = static_cast<double>(p.Piece) / TICK_F;
+		const double low = 0.25 / piece, high = (std::min)(12.0 / piece, in.WishSpeed - 1.0);
+		const double fall = v[2] - p.Gravity * p.Piece;
+		const double centre = (head_policy::BAND_LOW + head_policy::BAND_HIGH) * 0.5;
+		int found = 0;
+		for (int i = 0; i < ENTRY_PUSHES && found < ENTRY_HITS; ++i)
+		{
+			if ((i & 7) == 0 && ElapsedMs(*p.pSearch) >= p.Until)
+				break;
+			const double add = low * std::pow(high / low, std::fmod(p.Phase + i * 0.6180339887498949, 1.0));
+			const double c = (in.WishSpeed - add) / reach;
+			if (!(c > -1.0 && c < 1.0))
+				continue;
+			const double angle = toward - std::acos(c);
+			const double x = -std::cos(angle) * in.NormalX + std::sin(angle) * in.AlongX, y = -std::cos(angle) * in.NormalY + std::sin(angle) * in.AlongY;
+			const double direction = std::atan2(y, x) * 57.29577951308232;
+			{
+				const int key = i & 1;
+				const float left = key ? -1.f : 1.f;
+				const float yaw = ReachableYaw(State.ViewYaw, WrapYaw(static_cast<float>(direction + (key ? 90.0 : -90.0))));
+				AirProbe::Result r;
+				call.Run(yaw, left, r);
+				++p.Pushes;
+
+				const double gap = in.NormalX * r.Origin[0] + in.NormalY * r.Origin[1] - in.Face;
+				if (r.Origin[2] != o[2] || !(r.Velocity[2] > fall + 0.5) || gap < head_policy::GAP_FLOOR || gap >= EdgePolicy::WINDOW ||
+					!head_policy::progress(p.Along, in.AlongX * r.Velocity[0] + in.AlongY * r.Velocity[1]))
+					continue;
+				const double next = head_policy::cut_fall(r.Velocity[2], p.Gravity, 64, r.Remainder);
+				const int band = EntryBand(inside, next);
+				if (band < 0)
+					continue;
+
+				++p.Holds;
+				++found;
+				const double score = band * 10.0 + std::fabs((band < 2 ? inside : inside - next) - centre) * 64.0 +
+					(gap < 0.015 ? (0.015 - gap) * 200.0 : gap > head_policy::HOLD_CEIL ? (gap - head_policy::HOLD_CEIL) * 200.0 : 0.0);
+				if (score < p.Best.Score)
+				{
+					p.Best.Plan = HeadPlan{};
+					p.Best.Plan.Yaw = yaw;
+					p.Best.Plan.Left = left;
+					p.Best.Plan.Coast = true;
+					p.Best.Band = band;
+					p.Best.Inside = inside;
+					p.Best.Gap = gap;
+					p.Best.Add = add;
+					p.Best.Score = score;
+				}
+			}
+		}
+
+		if (p.Best.Band >= 0)
+			call.Choose(p.Best.Plan.Yaw, p.Best.Plan.Left);
+	}
+
+	// From the command's start (the rail's input): the best cut catch that lands in the band, checked by a trial of the plan as written.
+	bool EntrySearch(Search& search, const RailSearch& rail, const EdgePolicy::Rail& entry, EntryHit& out, EntryCount& count)
+	{
+		const double began = ElapsedMs(search);
+		const EdgePolicy::Input& in = rail.Input;
+		if (!AirProbe::Ready() || rise_acquisition_active() || std::fabs(entry.Dir.z) >= 0.01f)
+			return false;
+
+		const double until = (std::min)((std::min)(began + ENTRY_MS, ENTRY_LATEST), HeadSearchLimit);
+		if (began >= until - 0.5)
+			return false;
+		const double g = search.Gravity;
+		const double along = in.AlongX * in.Velocity.x + in.AlongY * in.Velocity.y;
+		const double inside = entry.Inside;
+
+		struct Height
+		{
+			int At, Band;
+			double Off;
+		};
+		std::vector<Height> heights;
+		const double centre = (head_policy::BAND_LOW + head_policy::BAND_HIGH) * 0.5;
+		for (int at = 1; at < 64; ++at)
+		{
+			double rest;
+			const double cutInside = inside - head_policy::cut_fall(in.Velocity.z, g, at, in.Remainder, &rest);
+			if (cutInside < head_policy::BAND_LOW - 1e-6)
+				break;
+			// the second piece has to fall more than that height, else nothing gives the edge
+			const double across = head_policy::cut_fall(in.Velocity.z - g * at / 4096.0, g, 64 - at, rest);
+			const double next = head_policy::cut_fall(-g * (64 - at) / 8192.0, g, 64, 0.0);
+			const int band = EntryBand(cutInside, next);
+			if (band < 0 || !(across > cutInside * 1.006))
+				continue;
+			heights.push_back({ at, band, std::fabs((band < 2 ? cutInside : cutInside - next) - centre) });
+		}
+		std::stable_sort(heights.begin(), heights.end(), [](const Height& a, const Height& b) { return a.Band != b.Band ? a.Band < b.Band : a.Off < b.Off; });
+
+		for (const Height& height : heights)
+		{
+			if (count.Cuts >= ENTRY_CUTS || ElapsedMs(search) >= until)
+				break;
+			++count.Cuts;
+
+			const float cut = static_cast<float>(height.At) / 64.f;
+			EntryProbe probe;
+			probe.pSearch = &search;
+			probe.pIn = &in;
+			probe.Inside = inside;
+			probe.StartZ = in.Origin.z;
+			probe.Below = inside;
+			probe.Along = along;
+			probe.Gravity = g;
+			probe.Phase = (in.Seed + height.At) * 0.7548776662466927;
+			probe.Until = until;
+			probe.Piece = static_cast<float>(64 - height.At) / 64.f * TICK_F;
+
+			// any push of the band for the trial to start the second piece with: the handler turns it
+			HeadPlan seed;
+			static_cast<MovePlan&>(seed) = MakePlan(-in.NormalX * 0.995 + in.AlongX * 0.0998, -in.NormalY * 0.995 + in.AlongY * 0.0998, search.RefYaw, 1.f);
+			seed.Yaw = ReachableYaw(State.ViewYaw, seed.Yaw);
+			seed.Coast = true;
+
+			AirProbe::Arm(EntryHandler, &probe, 1);
+			RunTrial(search, seed, cut);
+			const bool called = AirProbe::Disarm();
+			count.Pushes += probe.Pushes;
+			count.Holds += probe.Holds;
+			if (!called)
+				count.Refused = "no second piece";
+			else if (probe.Refused)
+				count.Refused = probe.Refused;
+			if (!called || probe.Best.Band < 0)
+				continue;
+
+			// the plan as it goes out
+			const TrialResult check = RunTrial(search, probe.Best.Plan, cut);
+			++count.Checks;
+			const double gap = in.NormalX * check.Origin.x + in.NormalY * check.Origin.y - in.Face;
+			if (!check.Ok || check.Landed || check.JumpTick != rail.JumpTick || std::fabs(inside + (check.Origin.z - in.Origin.z) - probe.Best.Inside) > 1e-4 ||
+				gap < head_policy::GAP_FLOOR || gap >= EdgePolicy::WINDOW || !head_policy::progress(along, in.AlongX * check.Velocity.x + in.AlongY * check.Velocity.y))
+			{
+				count.Refused = "written plan differs";
+				continue;
+			}
+
+			out = probe.Best;
+			out.At = height.At;
+			out.Gap = gap;
+			out.Result = check;
+			count.Ms = ElapsedMs(search) - began;
+			return true;
+		}
+		count.Ms = ElapsedMs(search) - began;
+		return false;
+	}
+
 	// why a command of a run was not the rail's
 	bool NoRail(const char* why)
 	{
@@ -1716,6 +1977,7 @@ namespace
 		in.KeepSpeed = 0.6;
         in.PreserveProgress=true;in.AllowEndBrake=Variables::Misc::HeadSurfReverseBrake;
 		in.HoldCeil = head_policy::HOLD_CEIL;
+		in.Head = true;
 
 		const bool ducked = search.Maxs.z < 63.f;
 		const double jump = search.Velocity.z > 0.f ? static_cast<double>(search.Velocity.z) * search.Velocity.z / (search.HalfFall * 256.0) : 0.0;
@@ -1943,7 +2205,28 @@ namespace
 		float& cut = best.Cut;
 
 		bool moveAsked = false, moved = false;
-        if(out.ProgressLost&&!out.EndpointBraking){
+		// a catch over the band never chains: a cut catch into it first
+		const bool level = pRail && std::fabs(pRail->Dir.z) < 0.01f;
+		const bool deep = caught && out.What == EdgePolicy::Kind::Catch && out.InsideAfter > head_policy::BAND_EDGE;
+		const bool lost = out.ProgressLost && !out.EndpointBraking;
+		// from a faster fall cut catches are mostly full stops: the old descent cut gets the time
+		const bool entry = level && (deep || lost || (out.Missed && !caught)) && search.Velocity.z > -20.f;
+		EntryHit entered;
+		EntryCount entering;
+		const bool enteredBand = entry && InBudget(search) && EntrySearch(search, rail, *pRail, entered, entering);
+		if (entry && Every(EntryLog, 100))
+			MESSAGE_INFO("[headsurf] band entry %s: %s at %.4f over the lip, vz %.1f, gap %.5f -> cut %d/64, top %.4f (band %d), gap %.5f, add %.2f; %d cuts %d pushes %d holds %d checks in %.2f ms%s%s",
+				enteredBand ? "taken" : "none", deep ? "deep catch" : lost ? "progress lost" : "pass without a catch", pRail->Inside, search.Velocity.z, in.Gap,
+				entered.At, entered.Inside, entered.Band, entered.Gap, entered.Add, entering.Cuts, entering.Pushes, entering.Holds, entering.Checks, entering.Ms,
+				entering.Refused ? ", last refusal: " : "", entering.Refused ? entering.Refused : "");
+		if (enteredBand)
+		{
+			plan = entered.Plan;
+			cut = static_cast<float>(entered.At) / 64.f;
+			result = entered.Result;
+			caught = moved = true;
+		}
+        else if(lost){
             const bool rescued=pRail&&InBudget(search)&&RescueRail(search,rail,*pRail,1,plan,cut,result);
             if(!rescued){
                 static constexpr const char* KINDS[]={"none","creep","catch","hold"};
@@ -1971,14 +2254,14 @@ namespace
 			const double gap = in.NormalX * result.Origin.x + in.NormalY * result.Origin.y - in.Face;
 			// the next command passes the lip late in its fall: only a braking push catches there, and that one is not taken
 			const bool late = in.PreserveProgress && !out.EndpointBraking && head_policy::next_part(out.InsideAfter, result.Velocity.z, search.HalfFall) > head_policy::PART_HIGH;
-			if (gap < 0.0012 && RescueRail(search, rail, *pRail, 1, plan, cut, result, 0.003))
+			if (gap < head_policy::GAP_FLOOR && RescueRail(search, rail, *pRail, 1, plan, cut, result, head_policy::GAP_FLOOR))
 				moved = true;
 			else if (!good || commands > 1 || late)
 			{
 				moveAsked = true;
 				// a height some commands away is only worth a second search out of a fall (lab: 17 found there, 0 of 364 in a steady hold)
-				moved = RescueRail(search, rail, *pRail, 1, plan, cut, result) ||
-					(!good && search.Velocity.z < search.HalfFall * -3.f && RescueRail(search, rail, *pRail, 64, plan, cut, result));
+				moved = RescueRail(search, rail, *pRail, 1, plan, cut, result, head_policy::GAP_FLOOR) ||
+					(!good && search.Velocity.z < search.HalfFall * -3.f && RescueRail(search, rail, *pRail, 64, plan, cut, result, head_policy::GAP_FLOOR));
 			}
 		}
 
@@ -1996,6 +2279,18 @@ namespace
 				search.Origin.z, best.LipZ(), ducked ? "ducked" : "standing", pRail ? pRail->Inside : 0.0, out.Step, nx, ny, in.Gap, Length2D(search.Velocity), Length2D(result.Velocity),
 				search.Velocity.z, result.Velocity.z, pRail ? pRail->Position : 0.0, pRail ? pRail->From : 0.0, pRail ? pRail->To : 0.0, out.Tries, best.Ms,
 				best.Probed ? "probe" : rail.Refused ? rail.Refused : "trials");
+		}
+
+		if (entry && Surf.Active)
+		{
+			++Surf.EntryTries;
+			if (enteredBand)
+			{
+				++Surf.Entered;
+				++Surf.EntryBands[(std::max)(entered.Band, 0)];
+			}
+			else if (deep)
+				++Surf.DeepKept;
 		}
 
 		if (Surf.Active)

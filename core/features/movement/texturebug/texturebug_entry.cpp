@@ -409,6 +409,8 @@ bool replay(CUserCmd* cmd)
 
 namespace MovementInternal
 {
+	uint32_t AirStuckOldCommand = 0;
+
 	void TextureBug(CUserCmd* pCommand, const PreState& pre)
 	{
 		namespace tb = movement::texturebug;
@@ -416,23 +418,31 @@ namespace MovementInternal
 
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
 		CCSPlayerController* pController = Globals::LocalPlayerController;
-		// the tb bind = the leg surf engine (leg; bounce = its own bind, joins this call); the old texturebug only for the air stuck bind
+		// the tb bind = the leg surf engine (leg; bounce / air stuck = own binds, join this call); the old texturebug = the air stuck bind's fallback
 		const bool texture_active = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive();
 		const bool airstuck_active = AirStuckVars::Enabled && AirStuckVars::Key.IsActive();
-		if (AirStuckVars::Enabled)
+		if (airstuck_active)
 			AirStuckCore::scan_air_stuck_lips(pCommand);
-		// hs bind without the tb bind: the head surf slot makes this cmd's engine call
+		// hs bind without the tb / air stuck bind: the head surf slot makes this cmd's engine call
 		const bool head_bind = Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive();
-		if (pCommand && !airstuck_active && LegSurfRanCommand != pCommand->CommandNumber && (texture_active || !head_bind))
+		if (pCommand && LegSurfRanCommand != pCommand->CommandNumber && (texture_active || airstuck_active || !head_bind))
 		{
-			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, texture_active && LegSurfHeadWanted);
-			if (LegSurfHitCommand + 1 == pCommand->CommandNumber && !LegSurfLastHead)
+			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, (texture_active || airstuck_active) && LegSurfHeadWanted);
+			if (LegSurfHitCommand + 1 == pCommand->CommandNumber && (!LegSurfLastHead || LegSurfHitType == 5))
 				TextureBugHitAt = GetTickCount64();
 		}
 		if (!airstuck_active || !pCommand || !pCommand->CSGOUserCmd.BaseUserCmd || !pPawn || !pController || !pPawn->IsEntityAlive())
 		{
 			tb::air_end("airstuck bind released");
 			tb::reset();
+			return;
+		}
+
+		// the engine had the first try; the old air stuck below only on cmds it did not take
+		if (TextureBugActive)
+		{
+			tb::air_end("engine owns the command");
+			movement::stuck::drop_head_stuck();
 			return;
 		}
 
@@ -462,6 +472,8 @@ namespace MovementInternal
 		const unsigned actor = static_cast<unsigned>(pawn ^ (pawn >> 32));
 		bool hit = false;
 		TextureBugActive = tb::run(pCommand, pPawn, reinterpret_cast<void*>(services), pController, actor, pCommand->CommandNumber, true, o, hit);
+		if (TextureBugActive)
+			AirStuckOldCommand = pCommand->CommandNumber;
 		if (hit)
 			TextureBugHitAt = GetTickCount64();
 	}

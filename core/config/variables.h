@@ -402,6 +402,8 @@ namespace n_variables
 		ADD_VARIABLE_VECTOR( float, 7, m_aimbot_class_rcs, 100.f );
 		ADD_VARIABLE_VECTOR( bool, 49, m_aimbot_class_hitboxes, true );
 		ADD_VARIABLE_VECTOR( bool, 7, m_aimbot_class_lethal_body, false );
+		ADD_VARIABLE_VECTOR( float, 7, m_aimbot_class_rcs_scale, 2.f );
+		ADD_VARIABLE_VECTOR( int, 7, m_aimbot_class_hitbox, 0 );
 		ADD_VARIABLE( float, m_aimbot_hitchance, 0.f );
 		ADD_VARIABLE_VECTOR( float, 7, m_aimbot_class_hitchance, 0.f );
 		ADD_VARIABLE( int, m_aimbot_rcs_start, 1 );
@@ -527,6 +529,9 @@ namespace n_variables
 		ADD_VARIABLE( c_color, m_inner_glow_vis_color, c_color( 255, 255, 255, 200 ) );
 		ADD_VARIABLE( c_color, m_inner_glow_invis_color, c_color( 114, 155, 221, 200 ) );
 		ADD_VARIABLE( float, m_inner_glow_intensity, 1.5f );
+		ADD_VARIABLE( float, m_inner_glow_size, 12.f );
+		ADD_VARIABLE( bool, m_inner_glow_bones, true );
+		ADD_VARIABLE( float, m_inner_glow_bone_width, 50.f );
 		ADD_VARIABLE( bool, m_players_preview, false );
 		ADD_VARIABLE( bool, m_players_avatar, false );
 		ADD_VARIABLE( float, m_players_avatar_size, 14.f );
@@ -664,18 +669,12 @@ namespace n_variables
 		ADD_VARIABLE( c_color, m_precipitation_clipart_color, c_color( 255, 255, 255, 255 ) );
 		ADD_VARIABLE( float, m_precipitation_clipart_saturation, 0.7f );
 		ADD_VARIABLE( float, m_precipitation_clipart_rainbow_speed, 0.2f );
-		ADD_VARIABLE( int, m_precipitation_clipart_glow, 0 );
-		ADD_VARIABLE( c_color, m_precipitation_clipart_glow_color, c_color( 255, 255, 255, 160 ) );
 		ADD_VARIABLE( int, m_precipitation_clipart_density, 600 );
-		ADD_VARIABLE( float, m_precipitation_clipart_speed, 70.f );
-		ADD_VARIABLE( float, m_precipitation_clipart_size, 3.f );
-		ADD_VARIABLE( float, m_precipitation_clipart_spin, 0.25f );
-		ADD_VARIABLE( bool, m_precipitation_clipart_3d, false );
-		ADD_VARIABLE( float, m_precipitation_clipart_sway, 8.f );
-		ADD_VARIABLE( float, m_precipitation_clipart_wind, 0.f );
-		ADD_VARIABLE( float, m_precipitation_clipart_wind_yaw, 0.f );
-		ADD_VARIABLE( float, m_precipitation_clipart_radius, 900.f );
-		ADD_VARIABLE( float, m_precipitation_clipart_ground_time, 3.f );
+		ADD_VARIABLE( float, m_precipitation_clipart_intensity, 2.f );
+		ADD_VARIABLE( float, m_precipitation_clipart_glow_intensity, 2.f );
+		ADD_VARIABLE( float, m_precipitation_clipart_gravity_x, 0.f );
+		ADD_VARIABLE( float, m_precipitation_clipart_gravity_y, 0.f );
+		ADD_VARIABLE( float, m_precipitation_clipart_gravity_z, 0.f );
 		ADD_VARIABLE( float, m_precipitation_density, 80.f );
 		ADD_VARIABLE( bool, m_fog, false );
 		ADD_VARIABLE( float, m_fog_start, 0.f );
@@ -1880,6 +1879,16 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_bounce_duck_pose, true );
 		ADD_VARIABLE( float, m_mv_bounce_assist_fov, 30.f );
 		ADD_VARIABLE( int, m_mv_bounce_assist_ticks, 32 );
+		/* appended 12-07: mori / velocity visual port, one file per unit */
+#include "vars_vp_world.inc"
+#include "vars_vp_surface.inc"
+#include "vars_vp_mapgeo.inc"
+#include "vars_vp_weather.inc"
+#include "vars_vp_grenade.inc"
+#include "vars_vp_impacts.inc"
+#include "vars_vp_removals.inc"
+#include "vars_vp_hud.inc"
+#include "vars_vp_items.inc"
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

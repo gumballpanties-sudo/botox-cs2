@@ -5,6 +5,7 @@
 #include "../../../valve/structs/structs.h"
 #include "../../features/movement/movement.h"
 #include "../../features/aimbot/grenade_aim.h"
+#include "../../features/esp/vp_grenade.h"
 #include "../../features/aimbot/aimbot.h"
 #include <chrono>
 
@@ -83,9 +84,11 @@ void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 
 	// phase 3 movement features go here; they edit pUserCmd (SetButton / SetMove / AddSubtickButton) before the predict below
 
+	n_vp_grenade::on_create_move_pre(pUserCmd);
 	Prediction::Run(pUserCmd);
 	FixCmdButtons(pUserCmd, true);
 	// after the predict: post-move eye for the throw, and the last view writer before the cmd goes out
+	n_vp_grenade::on_create_move_post(pUserCmd);
 	n_grenade_aim::aim(pUserCmd);
 	Prediction::NetTick(pUserCmd, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
 

@@ -8,15 +8,10 @@
 #undef min
 #undef max
 
-// Native contract (the part the traces need), fireman-only copies.
-// Build 14201 = installed client.dll (timestamp / image size / codeview / bytes re-checked 12-04, same block as
-// the jump's NativeJump). Another build: identify() = 0, every trace fails, Fireman yields.
+// Native contract (the part the traces need), fireman-only copies. Pinned by function bytes + movement vtable, not
+// by build stamp (12-08 patch 0x6b171503 = same code, old stamp pin killed every trace). Code moved: identify() = 0, Fireman yields.
 namespace movement::fireman::contract
 {
-inline constexpr std::uint32_t timestamp = 0x6b04b843;
-inline constexpr std::uint32_t image_size = 0x2996000;
-inline constexpr std::uint32_t codeview = 0x1f94fec;
-inline constexpr std::array<unsigned char,24> build_id{0x52,0x53,0x44,0x53,0xb8,0x8b,0x9b,0x41,0xe2,0x78,0x68,0x48,0x8a,0x21,0x18,0x1a,0xbc,0x98,0x43,0x49,0x3f,0x00,0x00,0x00};
 inline constexpr std::uint32_t movement_table = 0x1c11968;
 struct Function { std::uint32_t rva; std::array<unsigned char,16> bytes; };
 }
@@ -37,11 +32,6 @@ inline std::uintptr_t identify()
     {
         const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(L"client.dll"));
         if(!base)return 0;
-        const auto *dos=reinterpret_cast<IMAGE_DOS_HEADER *>(base);
-        const auto *pe=reinterpret_cast<IMAGE_NT_HEADERS64 *>(base+dos->e_lfanew);
-        if(dos->e_magic!=IMAGE_DOS_SIGNATURE || pe->Signature!=IMAGE_NT_SIGNATURE ||
-            pe->FileHeader.TimeDateStamp!=contract::timestamp || pe->OptionalHeader.SizeOfImage!=contract::image_size ||
-            std::memcmp(reinterpret_cast<const void *>(base+contract::codeview),contract::build_id.data(),contract::build_id.size()))return 0;
         for(const auto &fn:{filter,hull,mask})
             if(std::memcmp(reinterpret_cast<const void *>(base+fn.rva),fn.bytes.data(),fn.bytes.size()))return 0;
         return base;

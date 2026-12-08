@@ -32,15 +32,11 @@ namespace MovementInternal::Jump
 		return RunHeld && !JumpBugActive && JumpBugCommand != command && !EdgeBugActive && !PixelSurfActive && !PixelRecodeActive;
 	}
 
-	// ---- native contract: client.dll build 14201. Another build: jumpbug falls back to TrickCore::TraceHull, the jump time to
-	// the raw tick base ----
+	// ---- native contract: pinned by function bytes + movement vtable, not build stamp (12-08 patch = same code). Code moved:
+	// jumpbug falls back to TrickCore::TraceHull, the jump time to the raw tick base ----
 	namespace NativeJump
 	{
-		constexpr uint32_t TIMESTAMP = 0x6b04b843;
-		constexpr uint32_t IMAGE_SIZE = 0x2996000;
-		constexpr uint32_t CODEVIEW = 0x1f94fec;
 		constexpr uint32_t MOVEMENT_TABLE = 0x1c11968;
-		constexpr unsigned char BUILD_ID[24] = { 0x52,0x53,0x44,0x53,0xb8,0x8b,0x9b,0x41,0xe2,0x78,0x68,0x48,0x8a,0x21,0x18,0x1a,0xbc,0x98,0x43,0x49,0x3f,0x00,0x00,0x00 };
 
 		struct Function
 		{
@@ -62,12 +58,6 @@ namespace MovementInternal::Jump
 				if (!base)
 					return 0;
 
-				const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-				const auto* pe = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
-				if (dos->e_magic != IMAGE_DOS_SIGNATURE || pe->Signature != IMAGE_NT_SIGNATURE || pe->FileHeader.TimeDateStamp != TIMESTAMP ||
-					pe->OptionalHeader.SizeOfImage != IMAGE_SIZE || std::memcmp(reinterpret_cast<const void*>(base + CODEVIEW), BUILD_ID, sizeof(BUILD_ID)))
-					return 0;
-
 				for (const Function& fn : FUNCTIONS)
 					if (std::memcmp(reinterpret_cast<const void*>(base + fn.Rva), fn.Bytes, sizeof(fn.Bytes)))
 						return 0;
@@ -85,7 +75,7 @@ namespace MovementInternal::Jump
 			static const uintptr_t base = []
 			{
 				const uintptr_t found = Identify();
-				MESSAGE_INFO("[jump] native contract (client.dll 14201): %s", found ? "matches" : "NOT this build, jumpbug on the hull trace, bhop jump time on the raw tick");
+				MESSAGE_INFO("[jump] native contract (client.dll code bytes): %s", found ? "matches" : "code moved,jumpbug on the hull trace, bhop jump time on the raw tick");
 				return found;
 			}();
 			return base;

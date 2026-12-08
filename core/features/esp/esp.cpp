@@ -1,6 +1,9 @@
 #define NOMINMAX
 #include "esp.h"
 #include "esp_weapons.h"
+#include "vp_items.h"
+#include "vp_grenade.h"
+#include "inner_glow.h"
 #include "../hud/hud.h"
 #include "../materials/materials.h"
 #include "../view/view.h"
@@ -1173,7 +1176,8 @@ namespace
 	}
 
 	void collect_players( C_CSPlayerPawn* local_pawn, CCSPlayerController* local_ctrl, const std::vector< Cache::Entities >& entities,
-	                      std::vector< n_esp::esp_draw_cmd_t >& out, std::vector< n_materials::inner_glow_target_t >& inner )
+	                      std::vector< n_esp::esp_draw_cmd_t >& out, std::vector< n_materials::inner_glow_target_t >& inner,
+	                      std::vector< n_inner_glow::capsule_t >& capsules )
 	{
 		const bool esp_on  = esp_bind_active( GET_VARIABLE( g_variables.m_players_key, key_bind_t ) );
 		const bool glow_on = GET_VARIABLE( g_variables.m_glow_enable, bool );
@@ -1197,6 +1201,8 @@ namespace
 		if ( hitboxes_on && !hitboxes_live )
 			draw_hit_snapshots( local_eye, out );
 		std::vector< hitbox_shape_t > shapes;
+		std::vector< hitbox_shape_t > inner_shapes;
+		const bool inner_bones = GET_VARIABLE( g_variables.m_inner_glow, bool ) && GET_VARIABLE( g_variables.m_inner_glow_bones, bool );
 
 		for ( const auto& entry : entities ) {
 			if ( !entry.pBaseEntity )
@@ -1265,8 +1271,12 @@ namespace
 				continue;
 
 			// before the box: the model pass needs no projection, so it holds up close / half off screen
-			if ( GET_VARIABLE( g_variables.m_inner_glow, bool ) )
+			if ( GET_VARIABLE( g_variables.m_inner_glow, bool ) ) {
 				inner.push_back( { EntitySystem::GetEntityIndex( pawn ), player.visible, alpha } );
+				if ( inner_bones && read_hitboxes( pawn, inner_shapes ) )
+					for ( const hitbox_shape_t& h : inner_shapes )
+						capsules.push_back( { h.a, h.b, h.radius } );
+			}
 
 			player.alpha    = alpha;
 			player.distance = dist;
@@ -1449,6 +1459,8 @@ namespace
 				     read_schema< int >( entry.pBaseEntity, "C_BaseCSGrenadeProjectile", "m_nExplodeEffectTickBegin" ) > 0 )
 					continue;
 				const Vector3D pos = entry.pBaseEntity->GetSceneNode( )->GetAbsOrigin( );
+				if ( !n_vp_grenade::thrown_allowed( cls, pos ) )
+					continue;
 				Vector2D screen{ };
 				if ( !w2s_live( pos, screen ) )
 					continue;
@@ -1503,6 +1515,11 @@ namespace
 				if ( def_idx == 0 )
 					continue;
 
+				if ( !n_vp_items::item_passes( local_pawn, entry.pBaseEntity ) ) {
+					apply_glow( entry.pBaseEntity, false, { } );
+					continue;
+				}
+
 				if ( GET_VARIABLE( g_variables.m_dropped_weapons_glow, bool ) ) {
 					const Vector3D wpos = entry.pBaseEntity->GetSceneNode( ) ? entry.pBaseEntity->GetSceneNode( )->GetAbsOrigin( ) : Vector3D{ };
 					const bool wvis     = trace_visible( local_pawn, reinterpret_cast< C_CSPlayerPawn* >( entry.pBaseEntity ), local_pawn->GetEyePosition( ), wpos );
@@ -1549,13 +1566,17 @@ namespace
 					const ImVec2 sz = n_esp::measure_text( n_esp::esp_font_icon, winfo.m_icon );
 					n_esp::push_text( out, n_esp::esp_font_icon, ImVec2( ( l + r - sz.x ) * 0.5f, y ), winfo.m_icon,
 					                  GET_VARIABLE( g_variables.m_dropped_weapons_icon_color, c_color ).get_u32( ), 0xFF000000u, 1 );
+					y += sz.y + 1.f;
 				}
+				n_vp_items::draw_ammo( entry.pBaseEntity, def_idx, l, t, r, b, y, out );
 			}
 		}
 	}
 }
 
 void f_esp::setup( ) { }
+
+void n_esp::set_glow( C_BaseEntity* entity, const bool enable, const c_color& color ) { apply_glow( entity, enable, color ); }
 
 std::uint32_t n_esp::hitbox_centers( void* pawn, const char* const* bones, const int n_bones, Vector3D* out )
 {
@@ -1832,11 +1853,13 @@ void f_esp::on_paint( )
 {
 	if ( !g_ctx.m_unloading )
 		update_preview( );
+	n_vp_items::begin( );
 
 	// publish, not clear: g_glow_next may hold the menu preview pair ( main menu = not in game )
 	if ( g_ctx.m_unloading || !Interfaces::pEngineClient || !Interfaces::pEngineClient->IsInGame( ) ) {
 		n_esp::reset_grenades( );
 		n_materials::chams_inner_glow( nullptr, 0 );
+		n_inner_glow::publish( { }, 0, 0 );
 		publish_glow( );
 		std::lock_guard lock( g_esp_mutex );
 		g_esp_cmds.clear( );
@@ -1848,6 +1871,7 @@ void f_esp::on_paint( )
 	if ( !local_pawn ) {
 		n_esp::reset_grenades( );
 		n_materials::chams_inner_glow( nullptr, 0 );
+		n_inner_glow::publish( { }, 0, 0 );
 		publish_glow( );
 		std::lock_guard lock( g_esp_mutex );
 		g_esp_cmds.clear( );
@@ -1859,9 +1883,13 @@ void f_esp::on_paint( )
 	cmds.reserve( 256 );
 
 	std::vector< n_materials::inner_glow_target_t > inner;
-	collect_players( local_pawn, local_ctrl, entities, cmds, inner );
+	std::vector< n_inner_glow::capsule_t > inner_capsules;
+	collect_players( local_pawn, local_ctrl, entities, cmds, inner, inner_capsules );
 	n_materials::chams_inner_glow( inner.data( ), static_cast< int >( inner.size( ) ) );
+	const int inner_visible = static_cast< int >( std::count_if( inner.begin( ), inner.end( ), [ ]( const auto& t ) { return t.visible; } ) );
+	n_inner_glow::publish( inner_capsules, inner_visible, static_cast< int >( inner.size( ) ) - inner_visible );
 	collect_edicts( local_pawn, entities, cmds );
+	n_vp_items::collect( local_pawn, entities, cmds );
 	n_esp::collect_grenades( cmds );
 	publish_glow( );
 

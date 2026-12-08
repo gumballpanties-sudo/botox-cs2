@@ -1,4 +1,6 @@
 #include "view.h"
+#include "vp_removals.h"
+#include "../esp/vp_grenade.h"
 #include "../misc/misc.h"
 #include "../hud/hud.h"
 
@@ -195,6 +197,8 @@ namespace
 	{
 		if ( GET_VARIABLE( g_variables.m_remove_smoke, bool ) && !g_ctx.m_unloading )
 			return;
+		if ( !g_ctx.m_unloading && n_vp_grenade::replace_smoke( ) )
+			return;
 		o_render_smoke( a, b, c, d, e, f );
 	}
 
@@ -374,6 +378,7 @@ void f_view::setup( )
 		MESSAGE_ERROR( "[f_view] render smoke hook failed ( pattern %p ): remove smoke off", smoke_call );
 	}
 	n_view::esp_preview_setup( );
+	n_vp_removals::setup( );
 
 	const CConVar* const vm_fov = convar( "viewmodel_fov" );
 	const CConVar* const color  = convar( "cl_crosshaircolor" );
@@ -389,11 +394,12 @@ void f_view::shutdown( )
 	n_view::screen_release( );
 }
 
-void f_view::on_frame_stage( int )
+void f_view::on_frame_stage( int stage )
 {
 	if ( g_ctx.m_unloading )
 		return;
 	instant_scope( );
+	n_vp_removals::frame_stage( stage );
 }
 
 void f_view::on_override_view( CViewSetup* setup )
@@ -443,6 +449,7 @@ void f_view::on_paint( )
 	if ( g_ctx.m_unloading ) {
 		if ( !g_unload_done ) {
 			convar_features( true );
+			n_vp_removals::restore( );
 			g_flip.m_active = false;
 			g_unload_done   = true;
 		}

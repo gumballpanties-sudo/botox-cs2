@@ -35,7 +35,6 @@ namespace n_world
 	void dof_update( bool restore_only );
 
 	void precip_paint( );
-	void precip_render( ImDrawList* list );
 	void precip_reset( );
 	void precip_round_start( );
 
@@ -45,4 +44,14 @@ namespace n_world
 	void bullets_reset( );
 
 	inline std::atomic< bool > g_restored{ false };
+}
+
+/* visual port 12-07 ( vp_world_post.cpp ): engine bloom / gamma / exposure / night mode, volumetric fog, ambient, sky removals */
+namespace n_vp_world
+{
+	void setup( );
+	void snapshot( );
+	bool sky_2d_removed( );
+	void restore( );
+	void level_shutdown( );
 }

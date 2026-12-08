@@ -36,12 +36,16 @@ bool HooksManager::Setup()
 void HooksManager::Destroy()
 {
     Features::Shutdown();
+    MESSAGE_INFO("[eject] cache cleanup");
     Cache::Cleanup();
     RenderStackSystem::Clear();
 
+    MESSAGE_INFO("[eject] unhook");
     MH_DisableHook(MH_ALL_HOOKS);
     MH_RemoveHook(MH_ALL_HOOKS);
     MH_Uninitialize();
 
+    MESSAGE_INFO("[eject] renderer destroy");
     Renderer::Destroy();
+    MESSAGE_INFO("[eject] hooks destroy done");
 }

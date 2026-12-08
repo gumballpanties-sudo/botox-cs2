@@ -231,7 +231,7 @@ namespace LegSurf
 
 			void Offer(const Plan& p, const TickRec& r)
 			{
-				if (r.Vx == 0.f && r.Vy == 0.f && r.Vz == 0.f)
+				if (!AsMode && r.Vx == 0.f && r.Vy == 0.f && r.Vz == 0.f)
 					return;
 				high += r.Vz > RISE_VZ;
 				++emitted;
@@ -377,19 +377,20 @@ namespace LegSurf
 				return sn * f * DT * (std::min)(room, f * Tick(n).Accel * s.AccelTick * 0.5);
 			}
 
-			// smallest angle in [0, tm] whose push reaches `need`, signed
-			double Alpha(int n, double sign, double need, double tm)
+			// side 0: smallest angle in [0, tm] whose push reaches `need`; side 1 (94d43): largest in [tm, 180]. signed
+			double Alpha(int n, double sign, double need, double tm, bool side = false)
 			{
-				double lo = 0.0, hi = tm;
+				double lo = side ? tm : 0.0, hi = side ? 180.0 : tm;
 				for (int i = 0; i < 26; ++i)
 				{
-					const double mid = (lo + hi) * 0.5, got = std::fabs(Reach(n, sign * mid));
-					if (need <= got)
-						hi = mid;
-					else
+					const double mid = (lo + hi) * 0.5;
+					const bool ok = need <= std::fabs(Reach(n, sign * mid));
+					if (ok == side)
 						lo = mid;
+					else
+						hi = mid;
 				}
-				return sign * hi;
+				return sign * (side ? lo : hi);
 			}
 
 			Plan Shaped(int n, double a) const
@@ -500,7 +501,7 @@ namespace LegSurf
 				// unsure: the reachability compare is cut in the decomp, read as |need| <= |reach(+-tm)|
 				if (std::fabs(Reach(r.N, sign * tm)) < std::fabs(d))
 					return;
-				const Plan p = Shaped(r.N, Alpha(r.N, sign, std::fabs(d), tm));
+				const Plan p = Shaped(r.N, Alpha(r.N, sign, std::fabs(d), tm, r.Side));
 				TickRec e;
 				const int i = Sim(p, e);
 				const bool eval = EdgeHit(e);
@@ -657,6 +658,25 @@ namespace LegSurf
 
 			void Scheduler()
 			{
+				// 924d9 Phase A: side 1 twins of the live plain records, inserted at the front (925e4) so they sample first
+				if (AsMode)
+				{
+					std::vector<Rec> twins;
+					for (const Rec& r : recs)
+					{
+						if (r.TwoPiece || r.Side || r.Arc || r.Dead)
+							continue;
+						if (std::any_of(recs.begin(), recs.end(), [&](const Rec& o) { return o.Side && o.N == r.N && o.Pool == r.Pool && o.A == r.A && o.B == r.B; }))
+							continue;
+						Rec t = r;
+						t.Side = true;
+						t.K = t.Hits = t.Fails = 0;
+						t.Bias = 0.0;
+						t.Calibrated = false;
+						twins.push_back(t);
+					}
+					recs.insert(recs.begin(), twins.begin(), twins.end());
+				}
 				for (int round = 0;; ++round)
 				{
 					bool pending = false;
@@ -952,6 +972,69 @@ namespace LegSurf
 				const TickRec r = Run(p);
 				if (Pass(r))
 					Offer(p, r);
+			}
+
+			// deviation, air stuck only: 1-2/64 keeper presses and (64 - n)/64 fine brakes no family reaches; first, so the sink stops on a hang
+			void HangFamily()
+			{
+				b.Pool = 0;
+				const double back = s.VAlong < 0.f ? -1.0 : 1.0;
+				const auto offer = [&](const Plan& p)
+					{
+						const TickRec r = Run(p);
+						if (Pass(r))
+							Offer(p, r);
+					};
+				if (s.Speed2D < 1.f)
+				{
+					for (const int k : { 1, 2 })
+						for (const bool early : { true, false })
+							for (const double lean : { 0.0, 30.0, -30.0, 60.0, -60.0 })
+							{
+								if (b.Out())
+									return;
+								Plan p = Shaped(0, 90.0 + back * lean);
+								p.Type = 2;
+								p.N = early ? k : 64 - k;
+								p.Fwd0 = early;
+								p.Fwd1 = !early;
+								p.Yaw1 = p.Yaw0;
+								offer(p);
+							}
+					return;
+				}
+				// brake piece first (both accel halves land in it), stop dead in the coast after it
+				if (s.Speed2D < s.AccelTick)
+				{
+					const int k0 = static_cast<int>(Rnd(s.Speed2D / (s.AccelTick / 64.0)));
+					for (const int k : { k0, k0 - 1, k0 + 1 })
+						for (const double lean : { 2.0, 5.0, 10.0 })
+						{
+							if (b.Out())
+								return;
+							if (k < 1 || k > 63)
+								continue;
+							Plan p = Shaped(0, 90.0 + back * (90.0 - lean));
+							p.Type = 2;
+							p.N = k;
+							p.Fwd0 = true;
+							p.Fwd1 = false;
+							p.Yaw1 = p.Yaw0;
+							offer(p);
+						}
+				}
+				if (!(s.Speed2D < 0.5f * s.AccelTick))
+					return;
+				// stop dead sees the brake piece's first accel half only
+				const int mid = 64 - static_cast<int>(Rnd(s.Speed2D / (0.5 * s.AccelTick / 64.0)));
+				for (const int n : { mid, mid - 1, mid + 1 })
+					for (const double lean : { 2.0, 5.0, 10.0 })
+					{
+						if (b.Out())
+							return;
+						if (0 <= n && n <= 63)
+							offer(Shaped(n, 90.0 + back * (90.0 - lean)));
+					}
 			}
 
 			// ground-only ledge: queue + try cuts at n (no mesh plane, walkable top past the face)
@@ -1385,7 +1468,7 @@ namespace LegSurf
 						e.ThB = thB;
 						e.ArcLen = arcLen;
 					}
-					if (flag || type == 2)
+					if (flag || (type == 2 && !AsMode))
 						headBest = (std::max)(headBest, sl.Score);
 					else
 					{
@@ -1550,7 +1633,7 @@ namespace LegSurf
 							if (b.Out())
 								break;
 							const HeadEntry& e = T.Ent[n][k];
-							if (e.Type == 2)
+							if (e.Type == 2 && !AsMode)
 								continue;
 							Rec r = HeadRec(n, e);
 							r.Side = e.Type == 2;
@@ -1596,7 +1679,7 @@ namespace LegSurf
 				}
 			}
 
-			// L4602-5473, Air Stuck side 1 twins not ported
+			// L4602-5473; B = the air stuck side 1 record right after its side 0 one (eb0d), no rank / late / type 2 skip
 			void HeadArcRecords()
 			{
 				if (!head || head->ListN <= 0)
@@ -1608,7 +1691,9 @@ namespace LegSurf
 					for (int k = 0; k < T.Count[n]; ++k)
 					{
 						const HeadEntry& e = T.Ent[n][k];
-						if ((rank == 0 && !e.Flag) || e.Type == 2)
+						const bool a = !((rank == 0 && !e.Flag) || e.Type == 2);
+						const bool twin = AsMode && !nested && e.Type != 1;
+						if (!a && !twin)
 							continue;
 						Rec r = HeadRec(n, e);
 						r.Per = 0x20;
@@ -1619,7 +1704,13 @@ namespace LegSurf
 								continue;
 							r.FullFirst = groundLeg;
 						}
-						recs.push_back(r);
+						if (a)
+							recs.push_back(r);
+						if (twin)
+						{
+							r.Side = true;
+							recs.push_back(r);
+						}
 					}
 				}
 			}
@@ -1821,6 +1912,8 @@ namespace LegSurf
 					Rising();
 				else
 				{
+					if (AsMode && s.LegFlag)
+						HangFamily();
 					if (s.LegFlag && s.MeshPlane && !groundLeg && s.HasLeg)
 						CutSearch();
 					if (s.LegFlag && s.MeshPlane)
@@ -1846,6 +1939,7 @@ namespace LegSurf
 	}
 
 	int CandRuns = 0;
+	bool AsMode = false;
 
 	void Candidates(const World& w, const Sit& s, const Plan* prev, const Emit& emit, Budget& b, bool nested, double* prepass)
 	{

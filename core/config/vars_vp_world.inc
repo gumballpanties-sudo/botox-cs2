@@ -1,0 +1,25 @@
+/* visual port 12-07 unit world: ADD_VARIABLE lines only, appended inside n_variables::impl_t */
+ADD_VARIABLE( bool, m_sun_modulation, false );
+ADD_VARIABLE( c_color, m_sun_modulation_color, c_color( 255, 255, 255, 255 ) );
+ADD_VARIABLE( float, m_sun_modulation_brightness, 100.f );
+ADD_VARIABLE( bool, m_cloud_modulation, false );
+ADD_VARIABLE( c_color, m_cloud_modulation_color, c_color( 255, 255, 255, 255 ) );
+ADD_VARIABLE( float, m_cloud_modulation_brightness, 100.f );
+ADD_VARIABLE( float, m_lighting_modulation_scale, 1.f );
+ADD_VARIABLE_VECTOR( bool, 4, m_world_removals, false );
+ADD_VARIABLE( bool, m_volumetric_fog, false );
+ADD_VARIABLE( float, m_volumetric_fog_density, 0.5f );
+ADD_VARIABLE( float, m_volumetric_fog_anisotropy, 0.5f );
+ADD_VARIABLE( float, m_volumetric_fog_distance, 8000.f );
+ADD_VARIABLE( c_color, m_volumetric_fog_color, c_color( 160, 175, 210, 255 ) );
+ADD_VARIABLE( bool, m_engine_bloom, false );
+ADD_VARIABLE( float, m_engine_bloom_intensity, 0.f );
+ADD_VARIABLE( bool, m_engine_gamma, false );
+ADD_VARIABLE( float, m_engine_gamma_value, 2.2f );
+ADD_VARIABLE( bool, m_engine_exposure, false );
+ADD_VARIABLE( float, m_engine_exposure_value, 100.f );
+ADD_VARIABLE( bool, m_nightmode, false );
+ADD_VARIABLE( float, m_nightmode_darkness, 0.5f );
+ADD_VARIABLE( bool, m_ambient_light, false );
+ADD_VARIABLE( c_color, m_ambient_light_color, c_color( 255, 255, 255, 255 ) );
+ADD_VARIABLE( float, m_ambient_light_intensity, 1.f );

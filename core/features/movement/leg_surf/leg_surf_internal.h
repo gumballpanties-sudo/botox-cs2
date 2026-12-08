@@ -24,6 +24,7 @@ namespace LegSurf
 		bool Head = false;
 		bool Bounce = false;     // Leg Bounce (sw[2])
 		bool HeadBounce = false; // Head Bounce (sw[3])
+		bool AirStuck = false;   // sw[4]: brake to a stop on a line and hang there; the surf path then runs leg | head
 		bool DuckPose = false;
 		bool Accel = false;
 		float AssistFov = 0.f;
@@ -133,7 +134,7 @@ namespace LegSurf
 		bool Head = false;
 	};
 
-	enum class Kind : int { None = 0, Surf = 1, Approach = 3, Bounce = 4, Assist = 6 };
+	enum class Kind : int { None = 0, Surf = 1, Approach = 3, Bounce = 4, AirStuck = 5, Assist = 6 };
 
 	struct Result
 	{
@@ -189,6 +190,8 @@ namespace LegSurf
 
 	// candidates.cpp (487b50 + records 4939f0 / 4924b0)
 	void Candidates(const World& w, const Sit& s, const Plan* prev, const Emit& emit, Budget& b, bool nested, double* prepass = nullptr);
+	// st+0x288: on while AirStuck() runs its candidates and its verify loop (zero-velocity results, brake twins, type 2 head arcs)
+	extern bool AsMode;
 
 	// commit.cpp (486bf0, 49c6a0)
 	bool Commit(const World& w, const Sit& s, Cand& io);
@@ -210,6 +213,22 @@ namespace LegSurf
 
 	// bounce.cpp (49d440 + a2980 / a3da0 / a4b00 / a3d20)
 	bool Bounce(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out);
+	// a25e0: true = the result's hull top is nearer a head line than its bottom is to a leg line
+	bool HeadOrLeg(const Sit& s, const TickRec& r);
+
+	// solver.cpp, search ec80 L488-954: acquire, gate, candidates in AsMode into the 4 slowest, the first whose next tick still
+	// catches wins -> out.Type = AirStuck. untilMs: AirModel::Clock() deadline (0 = none). Fills LastAirStuck either way.
+	bool AirStuck(const World& w, const Body& prim, const Body* sec, Result& out, double untilMs);
+	// search L972: a searched tick without a type 5 result
+	void AirStuckPrevOff();
+	struct AirStuckStats
+	{
+		const char* Why = "";
+		bool Rising = false, Leg = false, Head = false, Prev = false, OutOfTime = false;
+		float Gap = 0.f, Speed0 = 0.f, PickSpeed = 0.f;
+		int Cands = 0, Kept = 0, Tried = 0, Pick = -1, BudgetLeft = 0;
+	};
+	extern AirStuckStats LastAirStuck;
 	// live tick only (null otherwise): the bounce candidate through the game's own movement, false = the game does not bounce it
 	// 1 = game keeps it, 0 = game refuses, -1 = no trials left
 	extern int (*BounceGameCheck)(const Result& r);

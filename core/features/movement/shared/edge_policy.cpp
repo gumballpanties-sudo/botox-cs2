@@ -613,6 +613,13 @@ namespace
 		return in.HoldCeil > 0.0 && gap > in.HoldCeil ? (gap - in.HoldCeil) * 400.0 : 0.0;
 	}
 
+	// head surf: nearer the face than the floor holds are full stops, the chain breaks
+	constexpr double FLOOR = 6.0;
+	double FloorCost(const Input& in, double gap)
+	{
+		return in.Head && gap < head_policy::GAP_FLOOR ? FLOOR : 0.0;
+	}
+
 	// a hold: what it is worth, by the game's own answer
 	bool TryHold(const Input& in, const Rail& rail, const Plan& plan, const Move& move, EvaluateFn evaluate, void* pContext, Outcome& outcome, double& value, double& inside)
 	{
@@ -627,7 +634,7 @@ namespace
 		const double gap = GapOf(in, outcome.Origin);
 		if (gap < 0.0003 || gap >= WINDOW)
 			value -= 10.0;
-		value -= DriftCost(in, gap);
+		value -= DriftCost(in, gap) + FloorCost(in, gap);
 		return true;
 	}
 
@@ -729,7 +736,7 @@ namespace
 		}
 
 		// a place the next command cannot catch from, or (head surf) one drifting out of the 1/32: others in it
-		const bool drifting = haveHold && DriftCost(in, GapOf(in, holdOutcome.Origin)) > 0.0;
+		const bool drifting = haveHold && DriftCost(in, GapOf(in, holdOutcome.Origin)) + FloorCost(in, GapOf(in, holdOutcome.Origin)) > 0.0;
 		if (haveHold && ((holdAhead.Crosses && holdAhead.Rails == 0) || drifting))
 		{
 			const double top = in.HoldCeil > 0.0 ? (std::min)(in.HoldCeil, WINDOW - 0.0003) : WINDOW - 0.0003;
@@ -852,7 +859,7 @@ namespace
 				const int fragile = in.EvaluateAt ? FragileMask(in, rail, move, pContext) : -1;
 				out.Fragile += fragile > 0;
 				out.Robust += fragile == 0;
-				const double score = value - (fragile > 0 ? FRAGILE : 0.0);
+				const double score = value - (fragile > 0 ? FRAGILE : 0.0) - FloorCost(in, gap);
 
 				const bool goodProgress=preserves(outcome);
 				if (!have || (goodProgress!=bestProgress?goodProgress:score>bestScore))
@@ -861,7 +868,7 @@ namespace
                     bestProgress=goodProgress;
 					best = value;
 					bestScore = score;
-					bestRobust = fragile <= 0;
+					bestRobust = fragile <= 0 && FloorCost(in, gap) == 0.0;
 					out.Ahead = ahead.Crosses ? ahead.Rails : -1;
 					out.AheadTried = ahead.Tried;
 					out.Move = move;

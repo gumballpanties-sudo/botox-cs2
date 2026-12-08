@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "../esp/inner_glow.h"
 #include "../../config/variables.h"
 
 #include <algorithm>
@@ -7,6 +8,13 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+namespace n_vp_items
+{
+	int chams_group( int index );
+	const std::vector< int >& chams_layers( int group, bool occluded );
+	const std::vector< c_color >& chams_colors( int group, bool occluded );
+}
 
 /* botox csgo chams ( draw_model_execute + chams.h draw_player / draw_layers ) on cs2: every layer = one more GeneratePrimitives call of
    the same scene object with its new primitives repainted ( velocity apply_layer ). enemy: occluded layers, then visible layers or
@@ -20,6 +28,7 @@ namespace
 		kind_weapon,
 		kind_preview_occ,    // menu esp preview twin right of the split: an enemy behind a wall
 		kind_preview_hidden, // the twin's weapon: never drawn
+		kind_item,           // vp_items dropped item groups
 		kind_max
 	};
 
@@ -96,10 +105,13 @@ namespace
 		group_t m_arms;
 		group_t m_sleeve;
 		group_t m_weapon;
+		group_t m_item_vis[ 6 ];
+		group_t m_item_invis[ 6 ];
 
 		std::atomic< void** > m_mats[ variant_max ][ mat_style_max ]{ };
 		std::atomic< void** > m_none{ nullptr };
 		std::atomic< void** > m_core[ 2 ]{ }; // inner glow: [ visible ] = depth tested, [ 0 ] = xqz
+		std::atomic< void** > m_mark[ 2 ]{ }; // inner glow marker ( n_inner_glow mask ), same index
 
 		/* entity index + 1, 0 = empty slot */
 		std::atomic< int > m_enemies[ 64 ]{ };
@@ -507,6 +519,20 @@ namespace
                 g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
                 g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
             })#";
+
+	/* inner glow marker: draws nothing ( additive black ), only carries the 32x2 / 2x32 texture the d3d11 hook looks for */
+	std::string build_mark_kv3( const char* texture, const bool occluded )
+	{
+		std::string kv = k_kv3_header;
+		kv += "\tshader = \"csgo_effects.vfx\"\n";
+		kv += "\tF_ADDITIVE_BLEND = 1\n\tF_BLEND_MODE = 1\n\tF_TRANSLUCENT = 1\n\tF_DISABLE_Z_WRITE = 1\n\tF_RENDER_BACKFACES = 0\n";
+		kv += occluded ? "\tF_IGNOREZ = 1\n\tF_DISABLE_Z_BUFFERING = 1\n" : "\tF_IGNOREZ = 0\n\tF_DISABLE_Z_BUFFERING = 0\n";
+		kv += "\tg_vColorTint = [0.0, 0.0, 0.0, 1.0]\n\tg_flColorBoost = 1.0\n\tg_flOpacityScale = 1.0\n";
+		kv += std::string( "\tg_tColor = resource:\"" ) + texture + "\"\n";
+		for ( const char* key : { "g_tMask1", "g_tMask2", "g_tMask3" } )
+			kv += std::string( "\t" ) + key + " = resource:\"" + k_mask + "\"\n";
+		return kv + "}\n";
+	}
 
 	constexpr char k_kv_hologram[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
 		format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
@@ -1209,6 +1235,8 @@ namespace
 			if ( holds( g_chams.m_weapon_index, k_max_weapons, key ) )
 				return kind_weapon;
 		}
+		if ( n_vp_items::chams_group( owner ) >= 0 )
+			return kind_item;
 		return kind_none;
 	}
 
@@ -1305,6 +1333,7 @@ namespace
 		const int key = owner + 1;
 		int visible   = -1;
 		float fade    = 1.f;
+		bool live     = false;
 		if ( key == g_chams.m_preview_vis.load( std::memory_order_relaxed ) )
 			visible = 1;
 		else if ( key == g_chams.m_preview_occ.load( std::memory_order_relaxed ) )
@@ -1315,6 +1344,7 @@ namespace
 				if ( !v )
 					break;
 				if ( ( v >> 9 ) == key ) {
+					live    = true;
 					visible = ( v >> 8 ) & 1;
 					fade    = static_cast< float >( v & 255 ) / 255.f;
 					break;
@@ -1323,6 +1353,14 @@ namespace
 		}
 		if ( visible < 0 )
 			return false;
+		/* live players: csgo look through the d3d11 mask ( n_inner_glow ), one invisible marker pass. menu preview / no hook: core mat */
+		if ( live && n_inner_glow::marker_ok( visible == 0 ) ) {
+			if ( void* const mark = n_materials::handle_material( g_chams.m_mark[ visible ].load( std::memory_order_relaxed ) ) ) {
+				total = 255.f;
+				pick  = { mark, 0xFF000000u, false };
+				return true;
+			}
+		}
 		void* const mat = n_materials::handle_material( g_chams.m_core[ visible ].load( std::memory_order_relaxed ) );
 		if ( !mat )
 			return false;
@@ -1409,6 +1447,14 @@ void n_materials::chams_frame( const bool restore )
 		g_chams.m_none.store( create_material( "materials/botox/chm_none.vmat", build_none_kv3( ).c_str( ) ), std::memory_order_relaxed );
 		g_chams.m_core[ 0 ].store( create_material( "materials/botox/chi_core_xqz.vmat", k_kv_core_ignorez ), std::memory_order_relaxed );
 		g_chams.m_core[ 1 ].store( create_material( "materials/botox/chi_core_z.vmat", k_kv_core ), std::memory_order_relaxed );
+		const char* const mark_vis = n_inner_glow::marker_texture( false );
+		const char* const mark_occ = n_inner_glow::marker_texture( true );
+		if ( mark_vis && mark_occ ) {
+			precache( mark_vis, 'xetv' );
+			precache( mark_occ, 'xetv' );
+			g_chams.m_mark[ 0 ].store( create_material( "materials/botox/chi_mark_xqz.vmat", build_mark_kv3( mark_occ, true ).c_str( ) ), std::memory_order_relaxed );
+			g_chams.m_mark[ 1 ].store( create_material( "materials/botox/chi_mark_z.vmat", build_mark_kv3( mark_vis, false ).c_str( ) ), std::memory_order_relaxed );
+		}
 		g_mats_created = true;
 	}
 
@@ -1429,6 +1475,10 @@ void n_materials::chams_frame( const bool restore )
 	            GET_VARIABLE( g_variables.m_chams_sleeve_colors, std::vector< c_color > ) );
 	sync_group( g_chams.m_weapon, GET_VARIABLE( g_variables.m_chams_weapon_layers, std::vector< int > ),
 	            GET_VARIABLE( g_variables.m_chams_weapon_colors, std::vector< c_color > ) );
+	for ( int g = 0; g < 6; ++g ) {
+		sync_group( g_chams.m_item_vis[ g ], n_vp_items::chams_layers( g, false ), n_vp_items::chams_colors( g, false ) );
+		sync_group( g_chams.m_item_invis[ g ], n_vp_items::chams_layers( g, true ), n_vp_items::chams_colors( g, true ) );
+	}
 
 	const int enemies = update_enemies( );
 
@@ -1509,6 +1559,15 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 	} else if ( kind == kind_arms ) {
 		vis = &g_chams.m_arms;
 		alt = &g_chams.m_sleeve;
+	} else if ( kind == kind_item ) {
+		const int g = ( std::clamp )( n_vp_items::chams_group( owner ), 0, 5 );
+		vis         = &g_chams.m_item_vis[ g ];
+		invis       = &g_chams.m_item_invis[ g ];
+		static bool s_logged = false;
+		if ( !s_logged ) {
+			s_logged = true;
+			MESSAGE_INFO( "[vp_items] item chams drawn: owner %d group %d", owner, g );
+		}
 	}
 
 	const int invis_count = invis ? invis->m_count.load( std::memory_order_relaxed ) : 0;

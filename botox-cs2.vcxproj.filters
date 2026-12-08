@@ -112,6 +112,18 @@
     <Filter Include="core\features\world">
       <UniqueIdentifier>{cfb835fa-8fe7-5278-a915-e96659a74936}</UniqueIdentifier>
     </Filter>
+    <Filter Include="core\features\world\map_geo">
+      <UniqueIdentifier>{1f63d309-f36f-59e8-9c52-f8bedacd6160}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\world\map_geo\zstd">
+      <UniqueIdentifier>{99a28c23-e474-575d-9694-e8e036856201}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\world\map_geo\zstd\common">
+      <UniqueIdentifier>{e256f4b3-1c6b-5899-90dc-fae14ef8cc46}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core\features\world\map_geo\zstd\decompress">
+      <UniqueIdentifier>{58aea225-67cb-59f0-a203-0737f6393db7}</UniqueIdentifier>
+    </Filter>
     <Filter Include="core\hooks">
       <UniqueIdentifier>{0a285b24-e6a2-5359-b54d-74ee3786f068}</UniqueIdentifier>
     </Filter>
@@ -300,6 +312,15 @@
     <ClCompile Include="core\features\esp\esp_render.cpp">
       <Filter>core\features\esp</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\esp\inner_glow.cpp">
+      <Filter>core\features\esp</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\esp\vp_grenade.cpp">
+      <Filter>core\features\esp</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\esp\vp_items.cpp">
+      <Filter>core\features\esp</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\extras\chat.cpp">
       <Filter>core\features\extras</Filter>
     </ClCompile>
@@ -346,6 +367,12 @@
       <Filter>core\features\hud</Filter>
     </ClCompile>
     <ClCompile Include="core\features\hud\spectator_list.cpp">
+      <Filter>core\features\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\hud\vp_hud.cpp">
+      <Filter>core\features\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\hud\vp_impacts.cpp">
       <Filter>core\features\hud</Filter>
     </ClCompile>
     <ClCompile Include="core\features\hud\watermark.cpp">
@@ -396,6 +423,9 @@
     <ClCompile Include="core\features\movement\fireman\geometry.cpp">
       <Filter>core\features\movement\fireman</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\movement\ground\block_bot.cpp">
+      <Filter>core\features\movement\ground</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\movement\ground\edge_jump.cpp">
       <Filter>core\features\movement\ground</Filter>
     </ClCompile>
@@ -406,9 +436,6 @@
       <Filter>core\features\movement\ground</Filter>
     </ClCompile>
     <ClCompile Include="core\features\movement\ground\slow_walk.cpp">
-      <Filter>core\features\movement\ground</Filter>
-    </ClCompile>
-    <ClCompile Include="core\features\movement\ground\block_bot.cpp">
       <Filter>core\features\movement\ground</Filter>
     </ClCompile>
     <ClCompile Include="core\features\movement\head_surf\head_engine.cpp">
@@ -444,10 +471,10 @@
     <ClCompile Include="core\features\movement\ladder\fast_ladder.cpp">
       <Filter>core\features\movement\ladder</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\ladder\ladder_edge_jump.cpp">
+    <ClCompile Include="core\features\movement\ladder\instant_descent.cpp">
       <Filter>core\features\movement\ladder</Filter>
     </ClCompile>
-    <ClCompile Include="core\features\movement\ladder\instant_descent.cpp">
+    <ClCompile Include="core\features\movement\ladder\ladder_edge_jump.cpp">
       <Filter>core\features\movement\ladder</Filter>
     </ClCompile>
     <ClCompile Include="core\features\movement\ladder\ladder_glide.cpp">
@@ -654,6 +681,9 @@
     <ClCompile Include="core\features\view\view.cpp">
       <Filter>core\features\view</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\view\vp_removals.cpp">
+      <Filter>core\features\view</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\world\bullets.cpp">
       <Filter>core\features\world</Filter>
     </ClCompile>
@@ -663,6 +693,48 @@
     <ClCompile Include="core\features\world\dof.cpp">
       <Filter>core\features\world</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\geometry_view.cpp">
+      <Filter>core\features\world\map_geo</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\resource_geometry.cpp">
+      <Filter>core\features\world\map_geo</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\resource_runtime.cpp">
+      <Filter>core\features\world\map_geo</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\view.cpp">
+      <Filter>core\features\world\map_geo</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\zstd\common\debug.c">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\zstd\common\entropy_common.c">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\zstd\common\error_private.c">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\zstd\common\fse_decompress.c">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\zstd\common\xxhash.c">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\zstd\common\zstd_common.c">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\zstd\decompress\huf_decompress.c">
+      <Filter>core\features\world\map_geo\zstd\decompress</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\zstd\decompress\zstd_ddict.c">
+      <Filter>core\features\world\map_geo\zstd\decompress</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\zstd\decompress\zstd_decompress.c">
+      <Filter>core\features\world\map_geo\zstd\decompress</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\map_geo\zstd\decompress\zstd_decompress_block.c">
+      <Filter>core\features\world\map_geo\zstd\decompress</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\world\precip.cpp">
       <Filter>core\features\world</Filter>
     </ClCompile>
@@ -670,6 +742,15 @@
       <Filter>core\features\world</Filter>
     </ClCompile>
     <ClCompile Include="core\features\world\sun.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\vp_surface.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\vp_weather.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\vp_world_post.cpp">
       <Filter>core\features\world</Filter>
     </ClCompile>
     <ClCompile Include="core\features\world\world.cpp">
@@ -736,6 +817,33 @@
       <Filter>core\menu</Filter>
     </ClCompile>
     <ClCompile Include="core\menu\menu_tab_visuals.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_grenade.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_hud.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_impacts.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_items.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_mapgeo.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_removals.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_surface.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_weather.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_world.cpp">
       <Filter>core\menu</Filter>
     </ClCompile>
     <ClCompile Include="core\menu\minesweeper.cpp">
@@ -855,6 +963,33 @@
     <ClInclude Include="core\config\variables.h">
       <Filter>core\config</Filter>
     </ClInclude>
+    <ClInclude Include="core\config\vars_vp_grenade.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\vars_vp_hud.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\vars_vp_impacts.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\vars_vp_items.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\vars_vp_mapgeo.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\vars_vp_removals.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\vars_vp_surface.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\vars_vp_weather.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\vars_vp_world.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
     <ClInclude Include="core\config\visual_variables.inc">
       <Filter>core\config</Filter>
     </ClInclude>
@@ -889,6 +1024,18 @@
       <Filter>core\features\esp</Filter>
     </ClInclude>
     <ClInclude Include="core\features\esp\esp_weapons.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\esp\inner_glow.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\esp\inner_glow_vtex.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\esp\vp_grenade.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\esp\vp_items.h">
       <Filter>core\features\esp</Filter>
     </ClInclude>
     <ClInclude Include="core\features\extras\extras.h">
@@ -943,6 +1090,15 @@
       <Filter>core\features\hud</Filter>
     </ClInclude>
     <ClInclude Include="core\features\hud\vgui_font.h">
+      <Filter>core\features\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\hud\vp_hud.h">
+      <Filter>core\features\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\hud\vp_impacts.h">
+      <Filter>core\features\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\hud\vp_impacts_vpcf.h">
       <Filter>core\features\hud</Filter>
     </ClInclude>
     <ClInclude Include="core\features\indicators\indicators.h">
@@ -1014,6 +1170,15 @@
     <ClInclude Include="core\features\movement\jump\jump_common.h">
       <Filter>core\features\movement\jump</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\movement\leg_surf\knobs.h">
+      <Filter>core\features\movement\leg_surf</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\leg_surf\leg_surf.h">
+      <Filter>core\features\movement\leg_surf</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\leg_surf\leg_surf_internal.h">
+      <Filter>core\features\movement\leg_surf</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\movement\movement.h">
       <Filter>core\features\movement</Filter>
     </ClInclude>
@@ -1064,15 +1229,6 @@
     </ClInclude>
     <ClInclude Include="core\features\movement\strafe\strafe_common.h">
       <Filter>core\features\movement\strafe</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\leg_surf\knobs.h">
-      <Filter>core\features\movement\leg_surf</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\leg_surf\leg_surf.h">
-      <Filter>core\features\movement\leg_surf</Filter>
-    </ClInclude>
-    <ClInclude Include="core\features\movement\leg_surf\leg_surf_internal.h">
-      <Filter>core\features\movement\leg_surf</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\texturebug\cut_seed.h">
       <Filter>core\features\movement\texturebug</Filter>
@@ -1179,7 +1335,97 @@
     <ClInclude Include="core\features\view\view.h">
       <Filter>core\features\view</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\view\vp_removals.h">
+      <Filter>core\features\view</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\geometry_view.h">
+      <Filter>core\features\world\map_geo</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\resource_geometry.h">
+      <Filter>core\features\world\map_geo</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\resource_runtime.h">
+      <Filter>core\features\world\map_geo</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\view.h">
+      <Filter>core\features\world\map_geo</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\allocations.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\bits.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\bitstream.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\bmi2.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\compiler.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\cpu.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\debug.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\error_private.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\fse.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\huf.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\mem.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\portability_macros.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\xxhash.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\zstd_deps.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\zstd_internal.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\common\zstd_trace.h">
+      <Filter>core\features\world\map_geo\zstd\common</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\decompress\zstd_ddict.h">
+      <Filter>core\features\world\map_geo\zstd\decompress</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\decompress\zstd_decompress_block.h">
+      <Filter>core\features\world\map_geo\zstd\decompress</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\decompress\zstd_decompress_internal.h">
+      <Filter>core\features\world\map_geo\zstd\decompress</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\zstd.h">
+      <Filter>core\features\world\map_geo\zstd</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\map_geo\zstd\zstd_errors.h">
+      <Filter>core\features\world\map_geo\zstd</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\world\precip_vpcf.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_surface.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_surface_source.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_weather.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_weather_vpcf.h">
       <Filter>core\features\world</Filter>
     </ClInclude>
     <ClInclude Include="core\features\world\world_internal.h">

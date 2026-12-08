@@ -288,6 +288,7 @@ namespace MovementInternal
 	// ---- defined in texturebug\ ----
 
 	extern ULONGLONG TextureBugHitAt; // the last one
+	extern uint32_t AirStuckOldCommand; // the old air stuck had this cmd: the engine still tries the next one first
 	void TextureBug(CUserCmd* pCommand, const PreState& pre);
 	bool WriteTextureBug(CUserCmd* pCommand);
 

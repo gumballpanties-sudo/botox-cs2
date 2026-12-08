@@ -1,5 +1,6 @@
 #include "hud.h"
 #include "mc_xp_orb.h"
+#include "vp_impacts.h"
 #include "../screen/fx.h"
 
 #include <algorithm>
@@ -611,6 +612,13 @@ void n_hud::kill_on_death( C_BaseEntity* victim )
 	case 5: spawn_soul( victim ); return;
 	case 6: spawn_balls( victim ); return;
 	case 8: spawn_mc( victim ); return;
+	case 10: {
+		/* Mori + velocity skip teamkills */
+		C_CSPlayerPawn* const local = C_CSPlayerPawn::GetLocalPlayer( );
+		if ( local && victim->GetTeamNum( ) != local->GetTeamNum( ) )
+			n_vp_impacts::death_effect( victim, GET_VARIABLE( g_variables.m_death_particles_color, c_color ) );
+		return;
+	}
 	default: return;
 	}
 }

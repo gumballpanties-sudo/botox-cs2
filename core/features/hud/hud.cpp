@@ -1,5 +1,6 @@
 #include "hud.h"
 #include "../view/view.h"
+#include "vp_hud.h"
 
 #include <chrono>
 #include <cstring>
@@ -409,7 +410,7 @@ void f_hud::shutdown( )
 		std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
 }
 
-void f_hud::on_frame_stage( int ) { }
+void f_hud::on_frame_stage( const int stage ) { n_vp_hud::on_frame_stage( stage ); }
 
 void f_hud::on_override_view( CViewSetup* setup )
 {
@@ -427,6 +428,7 @@ void f_hud::on_paint( )
 	n_hud::hit_paint( frame );
 	n_hud::kill_paint( frame );
 	n_hud::publish( std::move( frame ) );
+	n_vp_hud::on_paint( );
 }
 
 void f_hud::on_render( ImDrawList* list )
@@ -449,6 +451,7 @@ void f_hud::on_render( ImDrawList* list )
 	const n_hud::frame_t frame = n_hud::snapshot( );
 	n_hud::draw_prims( list, frame );
 	n_hud::crosshair_render( frame.m_game );
+	n_vp_hud::on_render( );
 	n_hud::hit_render( );
 	n_hud::overlays_render( frame.m_game );
 

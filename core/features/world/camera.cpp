@@ -1,4 +1,5 @@
 #include "world_internal.h"
+#include "../view/vp_removals.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,8 @@ namespace
 		std::atomic< float > m_fov{ 68.f }, m_x{ 0.f }, m_y{ 0.f }, m_z{ 0.f }, m_roll{ 0.f };
 		std::atomic< bool > m_bob_on{ false }, m_sway_on{ false };
 		std::atomic< float > m_bob_rate{ 1.f }, m_bob_vertical{ 1.f }, m_bob_lateral{ 1.f }, m_bob_lower{ 1.f }, m_sway{ 1.f };
+		std::atomic< bool > m_steady{ false };
+		std::atomic< float > m_pitch{ 0.f }, m_yaw{ 0.f };
 	};
 	camera_cfg_t g_cfg{ };
 
@@ -50,12 +53,29 @@ namespace
 
 		o_arms_motion( arms, position, angles );
 
-		if ( g_cfg.m_bob_on && std::isfinite( phase_in ) && std::isfinite( *phase ) )
+		/* Mori disable viewmodel bob and sway: speed bob, turn lag and airborne offset are all added in here, output = input */
+		const bool steady = g_cfg.m_steady;
+		if ( steady ) {
+			static bool logged = false;
+			if ( !logged ) {
+				logged = true;
+				MESSAGE_INFO( "[vp_removals] viewmodel steady: motion pos %.2f %.2f %.2f ang %.2f %.2f dropped", position[ 0 ] - pos_in.x,
+				              position[ 1 ] - pos_in.y, position[ 2 ] - pos_in.z, angles[ 0 ] - ang_in.x, angles[ 1 ] - ang_in.y );
+			}
+			position[ 0 ] = pos_in.x;
+			position[ 1 ] = pos_in.y;
+			position[ 2 ] = pos_in.z;
+			angles[ 0 ]   = ang_in.x;
+			angles[ 1 ]   = ang_in.y;
+			angles[ 2 ]   = ang_in.z;
+		}
+
+		if ( !steady && g_cfg.m_bob_on && std::isfinite( phase_in ) && std::isfinite( *phase ) )
 			*phase = phase_in + ( *phase - phase_in ) * g_cfg.m_bob_rate;
 
-		const Vector3D sway = g_cfg.m_sway_on || g_cfg.m_bob_on ? game_sway( arms, ang_in ) : Vector3D{ };
+		const Vector3D sway = !steady && ( g_cfg.m_sway_on || g_cfg.m_bob_on ) ? game_sway( arms, ang_in ) : Vector3D{ };
 
-		if ( g_cfg.m_bob_on ) {
+		if ( !steady && g_cfg.m_bob_on ) {
 			Vector3D forward{ }, right{ }, up{ };
 			n_world::angle_vectors( ang_in, &forward, &right, &up );
 			const Vector3D d( position[ 0 ] - pos_in.x - sway.x, position[ 1 ] - pos_in.y - sway.y, position[ 2 ] - pos_in.z - sway.z );
@@ -67,18 +87,22 @@ namespace
 			position[ 2 ] = out.z;
 		}
 
-		if ( g_cfg.m_sway_on ) {
+		if ( !steady && g_cfg.m_sway_on ) {
 			const float extra = g_cfg.m_sway - 1.f;
 			position[ 0 ] += sway.x * extra;
 			position[ 1 ] += sway.y * extra;
 			position[ 2 ] += sway.z * extra;
 		}
 
-		const float roll = g_cfg.m_roll;
-		if ( roll != 0.f && g_cfg.m_offset_on ) {
+		/* velocity viewmodel_adjust rotation x / y, z = roll */
+		const float roll = g_cfg.m_roll, pitch = g_cfg.m_pitch, yaw = g_cfg.m_yaw;
+		if ( ( roll != 0.f || pitch != 0.f || yaw != 0.f ) && g_cfg.m_offset_on ) {
 			C_CSPlayerPawn* pawn = n_world::local_pawn( );
-			if ( pawn && pawn->IsEntityAlive( ) && !n_world::scoped( pawn ) )
+			if ( pawn && pawn->IsEntityAlive( ) && !n_world::scoped( pawn ) ) {
+				angles[ 0 ] += pitch;
+				angles[ 1 ] = std::remainder( angles[ 1 ] + yaw, 360.f );
 				angles[ 2 ] += roll;
+			}
 		}
 	}
 
@@ -114,10 +138,10 @@ namespace
 		offsets[ 2 ] = z;
 	}
 
-	/* botox c_trace hull 9: line trace here ( CRay hull layout unverified ), pulled back by the hull size instead */
+	/* botox c_trace hull ( velocity thirdperson hull size slider ): line trace here ( CRay hull layout unverified ), pulled back by the hull size instead */
 	float collide( const Vector3D& from, const Vector3D& to, C_CSPlayerPawn* pawn )
 	{
-		constexpr float k_hull = 9.f;
+		const float k_hull = std::clamp( GET_VARIABLE( g_variables.m_third_person_hull, float ), 0.f, 20.f );
 		CGameTrace trace{ };
 		if ( !n_world::trace_line( from, to, pawn, trace ) || trace.Fraction >= 1.f )
 			return 1.f;
@@ -146,6 +170,9 @@ void n_world::camera_snapshot( )
 	g_cfg.m_y         = GET_VARIABLE( g_variables.m_viewmodel_y, float );
 	g_cfg.m_z         = GET_VARIABLE( g_variables.m_viewmodel_z, float );
 	g_cfg.m_roll      = GET_VARIABLE( g_variables.m_viewmodel_roll, float );
+	g_cfg.m_pitch     = GET_VARIABLE( g_variables.m_viewmodel_pitch, float );
+	g_cfg.m_yaw       = GET_VARIABLE( g_variables.m_viewmodel_yaw, float );
+	g_cfg.m_steady    = GET_VARIABLE( g_variables.m_viewmodel_steady, bool );
 
 	/* botox cl_bobamt_vert 0.25, cl_bobamt_lat 0.4, cl_bob_lower_amt 21, cl_wpn_sway_scale 1.6 = stock */
 	g_cfg.m_bob_on       = GET_VARIABLE( g_variables.m_viewmodel_bob, bool );
@@ -172,6 +199,7 @@ void n_world::camera_override_view( CViewSetup* setup )
 
 	if ( GET_VARIABLE( g_variables.m_world_fov_enable, bool ) && alive && !scoped( pawn ) )
 		setup->Fov += GET_VARIABLE( g_variables.m_world_fov, float );
+	n_vp_removals::override_fov( setup, pawn );
 
 	CCSGOInput* input = Interfaces::pCSGOInput;
 	if ( !input )

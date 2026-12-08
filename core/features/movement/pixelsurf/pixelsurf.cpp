@@ -1,5 +1,6 @@
 #include "../leg_surf/leg_surf.h"
 #include "../leg_surf/knobs.h"
+#include "../texturebug/knobs.h"
 
 // ---- pixelsurf: the ps bind on the leg surf engine (leg only, plus bounce while the bounce bind is held too) ----
 
@@ -10,13 +11,14 @@ namespace MovementInternal
 
 	bool LegSurfBindRun(CUserCmd* pCommand, const PreState& pre, bool leg, bool head, bool bounce)
 	{
-		// the bounce bind rides along on whichever slot makes the cmd's engine call
+		// the bounce and air stuck binds ride along on whichever slot makes the cmd's engine call
 		const bool bounceBind = bounce && Variables::Misc::Bounce && Variables::Misc::BounceKey.IsActive();
 		LegSurf::Switches sw;
 		sw.Leg = leg;
 		sw.Head = head;
 		sw.Bounce = bounceBind && Variables::Misc::BounceLeg;
 		sw.HeadBounce = bounceBind && Variables::Misc::BounceHead;
+		sw.AirStuck = bounce && AirStuckVars::Enabled && AirStuckVars::Key.IsActive();
 		sw.Accel = LegSurfVars::Accel;
 		// a rising tick only searches bounces: the bounce bind's own duck pose / assist
 		if (sw.AnyBounce() && (pre.Velocity.z > LegSurf::RISE_VZ || (!leg && !head)))
@@ -34,6 +36,9 @@ namespace MovementInternal
 			sw.AssistFov = LegSurfVars::AssistFov;
 			sw.MaxTicks = LegSurfVars::AssistTicks;
 		}
+		// the air stuck bind alone: no duck pose; the assist steers to a line like the ps bind's
+		if (sw.AirStuck && !leg && !head && !sw.AnyBounce())
+			sw.DuckPose = false;
 		bool owns = false;
 		LegSurfRun(pCommand, pre, sw, owns);
 		LegSurfRanCommand = pCommand->CommandNumber;

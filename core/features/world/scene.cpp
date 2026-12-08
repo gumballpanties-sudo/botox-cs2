@@ -1,5 +1,6 @@
 #include "world_internal.h"
 #include "../materials/materials.h"
+#include "vp_surface.h"
 
 #include <algorithm>
 #include <array>
@@ -8,7 +9,7 @@
 
 namespace
 {
-	enum e_group : int { group_world = 0, group_prop, group_sky, group_light, group_max };
+	enum e_group : int { group_world = 0, group_prop, group_sky, group_light, group_sun, group_clouds, group_max };
 
 	struct scene_cfg_t {
 		std::atomic< int > m_mask{ 0 };
@@ -29,12 +30,35 @@ namespace
 
 	bool sane( const std::uintptr_t p ) { return p > 0x10000 && p < 0x00007FF000000000ull; }
 
+	/* Mori sun / clouds targets: name match, skipped for its decal / weapon / player list. before the effects skip, the sun glows
+	   and clouds_001 live under materials/effects */
+	int classify_sun_clouds( const char* name, const int mask )
+	{
+		static const char* const k_skip[] = { "sprays", "stickers", "patches", "glass", "blood", "materials/models/weapons", "weapons/models",
+			                                  "characters/models", "compmat_", "_ignorez" };
+		for ( const char* skip : k_skip )
+			if ( std::strstr( name, skip ) )
+				return -1;
+		if ( ( mask & ( 1 << group_sun ) ) && std::strstr( name, "sun" ) )
+			return group_sun;
+		if ( ( mask & ( 1 << group_clouds ) ) && std::strstr( name, "cloud" ) )
+			return group_clouds;
+		return -1;
+	}
+
 	/* generic DrawArray prims: sky / cloud meshes + props drawn as plain scene objects. world geometry never comes through here
 	   ( CAggregateSceneObjectDesc has its own DrawArray ), only decals / overlays did: that was "world modulation tints decals" */
-	int classify( void* material )
+	int classify( void* material, const int mask )
 	{
 		const char* name = n_materials::material_name( material );
-		if ( !name || std::strstr( name, "effects" ) )
+		if ( !name )
+			return -1;
+		if ( mask & ( ( 1 << group_sun ) | ( 1 << group_clouds ) ) ) {
+			const int group = classify_sun_clouds( name, mask );
+			if ( group >= 0 )
+				return group;
+		}
+		if ( std::strstr( name, "effects" ) )
 			return -1;
 		if ( std::strstr( name, "sky" ) || std::strstr( name, "clouds" ) || std::strstr( name, "sun" ) )
 			return group_sky;
@@ -155,8 +179,8 @@ namespace
 
 	void tint_primitives( draw_primitive_t* data, const int count, const int mask )
 	{
-		std::uint8_t rgb[ 3 ][ 3 ]{ };
-		for ( int g = 0; g < 3; g++ )
+		std::uint8_t rgb[ group_max ][ 3 ]{ };
+		for ( int g = 0; g < group_max; g++ )
 			for ( int c = 0; c < 3; c++ )
 				rgb[ g ][ c ] = static_cast< std::uint8_t >( std::clamp( g_cfg.m_rgb[ g ][ c ].load( ) * 255.f, 0.f, 255.f ) );
 
@@ -164,7 +188,7 @@ namespace
 			__try {
 				if ( !data[ i ].m_material )
 					continue;
-				const int group = classify( data[ i ].m_material );
+				const int group = classify( data[ i ].m_material, mask );
 				if ( group < 0 || !( mask & ( 1 << group ) ) )
 					continue;
 				std::memcpy( data[ i ].m_rgba, rgb[ group ], 3 );
@@ -215,10 +239,17 @@ namespace
 	void* __fastcall hk_draw_aggregate( void* a1, void* a2, void* data, int count, void* a5, void* a6, void* a7, void* a8 )
 	{
 		n_materials::on_draw_array( static_cast< n_materials::draw_primitive_t* >( data ), count );
-		const int mask = g_cfg.m_mask & ( ( 1 << group_prop ) | ( 1 << group_sky ) );
+		const int mask = g_cfg.m_mask & ( ( 1 << group_prop ) | ( 1 << group_sky ) | ( 1 << group_sun ) | ( 1 << group_clouds ) );
 		if ( !g_ctx.m_unloading && mask && data && count > 0 && count <= ( 1 << 20 ) )
 			tint_primitives( static_cast< draw_primitive_t* >( data ), count, mask );
 		void* result = nullptr;
+		if ( !g_ctx.m_unloading && data && count > 0 && count <= ( 1 << 20 ) && n_vp_surface::active( ) ) {
+			n_vp_surface::draw( data, count, [ & ]( void* list, const int n ) {
+				if ( !draw_without_decals( o_draw_aggregate, a1, a2, list, n, a5, a6, a7, a8, result ) )
+					result = o_draw_aggregate( a1, a2, list, n, a5, a6, a7, a8 );
+			} );
+			return result;
+		}
 		if ( !g_ctx.m_unloading && data && count > 0 && count <= ( 1 << 20 ) &&
 		     draw_without_decals( o_draw_aggregate, a1, a2, data, count, a5, a6, a7, a8, result ) )
 			return result;
@@ -236,6 +267,13 @@ namespace
 				remember_groups( prims, count );
 			n_materials::on_draw_array( prims, count );
 			void* result = nullptr;
+			if ( n_vp_surface::active( ) ) {
+				n_vp_surface::draw( data, count, [ & ]( void* list, const int n ) {
+					if ( !draw_without_decals( o_draw_aggregate_desc, a1, a2, list, n, a5, a6, a7, a8, result ) )
+						result = o_draw_aggregate_desc( a1, a2, list, n, a5, a6, a7, a8 );
+				} );
+				return result;
+			}
 			if ( draw_without_decals( o_draw_aggregate_desc, a1, a2, data, count, a5, a6, a7, a8, result ) )
 				return result;
 		}
@@ -274,6 +312,9 @@ namespace
 
 	void* __fastcall hk_draw_skybox( void* a1, void* a2, void* data, int count, void* a5, void* a6, void* a7, void* a8 )
 	{
+		/* velocity remove skybox: the env_sky draw is skipped whole */
+		if ( n_vp_world::sky_2d_removed( ) )
+			return nullptr;
 		float* tint = nullptr;
 		float saved[ 3 ]{ };
 		if ( !g_ctx.m_unloading && ( g_cfg.m_mask & ( 1 << group_sky ) ) && data && count > 0 && count <= 65536 && ( tint = sky_tint( data, count ) ) ) {
@@ -438,10 +479,16 @@ void n_world::scene_snapshot( )
 		{ g_variables.m_world_modulation, g_variables.m_world_modulation_color, g_variables.m_world_modulation_brightness },
 		{ g_variables.m_prop_modulation, g_variables.m_prop_modulation_color, g_variables.m_prop_modulation_brightness },
 		{ g_variables.m_skybox_modulation, g_variables.m_skybox_modulation_color, g_variables.m_skybox_modulation_brightness },
+		{ 0, 0, 0 },
+		{ g_variables.m_sun_modulation, g_variables.m_sun_modulation_color, g_variables.m_sun_modulation_brightness },
+		{ g_variables.m_cloud_modulation, g_variables.m_cloud_modulation_color, g_variables.m_cloud_modulation_brightness },
 	};
+	static_assert( sizeof( groups ) / sizeof( groups[ 0 ] ) == group_max );
 
 	int mask = 0;
-	for ( int g = 0; g < 3; g++ ) {
+	for ( int g = 0; g < group_max; g++ ) {
+		if ( g == group_light )
+			continue;
 		if ( !GET_VARIABLE( groups[ g ].m_enable, bool ) )
 			continue;
 		const c_color color    = GET_VARIABLE( groups[ g ].m_color, c_color );
@@ -454,9 +501,11 @@ void n_world::scene_snapshot( )
 
 	if ( GET_VARIABLE( g_variables.m_lighting_modulation, bool ) ) {
 		const c_color color             = GET_VARIABLE( g_variables.m_lighting_modulation_color, c_color );
-		g_cfg.m_rgb[ group_light ][ 0 ] = color.base< color_type_r >( );
-		g_cfg.m_rgb[ group_light ][ 1 ] = color.base< color_type_g >( );
-		g_cfg.m_rgb[ group_light ][ 2 ] = color.base< color_type_b >( );
+		/* velocity lighting intensity */
+		const float scale               = std::clamp( GET_VARIABLE( g_variables.m_lighting_modulation_scale, float ), 0.f, 2.f );
+		g_cfg.m_rgb[ group_light ][ 0 ] = color.base< color_type_r >( ) * scale;
+		g_cfg.m_rgb[ group_light ][ 1 ] = color.base< color_type_g >( ) * scale;
+		g_cfg.m_rgb[ group_light ][ 2 ] = color.base< color_type_b >( ) * scale;
 		mask |= 1 << group_light;
 	}
 

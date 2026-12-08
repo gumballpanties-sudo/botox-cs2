@@ -86,37 +86,6 @@ namespace LegSurf
 			return a.Origin.x == b.Origin.x && a.Origin.y == b.Origin.y && a.Origin.z == b.Origin.z && a.Vx == b.Vx && a.Vy == b.Vy && a.Vz == b.Vz && a.Aux == b.Aux;
 		}
 
-		// nearer line at the tick end: head line vs hull top, leg line vs feet
-		bool HeadOrLeg(const Sit& s, const TickRec& r)
-		{
-			const float h = s.S->P.Ducked ? 54.f : 72.f;
-			const float t = s.T(r.Origin.x, r.Origin.y);
-			const float lo = t - s.Support, hi = t + s.Support;
-			auto ends = [&](const Line& l, float& za, float& zb)
-			{
-				if ((std::max)(lo - BAND, l.TLo) > (std::min)(hi + BAND, l.THi))
-					return false;
-				const float dt = l.THi - l.TLo, dz = l.ZHi - l.ZLo;
-				za = zb = l.ZLo;
-				if (0.f < dt && dz != 0.f)
-				{
-					const float a = l.THi < lo ? l.THi : (std::max)(l.TLo, lo);
-					const float b = l.THi < hi ? l.THi : (std::max)(l.TLo, hi);
-					za = dz * ((a - l.TLo) / dt) + l.ZLo;
-					zb = dz * ((b - l.TLo) / dt) + l.ZLo;
-				}
-				return true;
-			};
-			float head = FLT_MAX, leg = FLT_MAX, za, zb;
-			for (int i = 0; i < s.HeadCount; i++)
-				if (ends(s.Head[i], za, zb))
-					head = (std::min)(head, fabsf((std::min)(za, zb) - (h + r.Origin.z)));
-			for (int i = 0; i < s.LegCount; i++)
-				if (ends(s.Leg[i], za, zb))
-					leg = (std::min)(leg, fabsf(r.Origin.z - (std::max)(za, zb)));
-			return head < leg;
-		}
-
 		bool CommitLazy(Ctx& c)
 		{
 			if (c.Status < 0)
@@ -340,6 +309,37 @@ namespace LegSurf
 	}
 
 	int (*BounceGameCheck)(const Result& r) = nullptr;
+
+	// nearer line at the tick end: head line vs hull top, leg line vs feet (fused mul-adds and fmin / fmax as in a25e0)
+	bool HeadOrLeg(const Sit& s, const TickRec& r)
+	{
+		const float h = s.S->P.Ducked ? 54.f : 72.f;
+		const float t = fmaf(-s.Ny, r.Origin.x, s.Nx * r.Origin.y);
+		const float lo = t - s.Support, hi = t + s.Support;
+		auto ends = [&](const Line& l, float& za, float& zb)
+		{
+			if (!(fminf(hi + BAND, l.THi) >= fmaxf(lo - BAND, l.TLo)))
+				return false;
+			const float dt = l.THi - l.TLo, dz = l.ZHi - l.ZLo;
+			za = zb = l.ZLo;
+			if (0.f < dt && dz != 0.f)
+			{
+				const float a = l.THi < lo ? l.THi : (l.TLo > lo ? l.TLo : lo);
+				const float b = l.THi < hi ? l.THi : (l.TLo > hi ? l.TLo : hi);
+				za = fmaf((a - l.TLo) / dt, dz, l.ZLo);
+				zb = fmaf((b - l.TLo) / dt, dz, l.ZLo);
+			}
+			return true;
+		};
+		float head = FLT_MAX, leg = FLT_MAX, za, zb;
+		for (int i = 0; i < s.HeadCount; i++)
+			if (ends(s.Head[i], za, zb))
+				head = fminf(fabsf(fminf(zb, za) - (h + r.Origin.z)), head);
+		for (int i = 0; i < s.LegCount; i++)
+			if (ends(s.Leg[i], za, zb))
+				leg = fminf(fabsf(r.Origin.z - fmaxf(zb, za)), leg);
+		return leg > head;
+	}
 
 	bool Bounce(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out)
 	{

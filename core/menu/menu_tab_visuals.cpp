@@ -3,6 +3,22 @@
 #include "particle_shapes.h"
 #include "websurf_math.h"
 
+void menu_vp_weather_precip( );
+void menu_vp_weather( );
+void menu_vp_removals( );
+void menu_vp_removals_viewmodel( );
+void menu_vp_removals_viewmodel_popup( );
+void menu_vp_hud_scope( );
+void menu_vp_hud_hat( );
+void menu_vp_hud_misc( );
+void menu_vp_mapgeo( );
+void menu_vp_world_modulation( );
+void menu_vp_world_light( );
+void menu_vp_world_fog( );
+void menu_vp_world_removals( );
+void menu_vp_surface( );
+void menu_vp_impacts( );
+
 static void bool_combo( const char* label, std::initializer_list< std::pair< const char*, bool* > > items )
 {
 	std::vector< const char* > names;
@@ -26,56 +42,36 @@ void n_menu::impl_t::tab_visuals( )
 		menu_columns_begin( );
 
 		if ( menu_group_begin( "world" ) ) {
-			ImGui::Checkbox( "world fov", &GET_VARIABLE( g_variables.m_world_fov_enable, bool ) );
-			if ( GET_VARIABLE( g_variables.m_world_fov_enable, bool ) ) {
-				ImGui::SliderFloat( "fov##world", &GET_VARIABLE( g_variables.m_world_fov, float ), -30.f, 60.f, "%.1f" );
-			}
+			modulation_row( "world modulation", g_variables.m_world_modulation, g_variables.m_world_modulation_color,
+			                g_variables.m_world_modulation_brightness );
+			modulation_row( "prop modulation", g_variables.m_prop_modulation, g_variables.m_prop_modulation_color,
+			                g_variables.m_prop_modulation_brightness );
+			modulation_row( "skybox modulation", g_variables.m_skybox_modulation, g_variables.m_skybox_modulation_color,
+			                g_variables.m_skybox_modulation_brightness );
 
-			ImGui::Checkbox( "precipitation", &GET_VARIABLE( g_variables.m_precipitation, bool ) );
-			if ( GET_VARIABLE( g_variables.m_precipitation, bool ) ) {
+			menu_vp_world_modulation( );
+
+			ImGui::Checkbox( "lighting modulation", &GET_VARIABLE( g_variables.m_lighting_modulation, bool ) );
+			if ( GET_VARIABLE( g_variables.m_lighting_modulation, bool ) ) {
 				ImGui::OptionPopup(
-					"precipitation settings##precipitation settings",
+					"lighting modulation settings",
 					[ & ]( ) {
-						ImGui::Combo( "type##precipitation", &GET_VARIABLE( g_variables.m_precipitation_type, int ),
-						              "rain\0ash\0rain storm\0snow\0clipart\0embers\0stars\0" );
-						const int precip_type = GET_VARIABLE( g_variables.m_precipitation_type, int );
-						if ( precip_type > k_precip_clipart || precip_type == k_precip_clipart - 1 )
-							ImGui::SliderFloat( "density##precipitation", &GET_VARIABLE( g_variables.m_precipitation_density, float ), 0.f, 200.f, "%.0f" );
-						if ( precip_type != k_precip_clipart )
-							return;
-						ImGui::Combo( "shape##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_shape, int ), n_particle_shape::k_names );
-						const int color_mode = GET_VARIABLE( g_variables.m_precipitation_clipart_color_mode, int );
-						ImGui::Combo( "color mode##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_color_mode, int ), "single\0multicolor\0rainbow\0" );
-						c_color& clipart_color = GET_VARIABLE( g_variables.m_precipitation_clipart_color, c_color );
-						if ( !color_mode )
-							ImGui::ColorEdit4( "color##clipart", &clipart_color, color_picker_alpha_flags );
-						else {
-							// hue comes from the mode, picker alpha still applies
-							int alpha = clipart_color[ 3 ];
-							if ( ImGui::SliderInt( "alpha##clipart", &alpha, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp ) )
-								clipart_color[ 3 ] = static_cast< std::uint8_t >( alpha );
-							ImGui::SliderFloat( "saturation##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_saturation, float ), 0.f, 1.f, "%.2f" );
-						}
-						if ( color_mode == 2 )
-							ImGui::SliderFloat( "rainbow speed##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_rainbow_speed, float ), 0.01f, 2.f, "%.2f" );
-						ImGui::Combo( "glow##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_glow, int ), "off\0glyph color\0custom\0" );
-						if ( GET_VARIABLE( g_variables.m_precipitation_clipart_glow, int ) == 2 )
-							ImGui::ColorEdit4( "glow color##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_glow_color, c_color ), color_picker_alpha_flags );
-						ImGui::SliderInt( "density##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_density, int ), 10, 6000 );
-						ImGui::SliderFloat( "fall speed##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_speed, float ), 10.f, 600.f, "%.0f u/s" );
-						ImGui::SliderFloat( "size##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_size, float ), 0.5f, 16.f, "%.1f" );
-						ImGui::SliderFloat( "spin##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_spin, float ), 0.f, 3.f, "%.2f rev/s" );
-						// spin = tumble speed here: glyphs are flat planes turning in 3d, they settle flat on what they land on
-						ImGui::Checkbox( "3d rotation##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_3d, bool ) );
-						ImGui::SliderFloat( "sway##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_sway, float ), 0.f, 48.f, "%.0f u" );
-						ImGui::SliderFloat( "wind##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_wind, float ), 0.f, 400.f, "%.0f u/s" );
-						if ( GET_VARIABLE( g_variables.m_precipitation_clipart_wind, float ) > 0.f )
-							ImGui::SliderFloat( "wind direction##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_wind_yaw, float ), 0.f, 360.f, "%.0f deg" );
-						ImGui::SliderFloat( "area##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_radius, float ), 200.f, 8000.f, "%.0f u" );
-						ImGui::SliderFloat( "ground time##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_ground_time, float ), 0.f, 20.f, "%.1f s" );
+						ImGui::ColorEdit4( "color##lighting modulation", &GET_VARIABLE( g_variables.m_lighting_modulation_color, c_color ),
+						                   color_picker_no_alpha_flags );
+						ImGui::SliderFloat( "intensity##lighting modulation", &GET_VARIABLE( g_variables.m_lighting_modulation_scale, float ), 0.f, 2.f, "%.2f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::Checkbox( "light glows##lighting modulation", &GET_VARIABLE( g_variables.m_lighting_modulation_glows, bool ) );
+						if ( GET_VARIABLE( g_variables.m_lighting_modulation_glows, bool ) )
+							ImGui::SliderFloat( "glow brightness##lighting modulation",
+							                    &GET_VARIABLE( g_variables.m_lighting_modulation_glow_brightness, float ), 0.f, 400.f, "%.0f%%",
+							                    ImGuiSliderFlags_AlwaysClamp );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
+
+			menu_vp_world_light( );
+
+			ImGui::Checkbox( "fullbright", &GET_VARIABLE( g_variables.m_fullbright, bool ) );
 
 			{
 				// built ins ( index = e_skybox_type ), then sets found in csgo\materials\skybox ( rescanned on open )
@@ -126,22 +122,6 @@ void n_menu::impl_t::tab_visuals( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "depth of field", &GET_VARIABLE( g_variables.m_engine_dof, bool ) );
-			if ( GET_VARIABLE( g_variables.m_engine_dof, bool ) ) {
-				ImGui::OptionPopup(
-					"depth of field settings",
-					[ & ]( ) {
-						ImGui::SliderFloat( "near blurry##dof", &GET_VARIABLE( g_variables.m_engine_dof_near_blurry, float ), -500.f, 1000.f, "%.0f u" );
-						ImGui::SliderFloat( "near crisp##dof", &GET_VARIABLE( g_variables.m_engine_dof_near_crisp, float ), -500.f, 1000.f, "%.0f u" );
-						ImGui::SliderFloat( "far crisp##dof", &GET_VARIABLE( g_variables.m_engine_dof_far_crisp, float ), 0.f, 5000.f, "%.0f u" );
-						ImGui::SliderFloat( "far blurry##dof", &GET_VARIABLE( g_variables.m_engine_dof_far_blurry, float ), 0.f, 10000.f, "%.0f u" );
-						ImGui::SliderFloat( "tilt to ground##dof", &GET_VARIABLE( g_variables.m_engine_dof_tilt, float ), 0.f, 1.f, "%.2f" );
-						ImGui::SliderFloat( "radius scale##dof", &GET_VARIABLE( g_variables.m_engine_dof_radius_scale, float ), 0.f, 2.f, "%.2f" );
-						ImGui::SliderFloat( "max blur##dof", &GET_VARIABLE( g_variables.m_engine_dof_max_blur, float ), 0.f, 20.f, "%.1f" );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
 			ImGui::Checkbox( "fog", &GET_VARIABLE( g_variables.m_fog, bool ) );
 			if ( GET_VARIABLE( g_variables.m_fog, bool ) ) {
 				ImGui::OptionPopup(
@@ -157,22 +137,60 @@ void n_menu::impl_t::tab_visuals( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "fullbright", &GET_VARIABLE( g_variables.m_fullbright, bool ) );
+			menu_vp_world_fog( );
 
-			ImGui::Checkbox( "flip world", &GET_VARIABLE( g_variables.m_flip_world, bool ) );
-			if ( GET_VARIABLE( g_variables.m_flip_world, bool ) )
-				ImGui::Checkbox( "gun other side##flip world", &GET_VARIABLE( g_variables.m_flip_world_mirror_hand, bool ) );
+			ImGui::Checkbox( "depth of field", &GET_VARIABLE( g_variables.m_engine_dof, bool ) );
+			if ( GET_VARIABLE( g_variables.m_engine_dof, bool ) ) {
+				ImGui::OptionPopup(
+					"depth of field settings",
+					[ & ]( ) {
+						ImGui::SliderFloat( "near blurry##dof", &GET_VARIABLE( g_variables.m_engine_dof_near_blurry, float ), -500.f, 1000.f, "%.0f u" );
+						ImGui::SliderFloat( "near crisp##dof", &GET_VARIABLE( g_variables.m_engine_dof_near_crisp, float ), -500.f, 1000.f, "%.0f u" );
+						ImGui::SliderFloat( "far crisp##dof", &GET_VARIABLE( g_variables.m_engine_dof_far_crisp, float ), 0.f, 5000.f, "%.0f u" );
+						ImGui::SliderFloat( "far blurry##dof", &GET_VARIABLE( g_variables.m_engine_dof_far_blurry, float ), 0.f, 10000.f, "%.0f u" );
+						ImGui::SliderFloat( "tilt to ground##dof", &GET_VARIABLE( g_variables.m_engine_dof_tilt, float ), 0.f, 1.f, "%.2f" );
+						ImGui::SliderFloat( "radius scale##dof", &GET_VARIABLE( g_variables.m_engine_dof_radius_scale, float ), 0.f, 2.f, "%.2f" );
+						ImGui::SliderFloat( "max blur##dof", &GET_VARIABLE( g_variables.m_engine_dof_max_blur, float ), 0.f, 20.f, "%.1f" );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+		}
+		menu_group_end( );
 
-			ImGui::Combo( "ragdoll gravity", &GET_VARIABLE( g_variables.m_ragdoll_gravity, int ), "off\0away\0fly up\0" );
-			if ( GET_VARIABLE( g_variables.m_ragdoll_gravity, int ) > 0 )
-				ImGui::SliderFloat( "strength##ragdoll gravity", &GET_VARIABLE( g_variables.m_ragdoll_gravity_strength, float ), 0.1f, 5.f, "%.1fx",
-				                    ImGuiSliderFlags_AlwaysClamp );
-
-			ImGui::Checkbox( "custom smoke color", &GET_VARIABLE( g_variables.m_custom_smoke, bool ) );
-			if ( GET_VARIABLE( g_variables.m_custom_smoke, bool ) ) {
-				ImGui::SameLine( );
-				ImGui::ColorEdit4( "##custom smoke color picker", &GET_VARIABLE( g_variables.m_custom_smoke_color, c_color ),
-				                   color_picker_alpha_flags );
+		if ( menu_group_begin( "weather" ) ) {
+			ImGui::Checkbox( "precipitation", &GET_VARIABLE( g_variables.m_precipitation, bool ) );
+			if ( GET_VARIABLE( g_variables.m_precipitation, bool ) ) {
+				ImGui::OptionPopup(
+					"precipitation settings##precipitation settings",
+					[ & ]( ) {
+						ImGui::Combo( "type##precipitation", &GET_VARIABLE( g_variables.m_precipitation_type, int ),
+						              "rain\0ash\0rain storm\0snow\0clipart\0embers\0stars\0glow stars\0glow snow\0meteor ash\0color snow\0wind rain\0color stars\0" );
+						const int precip_type = GET_VARIABLE( g_variables.m_precipitation_type, int );
+						menu_vp_weather_precip( );
+						if ( ( precip_type > k_precip_clipart && precip_type < k_precip_clipart + 3 ) || precip_type == k_precip_clipart - 1 )
+							ImGui::SliderFloat( "density##precipitation", &GET_VARIABLE( g_variables.m_precipitation_density, float ), 0.f, 200.f, "%.0f" );
+						if ( precip_type != k_precip_clipart )
+							return;
+						ImGui::Combo( "shape##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_shape, int ), n_particle_shape::k_names );
+						// glow stars knobs; old configs' multicolor ( 2 modes back then ) = rainbow
+						int& color_mode = GET_VARIABLE( g_variables.m_precipitation_clipart_color_mode, int );
+						color_mode      = std::clamp( color_mode, 0, 1 );
+						ImGui::Combo( "color mode##clipart", &color_mode, "single\0rainbow\0" );
+						if ( !color_mode )
+							ImGui::ColorEdit4( "color##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_color, c_color ), color_picker_no_alpha_flags );
+						else {
+							ImGui::SliderFloat( "saturation##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_saturation, float ), 0.f, 1.f, "%.2f" );
+							ImGui::SliderFloat( "rainbow speed##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_rainbow_speed, float ), 0.01f, 2.f, "%.2f" );
+						}
+						// labels swapped vs the vars like glow stars ( donor ui )
+						ImGui::SliderFloat( "intensity##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_glow_intensity, float ), 0.f, 5.f, "%.1f" );
+						ImGui::SliderFloat( "glow intensity##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_intensity, float ), 0.1f, 5.f, "%.1f" );
+						ImGui::SliderInt( "density##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_density, int ), 100, 1000 );
+						ImGui::SliderFloat( "direction x##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_gravity_x, float ), -1000.f, 1000.f, "%.0f" );
+						ImGui::SliderFloat( "direction y##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_gravity_y, float ), -1000.f, 1000.f, "%.0f" );
+						ImGui::SliderFloat( "direction z##clipart", &GET_VARIABLE( g_variables.m_precipitation_clipart_gravity_z, float ), -1000.f, 1000.f, "%.0f" );
+					},
+					ImVec2( 220.f, -1.f ) );
 			}
 
 			ImGui::Checkbox( "custom precipitation color", &GET_VARIABLE( g_variables.m_custom_precipitation, bool ) );
@@ -182,41 +200,11 @@ void n_menu::impl_t::tab_visuals( )
 				                   color_picker_alpha_flags );
 			}
 
-			ImGui::Checkbox( "footstep fx", &GET_VARIABLE( g_variables.m_footstep_fx, bool ) );
-			if ( GET_VARIABLE( g_variables.m_footstep_fx, bool ) ) {
-				ImGui::Combo( "type##footstep fx", &GET_VARIABLE( g_variables.m_footstep_fx_type, int ),
-				              "blood\0feathers\0fireball\0slime\0confetti\0splash\0ring trail\0" );
-				ImGui::Checkbox( "custom color##footstep fx", &GET_VARIABLE( g_variables.m_footstep_fx_custom_color, bool ) );
-				if ( GET_VARIABLE( g_variables.m_footstep_fx_custom_color, bool ) ) {
-					ImGui::SameLine( );
-					ImGui::ColorEdit4( "##footstep fx color picker", &GET_VARIABLE( g_variables.m_footstep_fx_color, c_color ),
-					                   color_picker_alpha_flags );
-				}
-			}
+			menu_vp_weather( );
+		}
+		menu_group_end( );
 
-			modulation_row( "world modulation", g_variables.m_world_modulation, g_variables.m_world_modulation_color,
-			                g_variables.m_world_modulation_brightness );
-			modulation_row( "prop modulation", g_variables.m_prop_modulation, g_variables.m_prop_modulation_color,
-			                g_variables.m_prop_modulation_brightness );
-			modulation_row( "skybox modulation", g_variables.m_skybox_modulation, g_variables.m_skybox_modulation_color,
-			                g_variables.m_skybox_modulation_brightness );
-
-			ImGui::Checkbox( "lighting modulation", &GET_VARIABLE( g_variables.m_lighting_modulation, bool ) );
-			if ( GET_VARIABLE( g_variables.m_lighting_modulation, bool ) ) {
-				ImGui::OptionPopup(
-					"lighting modulation settings",
-					[ & ]( ) {
-						ImGui::ColorEdit4( "color##lighting modulation", &GET_VARIABLE( g_variables.m_lighting_modulation_color, c_color ),
-						                   color_picker_no_alpha_flags );
-						ImGui::Checkbox( "light glows##lighting modulation", &GET_VARIABLE( g_variables.m_lighting_modulation_glows, bool ) );
-						if ( GET_VARIABLE( g_variables.m_lighting_modulation_glows, bool ) )
-							ImGui::SliderFloat( "glow brightness##lighting modulation",
-							                    &GET_VARIABLE( g_variables.m_lighting_modulation_glow_brightness, float ), 0.f, 400.f, "%.0f%%",
-							                    ImGuiSliderFlags_AlwaysClamp );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
+		if ( menu_group_begin( "materials" ) ) {
 			ImGui::Checkbox( "world texture", &GET_VARIABLE( g_variables.m_world_texture, bool ) );
 			if ( GET_VARIABLE( g_variables.m_world_texture, bool ) ) {
 				ImGui::OptionPopup(
@@ -299,118 +287,116 @@ void n_menu::impl_t::tab_visuals( )
 			/* every world material's base texture -> one pixel of its own colour ( wins over world texture ) */
 			ImGui::Checkbox( "flat textures", &GET_VARIABLE( g_variables.m_flat_textures, bool ) );
 
-			ImGui::Checkbox( "bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers, bool ) );
-			if ( GET_VARIABLE( g_variables.m_bullet_tracers, bool ) ) {
+			menu_vp_surface( );
+
+			ImGui::Checkbox( "web on surface", &GET_VARIABLE( g_variables.m_web, bool ) );
+			if ( GET_VARIABLE( g_variables.m_web, bool ) ) {
 				ImGui::OptionPopup(
-					"bullet tracers settings",
-					[ & ]( ) {
-						ImGui::Checkbox( "local##bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers_local, bool ) );
-						ImGui::SameLine( );
-						ImGui::ColorEdit4( "##bullet tracers local color", &GET_VARIABLE( g_variables.m_bullet_tracers_local_color, c_color ),
-						                   color_picker_alpha_flags );
-
-						ImGui::Checkbox( "teammates##bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers_team, bool ) );
-						ImGui::SameLine( );
-						ImGui::ColorEdit4( "##bullet tracers team color", &GET_VARIABLE( g_variables.m_bullet_tracers_team_color, c_color ),
-						                   color_picker_alpha_flags );
-
-						ImGui::Combo( "sprite##bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers_sprite, int ),
-						              "purple laser\0phys beam\0laser beam\0white\0" );
-						ImGui::SliderFloat( "life##bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers_life, float ), 0.1f, 10.f, "%.1f s",
-						                    ImGuiSliderFlags_AlwaysClamp );
-						ImGui::SliderFloat( "width##bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers_width, float ), 0.5f, 10.f, "%.1f",
-						                    ImGuiSliderFlags_AlwaysClamp );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "movement trail", &GET_VARIABLE( g_variables.m_movement_trail, bool ) );
-			if ( GET_VARIABLE( g_variables.m_movement_trail, bool ) ) {
-				ImGui::OptionPopup(
-					"movement trail settings",
-					[ & ]( ) {
-						ImGui::ColorEdit4( "color##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_color, c_color ), color_picker_alpha_flags );
-						ImGui::ColorEdit4( "crouch color##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_crouch_color, c_color ),
-						                   color_picker_alpha_flags );
-						ImGui::Checkbox( "rainbow##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_rainbow, bool ) );
-						ImGui::Checkbox( "air only##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_air_only, bool ) );
-						ImGui::Combo( "sprite##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_sprite, int ),
-						              "purple laser\0phys beam\0laser beam\0white\0" );
-						ImGui::SliderFloat( "life##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_life, float ), 0.1f, 10.f, "%.1f s",
-						                    ImGuiSliderFlags_AlwaysClamp );
-						ImGui::SliderFloat( "width##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_width, float ), 0.5f, 20.f, "%.1f",
-						                    ImGuiSliderFlags_AlwaysClamp );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "bullet impacts", &GET_VARIABLE( g_variables.m_bullet_impacts, bool ) );
-			if ( GET_VARIABLE( g_variables.m_bullet_impacts, bool ) ) {
-				ImGui::OptionPopup(
-					"bullet impacts settings",
-					[ & ]( ) {
-						ImGui::ColorEdit4( "client color##bullet impacts", &GET_VARIABLE( g_variables.m_bullet_impacts_client_color, c_color ),
-						                   color_picker_alpha_flags );
-						ImGui::ColorEdit4( "server color##bullet impacts", &GET_VARIABLE( g_variables.m_bullet_impacts_server_color, c_color ),
-						                   color_picker_alpha_flags );
-						ImGui::SliderFloat( "size##bullet impacts", &GET_VARIABLE( g_variables.m_bullet_impacts_size, float ), 0.5f, 10.f, "%.1f u",
-						                    ImGuiSliderFlags_AlwaysClamp );
-						ImGui::SliderFloat( "duration##bullet impacts", &GET_VARIABLE( g_variables.m_bullet_impacts_duration, float ), 0.1f, 30.f,
-						                    "%.1f s", ImGuiSliderFlags_AlwaysClamp );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "world hit marker", &GET_VARIABLE( g_variables.m_world_hit_marker, bool ) );
-			if ( GET_VARIABLE( g_variables.m_world_hit_marker, bool ) ) {
-				ImGui::OptionPopup(
-					"world hit marker settings",
-					[ & ]( ) {
-						ImGui::ColorEdit4( "color##world hit marker", &GET_VARIABLE( g_variables.m_world_hit_marker_color, c_color ),
-						                   color_picker_alpha_flags );
-						ImGui::SliderFloat( "size##world hit marker", &GET_VARIABLE( g_variables.m_world_hit_marker_size, float ), 2.f, 20.f, "%.0f px",
-						                    ImGuiSliderFlags_AlwaysClamp );
-						ImGui::SliderFloat( "duration##world hit marker", &GET_VARIABLE( g_variables.m_world_hit_marker_duration, float ), 0.1f, 5.f,
-						                    "%.1f s", ImGuiSliderFlags_AlwaysClamp );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-		}
-		menu_group_end( );
-
-		menu_columns_next( );
-
-		if ( menu_group_begin( "removals" ) ) {
-			safe_checkbox( "disable post processing", &GET_VARIABLE( g_variables.m_disable_post_processing, bool ) );
-
-			ImGui::Checkbox( "remove hud elements", &GET_VARIABLE( g_variables.m_remove_hud_elements, bool ) );
-			if ( GET_VARIABLE( g_variables.m_remove_hud_elements, bool ) ) {
-				ImGui::MultiCombo( "elements##remove hud", GET_VARIABLE( g_variables.m_removed_hud_elements, std::vector< bool > ),
-			                       { "health & armor", "ammo", "weapon selection", "killfeed", "radar", "money", "timer & team counter", "chat",
-			                         "alerts", "hint text", "radio", "vote", "spectator panel", "death cam", "win panel", "c4 icon (under radar)" },
-			                       GET_VARIABLE( g_variables.m_removed_hud_elements, std::vector< bool > ).size( ) );
-			}
-
-			ImGui::Checkbox( "remove ragdolls", &GET_VARIABLE( g_variables.m_remove_ragdolls, bool ) );
-			ImGui::Checkbox( "remove smoke", &GET_VARIABLE( g_variables.m_remove_smoke, bool ) );
-			ImGui::Checkbox( "remove flash", &GET_VARIABLE( g_variables.m_remove_flash, bool ) );
-			if ( GET_VARIABLE( g_variables.m_remove_flash, bool ) ) {
-				ImGui::OptionPopup(
-					"remove flash settings",
+					"web settings",
 					[]( ) {
-						ImGui::SliderFloat( "opacity##remove flash", &GET_VARIABLE( g_variables.m_remove_flash_opacity, float ), 0.f,
-					                        100.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::TextWrapped( "%s", Web_Status( ) );
+
+						static char url_buffer[ 512 ] = { };
+						static std::string url_seen   = { };
+						auto& url_var                 = GET_VARIABLE( g_variables.m_web_url, std::string );
+
+						if ( url_var != url_seen ) {
+							strncpy_s( url_buffer, url_var.c_str( ), _TRUNCATE );
+							url_seen = url_var;
+						}
+
+						const bool url_enter = ImGui::InputTextWithHint( "address##web url", "address or search", url_buffer, sizeof( url_buffer ),
+						                                                 ImGuiInputTextFlags_EnterReturnsTrue );
+
+						if ( ImGui::Button( "go##web url", ImVec2( -1.f, 15.f ) ) || url_enter ) {
+							url_var  = url_buffer;
+							url_seen = url_var;
+							Web_Navigate( url_var.c_str( ) );
+						}
+
+						auto& resolution = GET_VARIABLE( g_variables.m_web_resolution, int );
+						int resolution_index = resolution >= 1080 ? 2 : ( resolution >= 720 ? 1 : 0 );
+
+						if ( ImGui::Combo( "resolution##web", &resolution_index, "480p\0" "720p\0" "1080p\0" ) ) {
+							constexpr int heights[ 3 ] = { 480, 720, 1080 };
+							resolution                 = heights[ resolution_index ];
+						}
+
+						auto& aspect = GET_VARIABLE( g_variables.m_web_aspect, int );
+						if ( aspect < 0 || aspect >= k_wsAspectCount )
+							aspect = 0;
+
+						static const char* aspect_names[ k_wsAspectCount ] = { };
+						if ( !aspect_names[ 0 ] ) {
+							for ( int i = 0; i < k_wsAspectCount; ++i )
+								aspect_names[ i ] = k_wsAspects[ i ].name;
+						}
+
+						ImGui::Combo( "shape##web", &aspect, aspect_names, k_wsAspectCount );
+
+						if ( ImGui::Button( "place at crosshair##web", ImVec2( -1.f, 15.f ) ) )
+							Web_PlaceAtCrosshair( );
+
+						if ( ImGui::Button( "remove##web", ImVec2( -1.f, 15.f ) ) )
+							Web_Unplace( );
+
+						ImGui::SliderFloat( "size##web", &GET_VARIABLE( g_variables.m_web_scale, float ), 0.1f, 8.f, "%.2fx" );
+						ImGui::SliderFloat( "corner rounding##web", &GET_VARIABLE( g_variables.m_web_round, float ), 0.f, 128.f, "%.0f" );
+						ImGui::SliderFloat( "opacity##web world", &GET_VARIABLE( g_variables.m_web_world_opacity, float ), 0.f, 1.f, "%.2f" );
+						ImGui::Combo( "draw##web", &GET_VARIABLE( g_variables.m_web_depth_mode, int ), "decal\0under hud\0on top\0" );
+						ImGui::Combo( "back side##web", &GET_VARIABLE( g_variables.m_web_back_mode, int ), "mirror\0hidden\0readable\0" );
+
+						ImGui::SliderFloat( "volume##web", &GET_VARIABLE( g_variables.m_web_volume, float ), 0.f, 1.f, "%.2f" );
+						ImGui::Checkbox( "fade with distance##web", &GET_VARIABLE( g_variables.m_web_volume_distance, bool ) );
+						if ( GET_VARIABLE( g_variables.m_web_volume_distance, bool ) ) {
+							ImGui::SliderFloat( "full volume within##web", &GET_VARIABLE( g_variables.m_web_volume_near, float ), 0.f, 2048.f, "%.0f" );
+							ImGui::SliderFloat( "silent past##web", &GET_VARIABLE( g_variables.m_web_volume_far, float ), 16.f, 4096.f, "%.0f" );
+						}
+
+						bool_combo( "playback##web", { { "play when placed", &GET_VARIABLE( g_variables.m_web_auto_play, bool ) },
+						                               { "from the beginning", &GET_VARIABLE( g_variables.m_web_play_from_start, bool ) },
+						                               { "remove when video ends", &GET_VARIABLE( g_variables.m_web_auto_remove, bool ) } } );
+
+						bool_combo( "controls##web", { { "crosshair is the mouse", &GET_VARIABLE( g_variables.m_web_crosshair_pointer, bool ) },
+						                               { "hover only on click", &GET_VARIABLE( g_variables.m_web_click_only, bool ) },
+						                               { "don't shoot at the screen", &GET_VARIABLE( g_variables.m_web_block_fire, bool ) },
+						                               { "wheel / arrows scroll page", &GET_VARIABLE( g_variables.m_web_scroll_input, bool ) } } );
+
+						ImGui::Label( "place key" );
+						ImGui::Keybind( "place key##web", &GET_VARIABLE( g_variables.m_web_place_key, key_bind_t ), false );
+						ImGui::Label( "remove key" );
+						ImGui::Keybind( "remove key##web", &GET_VARIABLE( g_variables.m_web_remove_key, key_bind_t ), false );
+						ImGui::Label( "click key" );
+						ImGui::Keybind( "click key##web", &GET_VARIABLE( g_variables.m_web_click_key, key_bind_t ), false );
+						ImGui::Label( "right click key" );
+						ImGui::Keybind( "right click key##web", &GET_VARIABLE( g_variables.m_web_right_click_key, key_bind_t ), false );
+
+						bool_combo( "browser window##web", { { "show", &GET_VARIABLE( g_variables.m_web_panel, bool ) },
+						                                     { "keep with menu closed", &GET_VARIABLE( g_variables.m_web_panel_always, bool ) } } );
+						if ( GET_VARIABLE( g_variables.m_web_panel, bool ) )
+							ImGui::SliderFloat( "window opacity##web", &GET_VARIABLE( g_variables.m_web_panel_opacity, float ), 0.05f, 1.f, "%.2f" );
+
+						if ( ImGui::Button( "clear cache##web", ImVec2( -1.f, 15.f ) ) )
+							Web_ClearCache( );
+
+						if ( ImGui::Button( "clear memory##web", ImVec2( -1.f, 15.f ) ) )
+							Web_ClearMemory( );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
-			ImGui::Checkbox( "remove first person legs", &GET_VARIABLE( g_variables.m_remove_first_person_legs, bool ) );
-			ImGui::Checkbox( "remove visual recoil", &GET_VARIABLE( g_variables.m_remove_visual_recoil, bool ) );
-			ImGui::Checkbox( "remove scope overlay", &GET_VARIABLE( g_variables.m_remove_scope, bool ) );
-			ImGui::Checkbox( "instant scope", &GET_VARIABLE( g_variables.m_instant_scope, bool ) );
 		}
 		menu_group_end( );
 
-		if ( menu_group_begin( "viewmodel" ) ) {
+		if ( menu_group_begin( "view" ) ) {
+			ImGui::Checkbox( "world fov", &GET_VARIABLE( g_variables.m_world_fov_enable, bool ) );
+			if ( GET_VARIABLE( g_variables.m_world_fov_enable, bool ) ) {
+				ImGui::SliderFloat( "fov##world", &GET_VARIABLE( g_variables.m_world_fov, float ), -30.f, 60.f, "%.1f" );
+			}
+
+			ImGui::Checkbox( "flip world", &GET_VARIABLE( g_variables.m_flip_world, bool ) );
+			if ( GET_VARIABLE( g_variables.m_flip_world, bool ) )
+				ImGui::Checkbox( "gun other side##flip world", &GET_VARIABLE( g_variables.m_flip_world_mirror_hand, bool ) );
+
 			ImGui::Checkbox( "viewmodel offset", &GET_VARIABLE( g_variables.m_viewmodel_offset_enable, bool ) );
 			if ( GET_VARIABLE( g_variables.m_viewmodel_offset_enable, bool ) ) {
 				ImGui::OptionPopup(
@@ -420,6 +406,7 @@ void n_menu::impl_t::tab_visuals( )
 						ImGui::SliderFloat( "y##viewmodel", &GET_VARIABLE( g_variables.m_viewmodel_y, float ), -30.f, 30.f, "%.2f" );
 						ImGui::SliderFloat( "z##viewmodel", &GET_VARIABLE( g_variables.m_viewmodel_z, float ), -30.f, 30.f, "%.2f" );
 						ImGui::SliderFloat( "roll##viewmodel", &GET_VARIABLE( g_variables.m_viewmodel_roll, float ), -180.f, 180.f, "%.1f" );
+						menu_vp_removals_viewmodel_popup( );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
@@ -469,6 +456,157 @@ void n_menu::impl_t::tab_visuals( )
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
+			menu_vp_removals_viewmodel( );
+		}
+		menu_group_end( );
+
+		menu_columns_next( );
+
+		if ( menu_group_begin( "effects" ) ) {
+			ImGui::Checkbox( "bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers, bool ) );
+			if ( GET_VARIABLE( g_variables.m_bullet_tracers, bool ) ) {
+				ImGui::OptionPopup(
+					"bullet tracers settings",
+					[ & ]( ) {
+						ImGui::Checkbox( "local##bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers_local, bool ) );
+						ImGui::SameLine( );
+						ImGui::ColorEdit4( "##bullet tracers local color", &GET_VARIABLE( g_variables.m_bullet_tracers_local_color, c_color ),
+						                   color_picker_alpha_flags );
+
+						ImGui::Checkbox( "teammates##bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers_team, bool ) );
+						ImGui::SameLine( );
+						ImGui::ColorEdit4( "##bullet tracers team color", &GET_VARIABLE( g_variables.m_bullet_tracers_team_color, c_color ),
+						                   color_picker_alpha_flags );
+
+						/* particle = velocity vp_tracer.vpcf ( bullets.cpp k_tracer_particle ), no width */
+						ImGui::Combo( "style##bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers_sprite, int ),
+						              "purple laser\0phys beam\0laser beam\0white\0particle\0" );
+						ImGui::SliderFloat( "life##bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers_life, float ), 0.1f, 10.f, "%.1f s",
+						                    ImGuiSliderFlags_AlwaysClamp );
+						if ( GET_VARIABLE( g_variables.m_bullet_tracers_sprite, int ) != 4 )
+							ImGui::SliderFloat( "width##bullet tracers", &GET_VARIABLE( g_variables.m_bullet_tracers_width, float ), 0.5f, 10.f, "%.1f",
+							                    ImGuiSliderFlags_AlwaysClamp );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "bullet impacts", &GET_VARIABLE( g_variables.m_bullet_impacts, bool ) );
+			if ( GET_VARIABLE( g_variables.m_bullet_impacts, bool ) ) {
+				ImGui::OptionPopup(
+					"bullet impacts settings",
+					[ & ]( ) {
+						ImGui::ColorEdit4( "client color##bullet impacts", &GET_VARIABLE( g_variables.m_bullet_impacts_client_color, c_color ),
+						                   color_picker_alpha_flags );
+						ImGui::ColorEdit4( "server color##bullet impacts", &GET_VARIABLE( g_variables.m_bullet_impacts_server_color, c_color ),
+						                   color_picker_alpha_flags );
+						ImGui::SliderFloat( "size##bullet impacts", &GET_VARIABLE( g_variables.m_bullet_impacts_size, float ), 0.5f, 10.f, "%.1f u",
+						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "duration##bullet impacts", &GET_VARIABLE( g_variables.m_bullet_impacts_duration, float ), 0.1f, 30.f,
+						                    "%.1f s", ImGuiSliderFlags_AlwaysClamp );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "world hit marker", &GET_VARIABLE( g_variables.m_world_hit_marker, bool ) );
+			if ( GET_VARIABLE( g_variables.m_world_hit_marker, bool ) ) {
+				ImGui::OptionPopup(
+					"world hit marker settings",
+					[ & ]( ) {
+						ImGui::ColorEdit4( "color##world hit marker", &GET_VARIABLE( g_variables.m_world_hit_marker_color, c_color ),
+						                   color_picker_alpha_flags );
+						ImGui::SliderFloat( "size##world hit marker", &GET_VARIABLE( g_variables.m_world_hit_marker_size, float ), 2.f, 20.f, "%.0f px",
+						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "duration##world hit marker", &GET_VARIABLE( g_variables.m_world_hit_marker_duration, float ), 0.1f, 5.f,
+						                    "%.1f s", ImGuiSliderFlags_AlwaysClamp );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			menu_vp_impacts( );
+
+			ImGui::Checkbox( "movement trail", &GET_VARIABLE( g_variables.m_movement_trail, bool ) );
+			if ( GET_VARIABLE( g_variables.m_movement_trail, bool ) ) {
+				ImGui::OptionPopup(
+					"movement trail settings",
+					[ & ]( ) {
+						ImGui::ColorEdit4( "color##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_color, c_color ), color_picker_alpha_flags );
+						ImGui::ColorEdit4( "crouch color##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_crouch_color, c_color ),
+						                   color_picker_alpha_flags );
+						ImGui::Checkbox( "rainbow##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_rainbow, bool ) );
+						ImGui::Checkbox( "air only##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_air_only, bool ) );
+						ImGui::Combo( "sprite##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_sprite, int ),
+						              "purple laser\0phys beam\0laser beam\0white\0" );
+						ImGui::SliderFloat( "life##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_life, float ), 0.1f, 10.f, "%.1f s",
+						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "width##movement trail", &GET_VARIABLE( g_variables.m_movement_trail_width, float ), 0.5f, 20.f, "%.1f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "footstep fx", &GET_VARIABLE( g_variables.m_footstep_fx, bool ) );
+			if ( GET_VARIABLE( g_variables.m_footstep_fx, bool ) ) {
+				ImGui::Combo( "type##footstep fx", &GET_VARIABLE( g_variables.m_footstep_fx_type, int ),
+				              "blood\0feathers\0fireball\0slime\0confetti\0splash\0ring trail\0" );
+				ImGui::Checkbox( "custom color##footstep fx", &GET_VARIABLE( g_variables.m_footstep_fx_custom_color, bool ) );
+				if ( GET_VARIABLE( g_variables.m_footstep_fx_custom_color, bool ) ) {
+					ImGui::SameLine( );
+					ImGui::ColorEdit4( "##footstep fx color picker", &GET_VARIABLE( g_variables.m_footstep_fx_color, c_color ),
+					                   color_picker_alpha_flags );
+				}
+			}
+
+			ImGui::Combo( "ragdoll gravity", &GET_VARIABLE( g_variables.m_ragdoll_gravity, int ), "off\0away\0fly up\0" );
+			if ( GET_VARIABLE( g_variables.m_ragdoll_gravity, int ) > 0 )
+				ImGui::SliderFloat( "strength##ragdoll gravity", &GET_VARIABLE( g_variables.m_ragdoll_gravity_strength, float ), 0.1f, 5.f, "%.1fx",
+				                    ImGuiSliderFlags_AlwaysClamp );
+
+			ImGui::Checkbox( "custom smoke color", &GET_VARIABLE( g_variables.m_custom_smoke, bool ) );
+			if ( GET_VARIABLE( g_variables.m_custom_smoke, bool ) ) {
+				ImGui::SameLine( );
+				ImGui::ColorEdit4( "##custom smoke color picker", &GET_VARIABLE( g_variables.m_custom_smoke_color, c_color ),
+				                   color_picker_alpha_flags );
+			}
+
+			menu_vp_hud_hat( );
+		}
+		menu_group_end( );
+
+		if ( menu_group_begin( "removals" ) ) {
+			safe_checkbox( "disable post processing", &GET_VARIABLE( g_variables.m_disable_post_processing, bool ) );
+
+			ImGui::Checkbox( "remove hud elements", &GET_VARIABLE( g_variables.m_remove_hud_elements, bool ) );
+			if ( GET_VARIABLE( g_variables.m_remove_hud_elements, bool ) ) {
+				ImGui::MultiCombo( "elements##remove hud", GET_VARIABLE( g_variables.m_removed_hud_elements, std::vector< bool > ),
+			                       { "health & armor", "ammo", "weapon selection", "killfeed", "radar", "money", "timer & team counter", "chat",
+			                         "alerts", "hint text", "radio", "vote", "spectator panel", "death cam", "win panel", "c4 icon (under radar)" },
+			                       GET_VARIABLE( g_variables.m_removed_hud_elements, std::vector< bool > ).size( ) );
+			}
+
+			ImGui::Checkbox( "remove ragdolls", &GET_VARIABLE( g_variables.m_remove_ragdolls, bool ) );
+			ImGui::Checkbox( "remove smoke", &GET_VARIABLE( g_variables.m_remove_smoke, bool ) );
+			ImGui::Checkbox( "remove flash", &GET_VARIABLE( g_variables.m_remove_flash, bool ) );
+			if ( GET_VARIABLE( g_variables.m_remove_flash, bool ) ) {
+				ImGui::OptionPopup(
+					"remove flash settings",
+					[]( ) {
+						ImGui::SliderFloat( "opacity##remove flash", &GET_VARIABLE( g_variables.m_remove_flash_opacity, float ), 0.f,
+					                        100.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+			ImGui::Checkbox( "remove first person legs", &GET_VARIABLE( g_variables.m_remove_first_person_legs, bool ) );
+			ImGui::Checkbox( "remove visual recoil", &GET_VARIABLE( g_variables.m_remove_visual_recoil, bool ) );
+			ImGui::Checkbox( "remove scope overlay", &GET_VARIABLE( g_variables.m_remove_scope, bool ) );
+			ImGui::Checkbox( "instant scope", &GET_VARIABLE( g_variables.m_instant_scope, bool ) );
+			menu_vp_removals( );
+
+			menu_vp_world_removals( );
+		}
+		menu_group_end( );
+
+		if ( menu_group_begin( "map geometry" ) ) {
+			menu_vp_mapgeo( );
 		}
 		menu_group_end( );
 
@@ -770,9 +908,7 @@ void n_menu::impl_t::tab_visuals( )
 		}
 		menu_group_end( );
 
-		menu_columns_next( );
-
-		if ( menu_group_begin( "hud" ) ) {
+		if ( menu_group_begin( "crosshair" ) ) {
 			ImGui::Checkbox( "sniper crosshair", &GET_VARIABLE( g_variables.m_sniper_crosshair, bool ) );
 
 			if ( GET_VARIABLE( g_variables.m_sniper_crosshair, bool ) ) {
@@ -1033,6 +1169,54 @@ void n_menu::impl_t::tab_visuals( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
+			safe_checkbox( "force crosshair", &GET_VARIABLE( g_variables.m_force_crosshair, bool ) );
+
+			ImGui::Checkbox( "default crosshair color", &GET_VARIABLE( g_variables.m_panorama_crosshair_color, bool ) );
+
+			if ( GET_VARIABLE( g_variables.m_panorama_crosshair_color, bool ) ) {
+				ImGui::SameLine( );
+				ImGui::ColorEdit4( "##default crosshair color picker",
+				                   &GET_VARIABLE( g_variables.m_panorama_crosshair_color_value, c_color ), color_picker_alpha_flags );
+			}
+
+			ImGui::Checkbox( "inaccuracy overlay", &GET_VARIABLE( g_variables.m_inaccuracy_overlay, bool ) );
+			if ( GET_VARIABLE( g_variables.m_inaccuracy_overlay, bool ) ) {
+				ImGui::SameLine( );
+				ImGui::ColorEdit4( "##inaccuracy overlay color", &GET_VARIABLE( g_variables.m_inaccuracy_overlay_color, c_color ), color_picker_alpha_flags );
+			}
+
+			menu_vp_hud_scope( );
+		}
+		menu_group_end( );
+
+		menu_columns_next( );
+
+		if ( menu_group_begin( "hud" ) ) {
+			ImGui::Checkbox( "hud color", &GET_VARIABLE( g_variables.m_panorama_hud_color, bool ) );
+
+			if ( GET_VARIABLE( g_variables.m_panorama_hud_color, bool ) ) {
+				ImGui::OptionPopup(
+					"hud color settings",
+					[ & ]( ) {
+						ImGui::ColorEdit4( "color##hud color picker", &GET_VARIABLE( g_variables.m_panorama_hud_color_value, c_color ),
+						                   color_picker_alpha_flags );
+
+						ImGui::Checkbox( "additive##hud color", &GET_VARIABLE( g_variables.m_panorama_hud_color_additive, bool ) );
+
+						ImGui::Checkbox( "rainbow##hud color", &GET_VARIABLE( g_variables.m_panorama_hud_color_rainbow, bool ) );
+						if ( GET_VARIABLE( g_variables.m_panorama_hud_color_rainbow, bool ) )
+							ImGui::SliderFloat( "rainbow speed##hud color", &GET_VARIABLE( g_variables.m_panorama_hud_color_rainbow_speed, float ),
+							                    0.1f, 3.f, "%.2f" );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "square radar", &GET_VARIABLE( g_variables.m_square_radar, bool ) );
+
+			ImGui::Checkbox( "keep killfeed", &GET_VARIABLE( g_variables.m_keep_killfeed, bool ) );
+
+			menu_vp_hud_misc( );
+
 			ImGui::Checkbox( "custom net graph", &GET_VARIABLE( g_variables.m_net_graph, bool ) );
 
 			if ( GET_VARIABLE( g_variables.m_net_graph, bool ) ) {
@@ -1084,46 +1268,10 @@ void n_menu::impl_t::tab_visuals( )
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
+		}
+		menu_group_end( );
 
-			safe_checkbox( "force crosshair", &GET_VARIABLE( g_variables.m_force_crosshair, bool ) );
-
-			ImGui::Checkbox( "inaccuracy overlay", &GET_VARIABLE( g_variables.m_inaccuracy_overlay, bool ) );
-			if ( GET_VARIABLE( g_variables.m_inaccuracy_overlay, bool ) ) {
-				ImGui::SameLine( );
-				ImGui::ColorEdit4( "##inaccuracy overlay color", &GET_VARIABLE( g_variables.m_inaccuracy_overlay_color, c_color ), color_picker_alpha_flags );
-			}
-
-			ImGui::Checkbox( "default crosshair color", &GET_VARIABLE( g_variables.m_panorama_crosshair_color, bool ) );
-
-			if ( GET_VARIABLE( g_variables.m_panorama_crosshair_color, bool ) ) {
-				ImGui::SameLine( );
-				ImGui::ColorEdit4( "##default crosshair color picker",
-				                   &GET_VARIABLE( g_variables.m_panorama_crosshair_color_value, c_color ), color_picker_alpha_flags );
-			}
-
-			ImGui::Checkbox( "square radar", &GET_VARIABLE( g_variables.m_square_radar, bool ) );
-
-			ImGui::Checkbox( "hud color", &GET_VARIABLE( g_variables.m_panorama_hud_color, bool ) );
-
-			if ( GET_VARIABLE( g_variables.m_panorama_hud_color, bool ) ) {
-				ImGui::OptionPopup(
-					"hud color settings",
-					[ & ]( ) {
-						ImGui::ColorEdit4( "color##hud color picker", &GET_VARIABLE( g_variables.m_panorama_hud_color_value, c_color ),
-						                   color_picker_alpha_flags );
-
-						ImGui::Checkbox( "additive##hud color", &GET_VARIABLE( g_variables.m_panorama_hud_color_additive, bool ) );
-
-						ImGui::Checkbox( "rainbow##hud color", &GET_VARIABLE( g_variables.m_panorama_hud_color_rainbow, bool ) );
-						if ( GET_VARIABLE( g_variables.m_panorama_hud_color_rainbow, bool ) )
-							ImGui::SliderFloat( "rainbow speed##hud color", &GET_VARIABLE( g_variables.m_panorama_hud_color_rainbow_speed, float ),
-							                    0.1f, 3.f, "%.2f" );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "keep killfeed", &GET_VARIABLE( g_variables.m_keep_killfeed, bool ) );
-
+		if ( menu_group_begin( "hud style" ) ) {
 			/* scaleform-hud-cs2 1:1: colour + plate alpha follow cl_hud_color / cl_hud_radar_background_alpha, no own settings */
 			ImGui::Checkbox( "scaleform hud", &GET_VARIABLE( g_variables.m_scaleform, bool ) );
 
@@ -1240,102 +1388,6 @@ void n_menu::impl_t::tab_visuals( )
 						                    ImGuiSliderFlags_AlwaysClamp );
 
 						n_gta_hud::draw_options( );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "web on surface", &GET_VARIABLE( g_variables.m_web, bool ) );
-			if ( GET_VARIABLE( g_variables.m_web, bool ) ) {
-				ImGui::OptionPopup(
-					"web settings",
-					[]( ) {
-						ImGui::TextWrapped( "%s", Web_Status( ) );
-
-						static char url_buffer[ 512 ] = { };
-						static std::string url_seen   = { };
-						auto& url_var                 = GET_VARIABLE( g_variables.m_web_url, std::string );
-
-						if ( url_var != url_seen ) {
-							strncpy_s( url_buffer, url_var.c_str( ), _TRUNCATE );
-							url_seen = url_var;
-						}
-
-						const bool url_enter = ImGui::InputTextWithHint( "address##web url", "address or search", url_buffer, sizeof( url_buffer ),
-						                                                 ImGuiInputTextFlags_EnterReturnsTrue );
-
-						if ( ImGui::Button( "go##web url", ImVec2( -1.f, 15.f ) ) || url_enter ) {
-							url_var  = url_buffer;
-							url_seen = url_var;
-							Web_Navigate( url_var.c_str( ) );
-						}
-
-						auto& resolution = GET_VARIABLE( g_variables.m_web_resolution, int );
-						int resolution_index = resolution >= 1080 ? 2 : ( resolution >= 720 ? 1 : 0 );
-
-						if ( ImGui::Combo( "resolution##web", &resolution_index, "480p\0" "720p\0" "1080p\0" ) ) {
-							constexpr int heights[ 3 ] = { 480, 720, 1080 };
-							resolution                 = heights[ resolution_index ];
-						}
-
-						auto& aspect = GET_VARIABLE( g_variables.m_web_aspect, int );
-						if ( aspect < 0 || aspect >= k_wsAspectCount )
-							aspect = 0;
-
-						static const char* aspect_names[ k_wsAspectCount ] = { };
-						if ( !aspect_names[ 0 ] ) {
-							for ( int i = 0; i < k_wsAspectCount; ++i )
-								aspect_names[ i ] = k_wsAspects[ i ].name;
-						}
-
-						ImGui::Combo( "shape##web", &aspect, aspect_names, k_wsAspectCount );
-
-						if ( ImGui::Button( "place at crosshair##web", ImVec2( -1.f, 15.f ) ) )
-							Web_PlaceAtCrosshair( );
-
-						if ( ImGui::Button( "remove##web", ImVec2( -1.f, 15.f ) ) )
-							Web_Unplace( );
-
-						ImGui::SliderFloat( "size##web", &GET_VARIABLE( g_variables.m_web_scale, float ), 0.1f, 8.f, "%.2fx" );
-						ImGui::SliderFloat( "corner rounding##web", &GET_VARIABLE( g_variables.m_web_round, float ), 0.f, 128.f, "%.0f" );
-						ImGui::SliderFloat( "opacity##web world", &GET_VARIABLE( g_variables.m_web_world_opacity, float ), 0.f, 1.f, "%.2f" );
-						ImGui::Combo( "draw##web", &GET_VARIABLE( g_variables.m_web_depth_mode, int ), "decal\0under hud\0on top\0" );
-						ImGui::Combo( "back side##web", &GET_VARIABLE( g_variables.m_web_back_mode, int ), "mirror\0hidden\0readable\0" );
-
-						ImGui::SliderFloat( "volume##web", &GET_VARIABLE( g_variables.m_web_volume, float ), 0.f, 1.f, "%.2f" );
-						ImGui::Checkbox( "fade with distance##web", &GET_VARIABLE( g_variables.m_web_volume_distance, bool ) );
-						if ( GET_VARIABLE( g_variables.m_web_volume_distance, bool ) ) {
-							ImGui::SliderFloat( "full volume within##web", &GET_VARIABLE( g_variables.m_web_volume_near, float ), 0.f, 2048.f, "%.0f" );
-							ImGui::SliderFloat( "silent past##web", &GET_VARIABLE( g_variables.m_web_volume_far, float ), 16.f, 4096.f, "%.0f" );
-						}
-
-						bool_combo( "playback##web", { { "play when placed", &GET_VARIABLE( g_variables.m_web_auto_play, bool ) },
-						                               { "from the beginning", &GET_VARIABLE( g_variables.m_web_play_from_start, bool ) },
-						                               { "remove when video ends", &GET_VARIABLE( g_variables.m_web_auto_remove, bool ) } } );
-
-						bool_combo( "controls##web", { { "crosshair is the mouse", &GET_VARIABLE( g_variables.m_web_crosshair_pointer, bool ) },
-						                               { "hover only on click", &GET_VARIABLE( g_variables.m_web_click_only, bool ) },
-						                               { "don't shoot at the screen", &GET_VARIABLE( g_variables.m_web_block_fire, bool ) },
-						                               { "wheel / arrows scroll page", &GET_VARIABLE( g_variables.m_web_scroll_input, bool ) } } );
-
-						ImGui::Label( "place key" );
-						ImGui::Keybind( "place key##web", &GET_VARIABLE( g_variables.m_web_place_key, key_bind_t ), false );
-						ImGui::Label( "remove key" );
-						ImGui::Keybind( "remove key##web", &GET_VARIABLE( g_variables.m_web_remove_key, key_bind_t ), false );
-						ImGui::Label( "click key" );
-						ImGui::Keybind( "click key##web", &GET_VARIABLE( g_variables.m_web_click_key, key_bind_t ), false );
-						ImGui::Label( "right click key" );
-						ImGui::Keybind( "right click key##web", &GET_VARIABLE( g_variables.m_web_right_click_key, key_bind_t ), false );
-
-						bool_combo( "browser window##web", { { "show", &GET_VARIABLE( g_variables.m_web_panel, bool ) },
-						                                     { "keep with menu closed", &GET_VARIABLE( g_variables.m_web_panel_always, bool ) } } );
-						if ( GET_VARIABLE( g_variables.m_web_panel, bool ) )
-							ImGui::SliderFloat( "window opacity##web", &GET_VARIABLE( g_variables.m_web_panel_opacity, float ), 0.05f, 1.f, "%.2f" );
-
-						if ( ImGui::Button( "clear cache##web", ImVec2( -1.f, 15.f ) ) )
-							Web_ClearCache( );
-
-						if ( ImGui::Button( "clear memory##web", ImVec2( -1.f, 15.f ) ) )
-							Web_ClearMemory( );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}

@@ -10,6 +10,8 @@
 #include <atomic>
 #include <cctype>
 #include <fstream>
+
+void menu_vp_removals_third_person( );
 #include <mutex>
 #include <unordered_map>
 
@@ -1394,17 +1396,44 @@ void n_menu::impl_t::servers_page( )
 
 void n_menu::impl_t::tab_aimbot( )
 {
+	static const std::vector< const char* > k_aim_hitbox_names = { "head", "neck", "chest", "stomach" };
 	menu_columns_begin( );
 	if ( menu_group_begin( "aimbot" ) ) {
 		ImGui::Checkbox( "enable aimbot", &GET_VARIABLE( g_variables.m_aimbot_enable, bool ) );
 		ImGui::Keybind( "aimbot key", &GET_VARIABLE( g_variables.m_aimbot_key, key_bind_t ) );
 		ImGui::Checkbox( "silent aim", &GET_VARIABLE( g_variables.m_aimbot_silent, bool ) );
-		ImGui::SliderFloat( "fov##aimbot", &GET_VARIABLE( g_variables.m_aimbot_fov, float ), 0.5f, 180.f, "%.1f deg" );
-		ImGui::SliderFloat( "smooth##aimbot", &GET_VARIABLE( g_variables.m_aimbot_smooth, float ), 1.f, 30.f, "%.1f" );
-		ImGui::Combo( "hitbox##aimbot", &GET_VARIABLE( g_variables.m_aimbot_hitbox, int ), "head\0neck\0chest\0stomach\0nearest\0" );
-		ImGui::Checkbox( "recoil control (rcs)", &GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) );
-		if ( GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) )
-			ImGui::SliderFloat( "rcs scale", &GET_VARIABLE( g_variables.m_aimbot_rcs_scale, float ), 0.f, 2.f, "%.2f" );
+		auto& selected = GET_VARIABLE( g_variables.m_aimbot_weapon_settings, int );
+		selected       = ImClamp( selected, 0, 7 );
+		ImGui::Combo( "weapon settings##aimbot", &selected, "general\0pistols\0heavy pistols\0rifles\0smg\0sniper\0scout\0heavy\0" );
+		if ( selected == 0 ) {
+			ImGui::SliderFloat( "fov##aimbot", &GET_VARIABLE( g_variables.m_aimbot_fov, float ), 0.5f, 180.f, "%.1f deg" );
+			ImGui::SliderFloat( "smooth##aimbot", &GET_VARIABLE( g_variables.m_aimbot_smooth, float ), 1.f, 30.f, "%.1f" );
+			auto& hb = GET_VARIABLE( g_variables.m_aimbot_hitboxes, std::vector< bool > );
+			std::vector< bool > hb_shown( hb.begin( ), hb.begin( ) + 4 );
+			if ( ImGui::MultiCombo( "hitboxes##aimbot", hb_shown, k_aim_hitbox_names, 4 ) )
+				for ( int s = 0; s < 4; ++s )
+					hb[ s ] = hb_shown[ s ];
+			ImGui::Checkbox( "recoil control (rcs)", &GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) );
+			if ( GET_VARIABLE( g_variables.m_aimbot_rcs, bool ) )
+				ImGui::SliderFloat( "rcs scale", &GET_VARIABLE( g_variables.m_aimbot_rcs_scale, float ), 0.f, 2.f, "%.2f" );
+		} else {
+			const int c         = selected - 1;
+			auto& overrides     = GET_VARIABLE( g_variables.m_aimbot_class_override, std::vector< bool > );
+			bool override_on    = overrides[ c ];
+			if ( ImGui::Checkbox( "override general##aimbot class", &override_on ) )
+				overrides[ c ] = override_on;
+			if ( override_on ) {
+				ImGui::SliderFloat( "fov##aimbot class", &GET_VARIABLE( g_variables.m_aimbot_class_fov, std::vector< float > )[ c ], 0.5f, 180.f, "%.1f deg" );
+				ImGui::SliderFloat( "smooth##aimbot class", &GET_VARIABLE( g_variables.m_aimbot_class_smooth, std::vector< float > )[ c ], 1.f, 30.f, "%.1f" );
+				auto& hb = GET_VARIABLE( g_variables.m_aimbot_class_hitboxes, std::vector< bool > );
+				std::vector< bool > hb_shown( hb.begin( ) + c * 7, hb.begin( ) + c * 7 + 4 );
+				if ( ImGui::MultiCombo( "hitboxes##aimbot class", hb_shown, k_aim_hitbox_names, 4 ) )
+					for ( int s = 0; s < 4; ++s )
+						hb[ c * 7 + s ] = hb_shown[ s ];
+				ImGui::SliderFloat( "rcs scale##aimbot class", &GET_VARIABLE( g_variables.m_aimbot_class_rcs_scale, std::vector< float > )[ c ], 0.f, 2.f,
+				                    "%.2f" );
+			}
+		}
 		ImGui::Checkbox( "nospread (seed)", &GET_VARIABLE( g_variables.m_aimbot_nospread, bool ) );
 		ImGui::Checkbox( "auto shoot", &GET_VARIABLE( g_variables.m_aimbot_autoshoot, bool ) );
 		ImGui::Checkbox( "auto scope", &GET_VARIABLE( g_variables.m_aimbot_autoscope, bool ) );
@@ -2104,11 +2133,17 @@ void n_menu::impl_t::tab_misc( )
 				"death particles settings",
 				[]( ) {
 					ImGui::Combo( "effect##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_type, int ),
-					              "blood burst\0sparks\0confetti\0smoke puff\0explosion\0soul\0bouncy balls\0melt\0minecraft\0hl2 dissolve\0" );
+					              "blood burst\0sparks\0confetti\0smoke puff\0explosion\0soul\0bouncy balls\0melt\0minecraft\0hl2 dissolve\0fade (mori)\0" );
 
 					const int type = GET_VARIABLE( g_variables.m_death_particles_type, int );
 					if ( ( type < 5 && type != 3 ) || type == 9 )
 						return;
+
+					/* Mori kill effect: fade.vpcf tinted rgb, no alpha */
+					if ( type == 10 ) {
+						ImGui::ColorEdit4( "color##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_color, c_color ), color_picker_no_alpha_flags );
+						return;
+					}
 
 					if ( type == 8 )
 						ImGui::Combo( "drops##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_mc_mode, int ),
@@ -2489,6 +2524,7 @@ void n_menu::impl_t::tab_misc( )
 
 					ImGui::SliderFloat( "distance##third person", &GET_VARIABLE( g_variables.m_third_person_distance, float ), 20.f, 300.f,
 				                        "%.0f u", ImGuiSliderFlags_AlwaysClamp );
+					menu_vp_removals_third_person( );
 					ImGui::SliderFloat( "offset side##third person", &GET_VARIABLE( g_variables.m_third_person_offset_side, float ), -60.f,
 				                        60.f, "%.0f u", ImGuiSliderFlags_AlwaysClamp );
 					ImGui::SliderFloat( "offset up##third person", &GET_VARIABLE( g_variables.m_third_person_offset_up, float ), -60.f, 60.f,

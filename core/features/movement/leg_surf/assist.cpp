@@ -350,7 +350,7 @@ namespace LegSurf
 						LastSolve = stats;
 						res.Duck = res.Duck || inDuck;
 						Work += res.Work;
-						const bool typeHold = res.Type == Kind::Surf || res.Type == Kind::Bounce;
+						const bool typeHold = res.Type == Kind::Surf || res.Type == Kind::Bounce || res.Type == Kind::AirStuck;
 						const bool hold = res.Parked || typeHold;
 						bool ok = hold;
 						if (steer && hold)
@@ -530,7 +530,7 @@ namespace LegSurf
 			return Stop("landed");
 		if (!sw.Leg && !(v.z > RISE_VZ && sw.AnyBounce()))
 			return Stop("switch off for this flight");
-		if (found.Type == Kind::Surf || found.Type == Kind::Bounce)
+		if (found.Type == Kind::Surf || found.Type == Kind::Bounce || found.Type == Kind::AirStuck)
 			return Stop("caught");
 
 		int work = 0;

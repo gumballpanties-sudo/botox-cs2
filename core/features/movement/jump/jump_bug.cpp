@@ -216,6 +216,17 @@ namespace MovementInternal
 		resultCommand = pCommand->CommandNumber + 1;
 		fallSpeed = pre.Velocity.z;
 
+		// the cmd as it goes out, once through the game's movement: a miss here = the publish differs from the trials
+		TrialPlayer sentStart, sent;
+		if (TrialTick(pCommand, sentStart, sent) && ((sent.Flags & FL_ONGROUND) || sent.Velocity.z <= 50.f))
+		{
+			static ULONGLONG lastSent = 0;
+			if (LogEvery(lastSent, 250))
+				MESSAGE_INFO("[jump] jumpbug check: cmd %u published cmd does not jump in a trial (ground %d, vz %.1f, held before %s%s, %d steps)", pCommand->CommandNumber,
+					(sent.Flags & FL_ONGROUND) ? 1 : 0, sent.Velocity.z, (pre.HeldBefore & IN_JUMP) ? "jump " : "", (pre.HeldBefore & IN_DUCK) ? "duck" : "",
+					SubtickStepCount(pCommand));
+		}
+
 		static ULONGLONG lastLog = 0;
 		if (LogEvery(lastLog, 250))
 			MESSAGE_INFO("[jump] jumpbug: cmd %u %s lands at %.4f (%s; swept hull %.4f, normal z %.3f, held before %s%s) -> duck 0..%.4f, jump release + press at %.4f",

@@ -31,6 +31,7 @@ namespace AirModel
 		bool Ducked = false;
 		bool OnGround = false;
 		bool Touched = false;         // the last tick met something
+		bool Stopped = false;         // the last tick's move ended in a zero exit: velocity exactly 0
 	};
 
 	// debug: TryPlayerMove's sweeps while set (one thread, set + clear around one run)

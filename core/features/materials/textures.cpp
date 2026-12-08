@@ -451,11 +451,17 @@ void n_materials::textures_frame( const bool restore )
 	world_frame( );
 }
 
-/* material addresses get reused by the next map */
+/* material addresses get reused by the next map. loaded vmat handles die with the map ( 12-08 dump: snow01 handle slot reused by a
+   rendersystemdx11 object, swap during next map load = purecall ): drop them, world_frame loads fresh once the new pawn is in */
 void n_materials::textures_level_shutdown( )
 {
 	for ( auto& slot : g_cache )
 		slot.store( 0, std::memory_order_relaxed );
+	g_shared.m_active = false;
+	for ( auto& replace : g_shared.m_replace )
+		replace = nullptr;
+	for ( auto& wanted : g_wanted )
+		wanted.clear( );
 	g_logged_draw = false;
 }
 

@@ -45,10 +45,13 @@ unsigned long EntryPoint(HMODULE hModule)
     while (!g_ctx.m_eject_requested)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
+    MESSAGE_INFO("[eject] start");
     g_ctx.m_unloading = true;
     g_lua.shutdown();
+    MESSAGE_INFO("[eject] lua shutdown done");
     HooksManager::Destroy();
     std::this_thread::sleep_for(std::chrono::milliseconds(200)); // let in-flight detours return before unmapping
+    MESSAGE_INFO("[eject] last line before FreeLibrary ( crash after this = game touching something we left )");
     Utils::Console::Destroy();
 
     FreeLibraryAndExitThread(hModule, 0);

@@ -12,7 +12,7 @@ namespace MovementInternal
 	extern bool LegSurfActive;
 	// hit notification, set on the cmd after the kept one (as the original reports it a tick late)
 	extern uint32_t LegSurfHitCommand; // the kept cmd
-	extern int LegSurfHitType;         // LegSurf::Kind: 1 surf, 4 bounce
+	extern int LegSurfHitType;         // LegSurf::Kind: 1 surf, 4 bounce, 5 air stuck
 	extern bool LegSurfLastHead;
 	extern int LegSurfRideCmds;        // kept cmds of the ride at that hit: 1 = a new ride
 }

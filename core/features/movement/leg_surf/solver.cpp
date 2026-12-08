@@ -8,6 +8,7 @@
 namespace LegSurf
 {
 	SolveStats LastSolve;
+	AirStuckStats LastAirStuck;
 
 	namespace
 	{
@@ -28,6 +29,21 @@ namespace LegSurf
 			int Tick = 0;
 			Plan P;
 		} Seed;
+
+		// st+0x1b9: the seed came from an air stuck pick
+		bool AsPrev = false;
+
+		struct AsOn
+		{
+			AsOn() { AsMode = true; }
+			~AsOn() { AsMode = false; }
+		};
+
+		struct Kept
+		{
+			Cand C;
+			float Key = 0.f;
+		};
 
 		struct Entry
 		{
@@ -249,8 +265,8 @@ namespace LegSurf
 			return DEAD;
 		}
 
-		// 823b0: a catch from this body this tick (acquire, leg gate, a nested search)
-		bool TrySurf(const World& w, const Body& at, bool leg, bool head, int& work, int& budget)
+		// 823b0: a catch from this body this tick (acquire, leg gate, a nested search; callback b4b40)
+		bool TrySurf(const World& w, const Body& at, bool leg, bool head, int& work, int& budget, const Plan* prev = nullptr)
 		{
 			if (budget <= 0)
 				return false;
@@ -264,10 +280,10 @@ namespace LegSurf
 			Budget nb;
 			nb.Limit[0] = nb.Limit[1] = (std::min)(budget, NESTED_CAP);
 			bool found = false;
-			Candidates(w, st, nullptr, [&](const Cand&) -> bool
+			Candidates(w, st, prev, [&](const Cand& c) -> bool
 				{
-					found = true;
-					return true;
+					found |= c.R.Vz <= RISE_VZ;
+					return found;
 				}, nb, true);
 			budget -= nb.Used[0] + nb.Used[1];
 			return found;
@@ -631,8 +647,139 @@ namespace LegSurf
 		return TrySurf(w, end, sw.Leg, sw.Head, work, budget);
 	}
 
+	bool AirStuck(const World& w, const Body& prim, const Body* sec, Result& out, double untilMs)
+	{
+		AirStuckStats& st = LastAirStuck;
+		st = AirStuckStats{};
+		const Body& live = sec ? *sec : prim;
+		const float s0 = hypotf(live.P.Velocity.x, live.P.Velocity.y);
+		const float z0 = prim.P.Origin.z;
+		st.Speed0 = s0;
+		const auto fail = [&](const char* why)
+			{
+				out.Why = st.Why = why;
+				return false;
+			};
+		// deviation: a clock cap on top of the unit budgets
+		const auto late = [&]()
+			{
+				const bool l = untilMs > 0.0 && AirModel::Clock() >= untilMs;
+				st.OutOfTime = st.OutOfTime || l;
+				return l;
+			};
+
+		Sit p = MakeSit(&prim, sec);
+		++out.Work;
+		if (!Acquire(w, p))
+			return fail("as: no wall");
+		bool go;
+		if (p.Rising)
+		{
+			p.LegFlag = p.HasLeg;
+			p.HeadFlag = p.HasHead;
+			go = (p.HasLeg || p.HasHead) && p.MeshPlane && p.Gap < MESH_GATE;
+		}
+		else
+			go = Flags(p, true, true);
+		st.Rising = p.Rising;
+		st.Leg = p.LegFlag;
+		st.Head = p.HeadFlag;
+		st.Gap = p.Gap;
+		if (!go)
+			return fail("as: gap / no line");
+
+		const Plan* prev = AsPrev && Seed.Valid && Seed.Tick + 1 == p.Tick ? &Seed.P : nullptr;
+		st.Prev = prev != nullptr;
+		Kept kept[4];
+		int n = 0, pick = -1, budget = SEARCH_BUDGET;
+		{
+			AsOn on;
+			Budget b;
+			// sink b62d0: the 4 slowest by whole u/s, higher end z first on a tie; stop on a hang or a full brake
+			Candidates(w, p, prev, [&](const Cand& c) -> bool
+				{
+					++st.Cands;
+					if (c.R.Vz > RISE_VZ)
+						return late();
+					const float s = hypotf(c.R.Vx, c.R.Vy);
+					if (s > s0 - 3.f && !(p.VMax > s0))
+						return late();
+					int pos = n;
+					while (pos > 0)
+					{
+						const Kept& o = kept[pos - 1];
+						if (!(floorf(s) == floorf(o.Key) ? c.R.Origin.z > o.C.R.Origin.z : o.Key > s))
+							break;
+						--pos;
+					}
+					if (pos <= 3)
+					{
+						for (int k = (std::min)(n, 3); k > pos; --k)
+							kept[k] = kept[k - 1];
+						kept[pos].C = c;
+						kept[pos].Key = s;
+						n = (std::min)(n, 3) + 1;
+					}
+					if (s < 1.f && c.R.Origin.z >= z0)
+						return true;
+					if (s <= fmaf(p.AccelTick, -0.9f, s0))
+						return true;
+					if (s <= s0 && p.VMax > s0 && c.R.Origin.z >= z0)
+						return true;
+					return late();
+				}, b, false);
+			out.Work += b.Used[0] + b.Used[1];
+
+			// srch L791-826: the first whose next tick still catches (own plan as prev), shared budget
+			for (int i = 0; i < n && pick < 0 && budget > 0; ++i)
+			{
+				if (i > 0 && late())
+					break;
+				const Body end = Run(w, p, kept[i].C.P);
+				++out.Work;
+				++st.Tried;
+				if (TrySurf(w, end, true, true, out.Work, budget, &kept[i].C.P))
+					pick = i;
+			}
+		}
+		st.Kept = n;
+		st.Pick = pick;
+		st.BudgetLeft = budget;
+		if (pick < 0)
+			return fail(n ? "as: none verified" : "as: no candidate");
+
+		const Cand& c = kept[pick].C;
+		const int work = out.Work;
+		out = Result{};
+		out.Type = Kind::AirStuck;
+		out.P = c.P;
+		out.Pred = c.R;
+		out.Head = HeadOrLeg(p, c.R);
+		out.Duck = prim.P.Ducked;
+		out.LineValid = p.Hit;
+		out.Nx = p.Nx;
+		out.Ny = p.Ny;
+		out.Gap = p.Gap;
+		out.Parked = true;
+		out.Work = work;
+		out.Why = st.Why = "air stuck";
+		st.PickSpeed = kept[pick].Key;
+
+		Seed.Valid = true;
+		Seed.Tick = p.Tick;
+		Seed.P = Header(c.P);
+		AsPrev = true;
+		return true;
+	}
+
+	void AirStuckPrevOff()
+	{
+		AsPrev = false;
+	}
+
 	void DropSeed()
 	{
 		Seed.Valid = false;
+		AsPrev = false;
 	}
 }

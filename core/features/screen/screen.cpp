@@ -1,5 +1,6 @@
 #include "../features.h"
 #include "fx.h"
+#include "../esp/inner_glow.h"
 
 #include "../../../valve/structs/c_view_setup.h"
 
@@ -20,6 +21,7 @@ void f_screen::shutdown( )
 	n_color_correction::release( );
 	n_bloom::release( );
 	n_screen_blur::release( );
+	n_inner_glow::release( );
 	n_fx::release( );
 }
 
@@ -35,10 +37,13 @@ void f_screen::on_override_view( CViewSetup* setup )
 
 void f_screen::on_paint( ) { }
 
-/* csgo order ( do_post_screen_space_effects ): bloom, colour last */
+/* csgo order ( do_post_screen_space_effects ): player glow passes, bloom, colour last */
 void n_fx::run_chain( frame_t& frame )
 {
 	gpu_mark( "start" );
+
+	n_inner_glow::run( frame );
+	gpu_mark( "inner glow" );
 
 	n_bloom::run( frame );
 	gpu_mark( "bloom" );

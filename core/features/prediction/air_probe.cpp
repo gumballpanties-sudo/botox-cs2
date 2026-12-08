@@ -24,6 +24,7 @@ namespace
 	void* HandlerContext = nullptr;
 	bool Called = false;
 	bool InHandler = false;
+	int Skip = 0;
 
 	uint32_t RemainderOffset()
 	{
@@ -167,11 +168,12 @@ namespace AirProbe
 		return oAirMove != nullptr && RemainderOffset() && ApexOffset();
 	}
 
-	void Arm(HandlerFn handler, void* pContext)
+	void Arm(HandlerFn handler, void* pContext, int airMove)
 	{
 		Handler = handler;
 		HandlerContext = pContext;
 		Called = false;
+		Skip = airMove;
 	}
 
 	bool Disarm()
@@ -187,7 +189,7 @@ namespace AirProbe
 		if (g_ctx.m_unloading)
 			return oAirMove(pServices, pMove);
 
-		if (Handler && !Called && !InHandler && RunCommandTrial::Running() && RunCommandTrial::CommandIndex() == 1)
+		if (Handler && !Called && !InHandler && RunCommandTrial::Running() && RunCommandTrial::CommandIndex() == 1 && Skip-- == 0)
 		{
 			Called = true;
 			InHandler = true;

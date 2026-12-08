@@ -1,5 +1,8 @@
 #include "world_internal.h"
 #include "../../menu/menu.h"
+#include "map_geo/view.h"
+#include "vp_surface.h"
+#include "../hud/vp_impacts.h"
 
 #include <chrono>
 #include <cmath>
@@ -84,6 +87,8 @@ void f_world::setup( )
 	n_world::scoped( nullptr );
 	n_world::camera_setup( );
 	n_world::scene_setup( );
+	n_vp_surface::setup( );
+	n_vp_world::setup( );
 }
 
 /* unload thread: game state is put back by the game thread ( on_frame_stage sees m_unloading ), wait for it */
@@ -92,22 +97,28 @@ void f_world::shutdown( )
 	for ( int i = 0; i < 30 && !n_world::g_restored.load( ); i++ )
 		std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
 	n_world::camera_restore( );
+	n_vp_mapgeo::shutdown( );
+	n_vp_surface::shutdown( );
+	n_vp_impacts::shutdown( );
 }
 
 void f_world::on_frame_stage( const int stage )
 {
+	n_vp_surface::on_frame_stage( stage );
 	if ( g_ctx.m_unloading ) {
 		n_world::fog_update( true );
 		n_world::sun_update( true );
 		n_world::dof_update( true );
 		n_world::precip_reset( );
 		n_world::camera_restore( );
+		n_vp_world::restore( );
 		n_world::g_restored = true;
 		return;
 	}
 
 	n_world::camera_snapshot( );
 	n_world::scene_snapshot( );
+	n_vp_world::snapshot( );
 
 	if ( stage == 7 )
 		n_world::fog_update( false );
@@ -121,6 +132,7 @@ void f_world::on_override_view( CViewSetup* setup )
 
 void f_world::on_paint( )
 {
+	n_vp_mapgeo::on_paint( );
 	if ( g_ctx.m_unloading )
 		return;
 	n_world::sun_update( false );
@@ -133,7 +145,7 @@ void f_world::on_paint( )
 void f_world::on_render( ImDrawList* list )
 {
 	if ( list )
-		n_world::precip_render( list );
+		n_vp_mapgeo::on_render( list );
 }
 void f_world::on_create_move( CUserCmd* ) { }
 
@@ -146,13 +158,16 @@ void f_world::on_event( void* event, const char* name )
 		n_world::precip_round_start( );
 }
 
-void f_world::on_level_init( const char* ) { n_world::bullets_reset( ); }
+void f_world::on_level_init( const char* map ) { n_world::bullets_reset( ); n_vp_mapgeo::on_level_init( map ); n_vp_surface::on_level_init( map ); }
 
 void f_world::on_level_shutdown( )
 {
 	n_world::fog_level_shutdown( );
 	n_world::sun_level_shutdown( );
 	n_world::scene_level_shutdown( );
+	n_vp_world::level_shutdown( );
 	n_world::precip_reset( );
 	n_world::bullets_reset( );
+	n_vp_mapgeo::on_level_shutdown( );
+	n_vp_surface::on_level_shutdown( );
 }
