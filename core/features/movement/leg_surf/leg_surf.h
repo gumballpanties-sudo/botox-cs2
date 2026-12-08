@@ -15,4 +15,11 @@ namespace MovementInternal
 	extern int LegSurfHitType;         // LegSurf::Kind: 1 surf, 4 bounce, 5 air stuck
 	extern bool LegSurfLastHead;
 	extern int LegSurfRideCmds;        // kept cmds of the ride at that hit: 1 = a new ride
+
+	// pixelsurf.cpp: a ps / tb ride hung at a wall across the ledge (inside corner, vertical seam). Under 1 u/s on the edge the game's
+	// stop-dead zeroes the velocity every tick, so letting go alone leaves the player there.
+	// SurfLetGo: every cmd, first thing of a ride; true = clearing a pin, no ride. SurfPinned: this cmd found a pin (the call starts the let-go), the ride
+	// that owns it writes one move off its wall
+	bool SurfLetGo(uint32_t command, const PreState& pre);
+	bool SurfPinned(uint32_t command);
 }

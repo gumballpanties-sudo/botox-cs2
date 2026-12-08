@@ -1,11 +1,19 @@
 #pragma once
 #include "../../../valve/math/math.h"
 
+#include <cstddef>
 #include <vector>
+
+struct ID3D11DeviceContext;
 
 namespace n_fx
 {
 	struct frame_t;
+}
+
+namespace n_draw_hook
+{
+	struct redraw_t;
 }
 
 /* botox csgo internal player glow ( player_stencil.cpp inner passes ) on cs2. csgo read the player mask out of the engine glow stencil;
@@ -30,4 +38,10 @@ namespace n_inner_glow
 
 	// game thread: loose marker vtex_c written once, resource path ( .vtex ) per class, nullptr = write failed
 	const char* marker_texture( bool occluded );
+
+	// game\csgo relative file ( "materials/botox/x.vtex_c" ), rewritten only when the bytes differ. false = write failed
+	bool write_loose( const char* name, const unsigned char* data, std::size_t size );
+
+	// draw hook, any recording thread, after the game's draw ran
+	void after_draw( ID3D11DeviceContext* context, const n_draw_hook::redraw_t& redraw );
 }

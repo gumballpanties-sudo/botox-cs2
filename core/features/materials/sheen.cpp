@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "sheen_draw.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +7,8 @@
 #include <cstring>
 
 /* weapon sheen ( tf2 killstreak sheen, botox weapon_sheen.cpp ) on the own first person weapon only: the weapon's primitives are
-   generated a second time with an additive material whose mask band pans across the gun's uv */
+   generated a second time with an additive material. sheen_draw.cpp swaps that material's shaders for model space ones ( band along
+   the gun's longest axis, tf2 look ); without the draw hook the old mat pans a mask band across the gun's uv */
 namespace
 {
 	using n_materials::output_buffer_t;
@@ -31,6 +33,27 @@ namespace
 	g_vMask1Scale = [1.0, %.4f, 0.0, 0.0]
 	g_vMask1PanSpeed = [0.0, %.4f, 0.0, 0.0]
 	g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask1 = resource:"%s"
+	g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+})";
+
+	/* model space path: marker textures only, sheen_draw.cpp's shaders replace csgo_effects' on these draws ( never seen = invisible:
+	   both textures are zero ) */
+	constexpr char k_marker_kv3[] = R"(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+{
+	shader = "csgo_effects.vfx"
+	F_ADDITIVE_BLEND = 1
+	F_RENDER_BACKFACES = 0
+	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+	g_flFresnelExponent = 0.001
+	g_flFresnelFalloff = 1.0
+	g_flFresnelMax = 1.0
+	g_flFresnelMin = 0.0
+	g_flColorBoost = 8.0
+	g_flOpacityScale = 1.0
+	g_tColor = resource:"%s"
 	g_tMask1 = resource:"%s"
 	g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 	g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -77,6 +100,9 @@ namespace
 	int g_built_key   = -1;
 	int g_pending_key = -1;
 	float g_pending_since = 0.f;
+	void** g_band_material   = nullptr;
+	void** g_marker_material = nullptr;
+	bool g_marker_tried      = false;
 
 	n_materials::fn_generate_t o_generate = nullptr;
 
@@ -216,6 +242,7 @@ namespace
 		g_main_added     = after - before;
 		g_dispatch_added = dispatch_after - dispatch_before;
 		g_matched++;
+		n_sheen_draw::generated( owner );
 		return result;
 	}
 
@@ -282,6 +309,7 @@ void n_materials::sheen_frame( const bool restore )
 	if ( !pawn || !pawn->IsEntityAlive( ) || !GET_VARIABLE( g_variables.m_weapon_sheen, bool ) ) {
 		g_shared.m_rgba   = 0;
 		g_shared.m_weapon = -1;
+		n_sheen_draw::publish( false, 0.f, 0.f );
 		return;
 	}
 
@@ -302,9 +330,25 @@ void n_materials::sheen_frame( const bool restore )
 		std::snprintf( kv3, sizeof( kv3 ), k_sheen_kv3, band.m_scale, band.m_pan, k_band_vtex );
 		precache( k_band_vtex, 'xetv' );
 		if ( void** const created = create_material( name, kv3 ); handle_material( created ) )
-			g_shared.m_material = created;
+			g_band_material = created;
 		MESSAGE_INFO( "[f_materials] sheen band delay %.2f width %.2f -> mask1 scale %.4f pan %.4f", qdelay, qwidth, band.m_scale, band.m_pan );
 	}
+
+	n_sheen_draw::publish( true, delay, width );
+	const bool marker = n_sheen_draw::ok( );
+	if ( marker && !g_marker_tried ) {
+		g_marker_tried          = true;
+		const char* const color = n_sheen_draw::marker_texture( false );
+		const char* const mask  = n_sheen_draw::marker_texture( true );
+		char kv3[ sizeof( k_marker_kv3 ) + 128 ];
+		std::snprintf( kv3, sizeof( kv3 ), k_marker_kv3, color, mask );
+		precache( color, 'xetv' );
+		precache( mask, 'xetv' );
+		if ( void** const created = create_material( "materials/botox/weapon_sheen_model.vmat", kv3 ); handle_material( created ) )
+			g_marker_material = created;
+		MESSAGE_INFO( "[f_materials] sheen model space mat %s", g_marker_material ? "created" : "CREATE FAILED, old uv band" );
+	}
+	g_shared.m_material = marker && g_marker_material ? g_marker_material : g_band_material;
 
 	/* weapons get picked up / dropped: rescan twice a second */
 	int weapon = g_shared.m_weapon;

@@ -681,6 +681,12 @@ namespace MovementInternal
 			return RideEnd("another one has the movement");
 		}
 
+		if (sw.Leg && !sw.AirStuck && SurfLetGo(command, pre))
+		{
+			Miss("let go after a pin");
+			return RideEnd("let go after a pin");
+		}
+
 		const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
 		const uintptr_t services = Read<uintptr_t>(pawn, Field("C_BasePlayerPawn", "m_pMovementServices"), 0);
 		World w;
@@ -835,6 +841,34 @@ namespace MovementInternal
 				reason = asWhy;
 			Miss(reason);
 			return RideEnd(reason);
+		}
+
+		// hung at a wall across the ledge: one move straight off the wall, then no ride until the player is clear (SurfLetGo)
+		if (r.Type == Kind::Surf && sw.Leg && !sw.AirStuck && r.LineValid && SurfPinned(command))
+		{
+			LegSurf::Plan off;
+			off.Yaw0 = off.Yaw1 = atan2f(r.Ny, r.Nx) * 57.29578f;
+			off.Fwd0 = off.Fwd1 = true;
+			off.Duck = (pre.Buttons & IN_DUCK) != 0;
+			const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : pre.ViewAngles.y;
+			MESSAGE_INFO("%s pinned: %.1f u/s, z %.3f, wall %.3f %.3f, at %.1f %.1f: moved off the wall", Tag, hypotf(body.P.Velocity.x, body.P.Velocity.y), body.P.Origin.z, r.Nx, r.Ny,
+				body.P.Origin.x, body.P.Origin.y);
+			DropSeed();
+			AssistReject();
+			if (WritePlan(pCommand, off, viewYaw, body.FwdNow, body.LeftNow))
+			{
+				owns = LegSurfActive = true;
+				Last.Valid = true;
+				Last.Command = command;
+				Last.Type = Kind::None;
+				Last.Head = false;
+				Last.Forced = false;
+				Last.P = off;
+				Last.Forward = body.FwdNow;
+				Last.Left = body.LeftNow;
+				Last.ViewYaw = viewYaw;
+			}
+			return RideEnd("pinned at a wall across the ledge");
 		}
 
 		// keep check: the plan in the cmd, one tick of the game's movement, compared with the prediction

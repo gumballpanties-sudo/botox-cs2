@@ -2051,6 +2051,8 @@ namespace MovementInternal
 {
 	bool ClassicBindHeld();
 	extern uint32_t TextureBugEngineCommand; // texturebug_entry.cpp: last cmd the tb slot's engine owned
+	bool SurfLetGo(uint32_t command, const PreState& pre); // pixelsurf.cpp
+	bool SurfPinned(uint32_t command);
 
 	void PixelSurfClassic(CUserCmd* pCommand, const PreState& pre)
 	{
@@ -2068,6 +2070,8 @@ namespace MovementInternal
 		CBaseUserCmdPB* pBase = pCommand ? pCommand->CSGOUserCmd.BaseUserCmd : nullptr;
 		if (!pBase || !ClassicBindHeld() || !pPawn || !pController || !pPawn->IsEntityAlive())
 			return Reset("switched off");
+		if (SurfLetGo(pCommand->CommandNumber, pre))
+			return Reset("let go after a pin");
 		// RunHeld from the tb slot's engine ride does not lock the ride out (the ps bind's engine ride does not either)
 		const bool runHeld = RunHeld && TextureBugEngineCommand + 1 != pCommand->CommandNumber;
 		if (EdgeBugActive || PixelSurfActive || runHeld || EdgeAssistMoves(pCommand->CommandNumber))
@@ -2194,7 +2198,18 @@ namespace MovementInternal
 		// ---- the plan ----
 
 		Way way;
-		if (Steer(search, way))
+		if (SurfPinned(pCommand->CommandNumber))
+		{
+			// hung at a wall across the ledge: one move straight off the ledge's side, SurfLetGo keeps the ride off after it
+			MESSAGE_INFO("[ps] pinned: %.1f u/s, z %.3f (ledge %.3f), wall (%.3f,%.3f), at %.1f %.1f: moved off the wall", speed, search.Origin.z, search.LedgeZ, search.NormalX, search.NormalY,
+				search.Origin.x, search.Origin.y);
+			way.Yaw = std::atan2(search.NormalY, search.NormalX) * 57.295776f;
+			way.Forward = 1.f;
+			State.Hold = false;
+			State.Bracket = false;
+			State.S = 0.f;
+		}
+		else if (Steer(search, way))
 		{
 			static ULONGLONG risingSteerLog = 0;
 			if (rising && Every(risingSteerLog, 100))

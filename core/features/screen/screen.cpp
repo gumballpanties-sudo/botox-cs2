@@ -1,6 +1,7 @@
 #include "../features.h"
 #include "fx.h"
 #include "../esp/inner_glow.h"
+#include "../materials/sheen_draw.h"
 
 #include "../../../valve/structs/c_view_setup.h"
 
@@ -21,6 +22,7 @@ void f_screen::shutdown( )
 	n_color_correction::release( );
 	n_bloom::release( );
 	n_screen_blur::release( );
+	n_sheen_draw::release( );
 	n_inner_glow::release( );
 	n_fx::release( );
 }
@@ -41,6 +43,8 @@ void f_screen::on_paint( ) { }
 void n_fx::run_chain( frame_t& frame )
 {
 	gpu_mark( "start" );
+
+	n_sheen_draw::run( frame );
 
 	n_inner_glow::run( frame );
 	gpu_mark( "inner glow" );

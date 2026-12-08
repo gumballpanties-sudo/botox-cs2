@@ -51,6 +51,66 @@ namespace MovementInternal
 	namespace
 	{
 		uint32_t ClassicCommand = 0;
+
+		// pinned = airborne cmds in a row that moved under PIN_MOVE u, z flat; cleared PIN_DROP u under it, PIN_AWAY u off it, or landed
+		constexpr int PIN_CMDS = 8;
+		constexpr float PIN_MOVE = 1.f, PIN_DROP = 2.f, PIN_AWAY = 48.f;
+
+		struct Pin
+		{
+			uint32_t Last = 0, FoundAt = 0;
+			int Count = 0;
+			Vector3D Trail[PIN_CMDS];
+			bool On = false;
+			Vector3D At;
+		} pin;
+	}
+
+	bool SurfLetGo(uint32_t command, const PreState& pre)
+	{
+		// the air stuck bind's hang is the point of it
+		if (AirStuckVars::Enabled && AirStuckVars::Key.IsActive())
+		{
+			pin = Pin{};
+			return false;
+		}
+
+		if (pin.Last != command)
+		{
+			// a gap in the cmds = the bind was let go (or nothing ran): start over
+			const bool gap = pin.Last + 1 != command;
+			if (pre.OnGround || gap)
+				pin.Count = 0;
+			pin.Last = command;
+			pin.Trail[pin.Count % PIN_CMDS] = pre.Origin;
+			++pin.Count;
+
+			if (pin.On && (gap || pre.OnGround || pre.Origin.z < pin.At.z - PIN_DROP || hypotf(pre.Origin.x - pin.At.x, pre.Origin.y - pin.At.y) > PIN_AWAY))
+				pin.On = false;
+
+			if (!pin.On && pin.Count >= PIN_CMDS)
+			{
+				bool still = true;
+				for (const Vector3D& p : pin.Trail)
+					still = still && hypotf(p.x - pre.Origin.x, p.y - pre.Origin.y) < PIN_MOVE && std::fabs(p.z - pre.Origin.z) < 0.1f;
+				if (still)
+				{
+					pin.At = pre.Origin;
+					pin.FoundAt = command;
+					pin.Count = 0;
+				}
+			}
+		}
+		return pin.On && pin.FoundAt != command;
+	}
+
+	// the let-go only starts once a ride moves off the wall (a pin found where no ride runs, e.g. a ladder, changes nothing)
+	bool SurfPinned(uint32_t command)
+	{
+		if (pin.FoundAt != command || command == 0)
+			return false;
+		pin.On = true;
+		return true;
 	}
 
 	// the ledge ride runs for the ps and the tb bind: engine alone caught 148 / 756 lab falls, hybrid 661.

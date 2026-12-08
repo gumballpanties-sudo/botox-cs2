@@ -390,6 +390,9 @@
     <ClCompile Include="core\features\materials\materials.cpp">
       <Filter>core\features\materials</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\materials\sheen_draw.cpp">
+      <Filter>core\features\materials</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\materials\sheen.cpp">
       <Filter>core\features\materials</Filter>
     </ClCompile>
@@ -649,6 +652,9 @@
       <Filter>core\features\screen</Filter>
     </ClCompile>
     <ClCompile Include="core\features\screen\color_correction.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\screen\draw_hook.cpp">
       <Filter>core\features\screen</Filter>
     </ClCompile>
     <ClCompile Include="core\features\screen\fx.cpp">
@@ -1113,6 +1119,9 @@
     <ClInclude Include="core\features\indicators\shot_stamina_core.h">
       <Filter>core\features\indicators</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\materials\sheen_draw.h">
+      <Filter>core\features\materials</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\materials\materials.h">
       <Filter>core\features\materials</Filter>
     </ClInclude>
@@ -1316,6 +1325,9 @@
     </ClInclude>
     <ClInclude Include="core\features\scaleform\sf_scripts.h">
       <Filter>core\features\scaleform</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\screen\draw_hook.h">
+      <Filter>core\features\screen</Filter>
     </ClInclude>
     <ClInclude Include="core\features\screen\fx.h">
       <Filter>core\features\screen</Filter>

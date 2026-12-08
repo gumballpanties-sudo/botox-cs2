@@ -1,10 +1,10 @@
 #define NOMINMAX
 #include "inner_glow.h"
 #include "inner_glow_vtex.h"
+#include "../screen/draw_hook.h"
 #include "../screen/fx.h"
 #include "../../config/variables.h"
 #include "../../utils/utils.h"
-#include "../../../ext/minhook/minhook.h"
 
 #include <Windows.h>
 #include <d3d11.h>
@@ -96,17 +96,9 @@ namespace
 	settings_t g_settings{ };
 
 	/* ---- render side ---- */
-	using fn_draw_indexed_t           = void( STDMETHODCALLTYPE* )( ID3D11DeviceContext*, UINT, UINT, INT );
-	using fn_draw_indexed_instanced_t = void( STDMETHODCALLTYPE* )( ID3D11DeviceContext*, UINT, UINT, UINT, INT, UINT );
-
-	// [ 0 ] immediate context's functions, [ 1 ] a deferred context's when d3d11 gives those their own
-	fn_draw_indexed_t g_draw_indexed[ 2 ]{ };
-	fn_draw_indexed_instanced_t g_draw_indexed_instanced[ 2 ]{ };
-
 	std::atomic< int > g_install{ 0 }; // 0 not tried, 1 hooked, -1 failed
 	std::atomic< bool > g_active{ false };
 	std::atomic< bool > g_scan{ false };
-	std::atomic< int > g_in_flight{ 0 }; // detours running ( unload waits them out )
 
 	/* learned marker view + the pixel shader drawing it ( own refs ) + its ps slot. both must match: d3d11 keeps stale bindings, a later
 	   draw whose shader ignores that slot still has the marker bound. hooks only compare pointers, never deref them */
@@ -409,27 +401,6 @@ namespace
 		safe_release( dsv );
 	}
 
-	template< int k >
-	void STDMETHODCALLTYPE hk_draw_indexed( ID3D11DeviceContext* context, const UINT count, const UINT start, const INT base )
-	{
-		g_in_flight.fetch_add( 1, std::memory_order_acquire );
-		g_draw_indexed[ k ]( context, count, start, base );
-		if ( g_active.load( std::memory_order_relaxed ) )
-			capture( context, [ & ] { g_draw_indexed[ k ]( context, count, start, base ); } );
-		g_in_flight.fetch_sub( 1, std::memory_order_release );
-	}
-
-	template< int k >
-	void STDMETHODCALLTYPE hk_draw_indexed_instanced( ID3D11DeviceContext* context, const UINT count, const UINT instances, const UINT start, const INT base,
-	                                                  const UINT first_instance )
-	{
-		g_in_flight.fetch_add( 1, std::memory_order_acquire );
-		g_draw_indexed_instanced[ k ]( context, count, instances, start, base, first_instance );
-		if ( g_active.load( std::memory_order_relaxed ) )
-			capture( context, [ & ] { g_draw_indexed_instanced[ k ]( context, count, instances, start, base, first_instance ); } );
-		g_in_flight.fetch_sub( 1, std::memory_order_release );
-	}
-
 	ID3DBlob* compile( const char* source, const char* profile )
 	{
 		const n_fx::compile_fn fn = n_fx::compiler( );
@@ -511,50 +482,16 @@ namespace
 		g_capsule_vb_size = 0;
 	}
 
-	void* g_targets[ 4 ]{ }; // hooked functions, disabled on unload
-
-	bool hook( void* target, void* detour, void** original, const char* name )
-	{
-		const bool ok = MH_CreateHook( target, detour, original ) == MH_OK && MH_EnableHook( target ) == MH_OK;
-		MESSAGE_INFO( "[esp] inner glow: hook %s %p %s", name, target, ok ? "ok" : "FAILED" );
-		return ok;
-	}
-
-	/* render thread, device known. d3d11 vtable: [ 12 ] DrawIndexed, [ 20 ] DrawIndexedInstanced ( d3d11.h ID3D11DeviceContextVtbl ) */
+	/* render thread, device known. the draw hook is shared with weapon sheen ( screen/draw_hook.cpp ) */
 	bool install( )
 	{
-		g_device                     = n_fx::device( );
-		ID3D11DeviceContext* const immediate = n_fx::context( );
-		if ( !g_device || !immediate || !create_objects( ) ) {
+		g_device = n_fx::device( );
+		if ( !g_device || !create_objects( ) ) {
 			MESSAGE_INFO( "[esp] inner glow: d3d11 objects failed, chams core look stays" );
 			release_objects( );
 			return false;
 		}
-
-		void** const vt = *reinterpret_cast< void*** >( immediate );
-		void* targets[ 2 ][ 2 ] = { { vt[ 12 ], vt[ 20 ] }, { nullptr, nullptr } };
-
-		ID3D11DeviceContext* deferred = nullptr;
-		if ( SUCCEEDED( g_device->CreateDeferredContext( 0, &deferred ) ) && deferred ) {
-			void** const dvt = *reinterpret_cast< void*** >( deferred );
-			targets[ 1 ][ 0 ] = dvt[ 12 ] != vt[ 12 ] ? dvt[ 12 ] : nullptr;
-			targets[ 1 ][ 1 ] = dvt[ 20 ] != vt[ 20 ] ? dvt[ 20 ] : nullptr;
-			deferred->Release( );
-		}
-
-		for ( int i = 0; i < 2; ++i )
-			for ( int j = 0; j < 2; ++j )
-				g_targets[ i * 2 + j ] = targets[ i ][ j ];
-
-		bool ok = hook( targets[ 0 ][ 0 ], reinterpret_cast< void* >( &hk_draw_indexed< 0 > ), reinterpret_cast< void** >( &g_draw_indexed[ 0 ] ), "DrawIndexed" ) &&
-		          hook( targets[ 0 ][ 1 ], reinterpret_cast< void* >( &hk_draw_indexed_instanced< 0 > ), reinterpret_cast< void** >( &g_draw_indexed_instanced[ 0 ] ),
-		                "DrawIndexedInstanced" );
-		if ( ok && targets[ 1 ][ 0 ] )
-			hook( targets[ 1 ][ 0 ], reinterpret_cast< void* >( &hk_draw_indexed< 1 > ), reinterpret_cast< void** >( &g_draw_indexed[ 1 ] ), "deferred DrawIndexed" );
-		if ( ok && targets[ 1 ][ 1 ] )
-			hook( targets[ 1 ][ 1 ], reinterpret_cast< void* >( &hk_draw_indexed_instanced< 1 > ), reinterpret_cast< void** >( &g_draw_indexed_instanced[ 1 ] ),
-			      "deferred DrawIndexedInstanced" );
-		return ok;
+		return n_draw_hook::install( );
 	}
 
 	/* per frame: scan only for a class with targets and no view yet. 240 scanned frames without it = marker broken ( vtex / material /
@@ -724,37 +661,39 @@ namespace
 
 	bool write_markers( )
 	{
-		char path[ MAX_PATH ]{ };
-		const HMODULE client = GetModuleHandleA( "client.dll" );
-		if ( !client || !GetModuleFileNameA( client, path, MAX_PATH ) )
-			return false;
-		/* game\csgo\bin\win64\client.dll -> game\csgo ( loose files load like precip's vpcf_c ) */
-		const std::filesystem::path dir = std::filesystem::path( path ).parent_path( ).parent_path( ).parent_path( );
-		const struct {
-			const char* m_name;
-			const unsigned char* m_data;
-			std::size_t m_size;
-		} files[] = { { "materials/botox/ig_mark_vis.vtex_c", n_inner_glow_vtex::k_mark_visible, sizeof( n_inner_glow_vtex::k_mark_visible ) },
-			          { "materials/botox/ig_mark_occ.vtex_c", n_inner_glow_vtex::k_mark_occluded, sizeof( n_inner_glow_vtex::k_mark_occluded ) } };
-		bool ok = true;
-		for ( const auto& file : files ) {
-			std::error_code error;
-			const std::filesystem::path target = dir / file.m_name;
-			std::filesystem::create_directories( target.parent_path( ), error );
-			if ( std::filesystem::file_size( target, error ) == file.m_size && !error ) {
-				std::ifstream in( target, std::ios::binary );
-				std::vector< char > disk( file.m_size );
-				if ( in.read( disk.data( ), static_cast< std::streamsize >( file.m_size ) ) && !std::memcmp( disk.data( ), file.m_data, file.m_size ) )
-					continue;
-			}
-			std::ofstream out( target, std::ios::binary | std::ios::trunc );
-			out.write( reinterpret_cast< const char* >( file.m_data ), static_cast< std::streamsize >( file.m_size ) );
-			out.close( );
-			ok = ok && out.good( );
-		}
-		MESSAGE_INFO( "[esp] inner glow: marker vtex_c -> %s %s", dir.string( ).c_str( ), ok ? "ok" : "WRITE FAILED" );
+		const bool ok = n_inner_glow::write_loose( "materials/botox/ig_mark_vis.vtex_c", n_inner_glow_vtex::k_mark_visible, sizeof( n_inner_glow_vtex::k_mark_visible ) ) &&
+		                n_inner_glow::write_loose( "materials/botox/ig_mark_occ.vtex_c", n_inner_glow_vtex::k_mark_occluded, sizeof( n_inner_glow_vtex::k_mark_occluded ) );
+		MESSAGE_INFO( "[esp] inner glow: marker vtex_c %s", ok ? "ok" : "WRITE FAILED" );
 		return ok;
 	}
+}
+
+/* game\csgo\bin\win64\client.dll -> game\csgo ( loose files load like precip's vpcf_c ). same bytes on disk = left alone */
+bool n_inner_glow::write_loose( const char* name, const unsigned char* data, const std::size_t size )
+{
+	char path[ MAX_PATH ]{ };
+	const HMODULE client = GetModuleHandleA( "client.dll" );
+	if ( !client || !GetModuleFileNameA( client, path, MAX_PATH ) )
+		return false;
+	std::error_code error;
+	const std::filesystem::path target = std::filesystem::path( path ).parent_path( ).parent_path( ).parent_path( ) / name;
+	std::filesystem::create_directories( target.parent_path( ), error );
+	if ( std::filesystem::file_size( target, error ) == size && !error ) {
+		std::ifstream in( target, std::ios::binary );
+		std::vector< char > disk( size );
+		if ( in.read( disk.data( ), static_cast< std::streamsize >( size ) ) && !std::memcmp( disk.data( ), data, size ) )
+			return true;
+	}
+	std::ofstream out( target, std::ios::binary | std::ios::trunc );
+	out.write( reinterpret_cast< const char* >( data ), static_cast< std::streamsize >( size ) );
+	out.close( );
+	return out.good( );
+}
+
+void n_inner_glow::after_draw( ID3D11DeviceContext* context, const n_draw_hook::redraw_t& redraw )
+{
+	if ( g_active.load( std::memory_order_relaxed ) )
+		capture( context, redraw );
 }
 
 void n_inner_glow::publish( const std::vector< capsule_t >& capsules, const int visible, const int occluded )
@@ -851,14 +790,7 @@ void n_inner_glow::release( )
 	g_active.store( false );
 	g_scan.store( false );
 
-	/* these fire thousands of times a frame on every recording thread: off first, then wait out any detour still running before the
-	   trampolines / this dll can go */
-	for ( void* const target : g_targets )
-		if ( target )
-			MH_DisableHook( target );
-	for ( int i = 0; i < 200 && g_in_flight.load( ) > 0; ++i )
-		Sleep( 1 );
-	Sleep( 5 ); // a thread between the patched entry and its in flight count
+	n_draw_hook::release( ); // hooks off + detours waited out before the objects they use go
 
 	std::lock_guard lock( g_mask_lock );
 	release_mask( );
