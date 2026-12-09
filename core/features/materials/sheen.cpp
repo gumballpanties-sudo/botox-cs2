@@ -309,7 +309,7 @@ void n_materials::sheen_frame( const bool restore )
 	if ( !pawn || !pawn->IsEntityAlive( ) || !GET_VARIABLE( g_variables.m_weapon_sheen, bool ) ) {
 		g_shared.m_rgba   = 0;
 		g_shared.m_weapon = -1;
-		n_sheen_draw::publish( false, 0.f, 0.f );
+		n_sheen_draw::publish( false, 0.f, { }, false, 0.f );
 		return;
 	}
 
@@ -334,7 +334,9 @@ void n_materials::sheen_frame( const bool restore )
 		MESSAGE_INFO( "[f_materials] sheen band delay %.2f width %.2f -> mask1 scale %.4f pan %.4f", qdelay, qwidth, band.m_scale, band.m_pan );
 	}
 
-	n_sheen_draw::publish( true, delay, width );
+	const c_color sheen_color = GET_VARIABLE( g_variables.m_weapon_sheen_color, c_color );
+	const float tint[ 4 ]     = { sheen_color[ 0 ] / 255.f, sheen_color[ 1 ] / 255.f, sheen_color[ 2 ] / 255.f, sheen_color[ 3 ] / 255.f };
+	n_sheen_draw::publish( true, delay, tint, GET_VARIABLE( g_variables.m_weapon_sheen_normal, bool ), GET_VARIABLE( g_variables.m_weapon_sheen_env, float ) );
 	const bool marker = n_sheen_draw::ok( );
 	if ( marker && !g_marker_tried ) {
 		g_marker_tried          = true;

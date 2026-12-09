@@ -2189,14 +2189,16 @@ namespace
 		const bool level = pRail && std::fabs(pRail->Dir.z) < 0.01f;
 		const bool deep = caught && out.What == EdgePolicy::Kind::Catch && out.InsideAfter > head_policy::BAND_EDGE;
 		const bool lost = out.ProgressLost && !out.EndpointBraking;
+		// no approach of the next cmd holds from this catch (lab: next kept 25 %)
+		const bool doomed = caught && out.What == EdgePolicy::Kind::Catch && out.Ahead == 0;
 		// from a faster fall cut catches are mostly full stops: the old descent cut gets the time
-		const bool entry = level && (deep || lost || (out.Missed && !caught)) && search.Velocity.z > -20.f;
+		const bool entry = level && (deep || lost || (out.Missed && !caught) || doomed) && search.Velocity.z > -20.f;
 		EntryHit entered;
 		EntryCount entering;
 		const bool enteredBand = entry && InBudget(search) && EntrySearch(search, rail, *pRail, entered, entering);
 		if (entry && Every(EntryLog, 100))
 			MESSAGE_INFO("[headsurf] band entry %s: %s at %.4f over the lip, vz %.1f, gap %.5f -> cut %d/64, top %.4f (band %d), gap %.5f, add %.2f; %d cuts %d pushes %d holds %d checks in %.2f ms%s%s",
-				enteredBand ? "taken" : "none", deep ? "deep catch" : lost ? "progress lost" : "pass without a catch", pRail->Inside, search.Velocity.z, in.Gap,
+				enteredBand ? "taken" : "none", deep ? "deep catch" : lost ? "progress lost" : doomed ? "dead lookahead" : "pass without a catch", pRail->Inside, search.Velocity.z, in.Gap,
 				entered.At, entered.Inside, entered.Band, entered.Gap, entered.Add, entering.Cuts, entering.Pushes, entering.Holds, entering.Checks, entering.Ms,
 				entering.Refused ? ", last refusal: " : "", entering.Refused ? entering.Refused : "");
 		if (enteredBand)

@@ -438,8 +438,10 @@ void n_menu::impl_t::tab_visuals( )
 						                   color_picker_alpha_flags );
 						ImGui::SliderFloat( "delay##weapon sheen", &GET_VARIABLE( g_variables.m_weapon_sheen_delay, float ), 0.f, 10.f, "%.1f s",
 						                    ImGuiSliderFlags_AlwaysClamp );
-						ImGui::SliderFloat( "width##weapon sheen", &GET_VARIABLE( g_variables.m_weapon_sheen_width, float ), 0.1f, 1.f, "%.2f",
-						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::Checkbox( "normal blend##weapon sheen", &GET_VARIABLE( g_variables.m_weapon_sheen_normal, bool ) );
+						if ( GET_VARIABLE( g_variables.m_weapon_sheen_normal, bool ) )
+							ImGui::SliderFloat( "envmap##weapon sheen", &GET_VARIABLE( g_variables.m_weapon_sheen_env, float ), 0.f, 10.f, "%.1f",
+							                    ImGuiSliderFlags_AlwaysClamp );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}

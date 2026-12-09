@@ -361,9 +361,16 @@ namespace
 
 	// The approaches (of the gap) a command that passes the edge can catch with. A nearly level edge catches mostly as a level one
 	// does (the nudge), a slanted one anywhere; in between every other try is of each.
-	void Approaches(const Rail& rail, int index, double longest, double gap, double& lowest, double& highest)
+	// head surf level lip: holds also sit at reach (g..g+2 u/s into the face), which the nudge band misses when it starts over g
+	void Approaches(const Rail& rail, int index, double longest, double gap, double& lowest, double& highest, bool head = false)
 	{
 		const double slope = std::fabs(rail.Dir.z);
+		if (head && slope < LEVEL && (index & 1) && longest - NUDGE / gap > 1.0005)
+		{
+			lowest = 1.0005;
+			highest = (std::min)(longest, 1.0005 + NUDGE / gap);
+			return;
+		}
 		if (slope < LEVEL || (slope < NEARLY && (index & 1)))
 		{
 			highest = longest;
@@ -578,7 +585,7 @@ namespace
 		{
 			const int which = count < 2 ? 0 : i % 2;
 			double lowest, highest;
-			Approaches(rail, i / (std::max)(count, 1), 0.997 * steps[which] / next.Inside, then.Gap, lowest, highest);
+			Approaches(rail, i / (std::max)(count, 1), 0.997 * steps[which] / next.Inside, then.Gap, lowest, highest, in.Head);
 
 			Move move;
 			const double factor = lowest + (highest - lowest) * Frac(phase + i * 0.61803398875);
@@ -815,7 +822,7 @@ namespace
 				// mostly the push the plan wants; head surf: a catch with the push back is never taken, so none is tried
 				const int which = count < 2 ? 0 : protect ? 0 : (i % 4 == 3) != back ? 1 : 0;
 				double lowest, highest;
-				Approaches(rail, i, 0.997 * steps[which] / rail.Inside, in.Gap, lowest, highest);
+				Approaches(rail, i, 0.997 * steps[which] / rail.Inside, in.Gap, lowest, highest, in.Head);
 
 				Move move;
 				const double factor = lowest + (highest - lowest) * Frac(phase + i * 0.61803398875);

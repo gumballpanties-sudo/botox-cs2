@@ -1,5 +1,6 @@
 #include "../shared/air_model.h"
 #include "../leg_surf/knobs.h"
+#include "../leg_surf/leg_surf_internal.h"
 
 #include <algorithm>
 
@@ -21,6 +22,7 @@ namespace
 	constexpr double BUDGET_MS = 3.0;
 	constexpr double HOLD_BUDGET_MS = 5.0;
 	constexpr double NATIVE_ROOM_MS = 1.5;      // of the hold budget kept for the wall search after the native fallback (4 trials)
+	constexpr double SEAM_MS = 2.0;             // past the hold budget: the wide native set at a joint of a flush wall
 	constexpr int OWN_TRACES = 160;             // of a command, the far ring of directions has 112 more
 	constexpr int FAR_TRACES = 112;
 	constexpr int TRACE_BUDGET = 900 - 24;      // traces a command (the last 24 are not for the assists)
@@ -1427,6 +1429,55 @@ namespace
 		return true;
 	}
 
+	// a joint of a wall flush over the ledge just ahead: a vertical edge of a face in the ledge side's plane, over the top, from 4 u behind the
+	// hull's front to a tick and a bit on. Log 12-08 21:15 (de_nuke_2016 x -116): the sweep meets the next block's face first, its
+	// 1/32 push takes the hull off; the model never sees it
+	bool SeamAhead(const Search& search, const Rim& edge, const AirModel::Player& start, Vector3D& at)
+	{
+		const float ax = edge.AlongX, ay = edge.AlongY, nx = search.NormalX, ny = search.NormalY;
+		const float along = start.Origin.x * ax + start.Origin.y * ay;
+		const float front = along + 16.f * (std::fabs(ax) + std::fabs(ay));
+		const float reach = std::fabs(start.Velocity.x * ax + start.Velocity.y * ay) * 0.015625f + 2.f;
+		const float top = TopAt(edge, start.Origin);
+		const auto onPlane = [&](float s) { return Vector3D(nx * edge.Face + ax * s, ny * edge.Face + ay * s, top); };
+		const Vector3D p0 = onPlane(front - 4.f), p1 = onPlane(front + reach);
+		const Vector3D lo((std::min)(p0.x, p1.x) - 1.f, (std::min)(p0.y, p1.y) - 1.f, top - 0.5f);
+		const Vector3D hi((std::max)(p0.x, p1.x) + 1.f, (std::max)(p0.y, p1.y) + 1.f, top + 72.f);
+		std::vector<std::array<Vector3D, 3>> tris;
+		bool nonMesh = false;
+		if (!LegSurf::QueryTris(LegSurf::World{}, lo, hi, tris, nonMesh))
+			return false;
+
+		float best = FLT_MAX;
+		for (const auto& t : tris)
+		{
+			bool flush = true;
+			float minZ = FLT_MAX, maxZ = -FLT_MAX;
+			for (const Vector3D& v : t)
+			{
+				flush = flush && std::fabs(v.x * nx + v.y * ny - edge.Face) < 0.05f;
+				minZ = (std::min)(minZ, v.z);
+				maxZ = (std::max)(maxZ, v.z);
+			}
+			if (!flush || minZ < top - 0.5f || maxZ < top + 1.f)
+				continue;
+			for (int i = 0; i < 3; ++i)
+			{
+				const Vector3D& a = t[i];
+				const Vector3D& b = t[(i + 1) % 3];
+				if (std::fabs(a.x - b.x) > 0.01f || std::fabs(a.y - b.y) > 0.01f || std::fabs(a.z - b.z) < 1.f)
+					continue;
+				const float s = a.x * ax + a.y * ay;
+				if (s >= front - 4.f && s <= front + reach && std::fabs(s - front) < best)
+				{
+					best = std::fabs(s - front);
+					at = a;
+				}
+			}
+		}
+		return best < FLT_MAX;
+	}
+
 	// The best few by commands held, earlier first among equals: a native mismatch (SameLive) only drops that one
 	constexpr int PICKS = 4;
 
@@ -1765,7 +1816,7 @@ namespace
 		{
 			Picks picks;
 			// tried[0] = no key, then the first cmds of the 3 smallest pushes: the native fallback's candidates
-			MovePlan tried[4];
+			MovePlan tried[16];
 			int triedCount = 1;
 			tried[0].Yaw = State.ViewYaw;
 			for (float more : { 1.f, 1.3f, 1.7f, 2.3f, 3.2f, 5.f, 8.f, 14.f, 24.f, 45.f })
@@ -1795,6 +1846,47 @@ namespace
 						{
 							most = room;
 							at = i;
+						}
+					}
+					// test build: at a joint of a flush wall the game drops every near pick; full W around the wall's way on the game's
+					// movement, the log says which (if any) the game keeps
+					Vector3D seam;
+					if (at < 0 && SeamAhead(search, edge, start, seam))
+					{
+						char trace[160];
+						int len = 0;
+						for (float off : { 0.f, 8.f, -8.f, 20.f, -20.f, 45.f, -45.f, 90.f, -90.f, 135.f, -135.f, 180.f })
+						{
+							if (ElapsedMs(search) > HOLD_BUDGET_MS + SEAM_MS || triedCount >= 16)
+								break;
+							MovePlan plan;
+							plan.Yaw = WrapYaw(search.WallYaw - search.Side * off);
+							plan.Forward = 1.f;
+							float room = 0.f;
+							++NativeTried;
+							const bool keeps = NativeKeeps(search, edge, plan, room);
+							if (len < 140)
+								len += std::snprintf(trace + len, sizeof(trace) - len, keeps ? " %+.0f:%.4f" : " %+.0f:-", off, room);
+							tried[triedCount] = plan;
+							if (keeps && room > most)
+							{
+								most = room;
+								at = triedCount;
+							}
+							++triedCount;
+						}
+						const float ahead = (seam.x - start.Origin.x) * edge.AlongX + (seam.y - start.Origin.y) * edge.AlongY - 16.f * (std::fabs(edge.AlongX) + std::fabs(edge.AlongY));
+						MESSAGE_INFO("[ps] seam test: ride cmd %d, joint at %.1f %.1f (%+.2f u past the hull's front), gap %.4f, %.0f u/s, model %s; game keeps (yaw off the wall's way : gap left)%s -> %s",
+							State.Held, seam.x, seam.y, -ahead, GapTo(search, edge, start.Origin), Length2D(start.Velocity), why, trace, at < 0 ? "none" : "taken");
+						if (at >= 0)
+						{
+							++State.Natives;
+							way.Yaw = tried[at].Yaw;
+							way.Forward = tried[at].Forward;
+							way.Left = tried[at].Left;
+							way.Cut = 0.f;
+							way.Turn = 0.f;
+							return true;
 						}
 					}
 					if (at < 0)
