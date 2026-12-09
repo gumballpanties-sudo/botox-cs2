@@ -73,8 +73,8 @@ inline bool safe_reapplication(const Decision &d,const prediction::State &before
         !fastfall_catch(after,d.target,half,(std::min)(before.velocity[2],d.root.velocity[2]),0))return false;
     if(ladder(before))
     {
-        if(ladder(after))return face_matches(after,d.target)&&
-            (after.origin[2]<=before.origin[2]+.1f||ground_jump(before,after,d.action));
+        // a ground jump still LADDER after = the stuck foot hop (ride_plan), never a launch
+        if(ladder(after))return face_matches(after,d.target)&&after.origin[2]<=before.origin[2]+.1f;
         return (exit_ready(before,d.target,half)||ground(after))&&(launched(before,after,d.target.normal)||ground(after));
     }
     if(ladder(after))return d.end==End::catching&&face_matches(after,d.target);

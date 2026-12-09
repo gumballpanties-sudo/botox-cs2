@@ -10,30 +10,9 @@
 
 #include <shellapi.h>
 
-static bool HasInsecureFlag()
-{
-    int argc = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv)
-        return false;
-
-    bool found = false;
-    for (int i = 1; i < argc && !found; i++)
-        found = _wcsicmp(argv[i], L"-insecure") == 0;
-
-    LocalFree(argv);
-    return found;
-}
 
 unsigned long EntryPoint(HMODULE hModule)
 {
-    // hard gate: never touch the game without -insecure
-    //if (!HasInsecureFlag())
-    //{
-    //    MessageBoxA(nullptr, "botox-cs2: launch CS2 with -insecure", "botox-cs2", MB_OK | MB_ICONERROR);
-    //   FreeLibraryAndExitThread(hModule, 0);
-    //}a
-
     Utils::Console::Attach();
     Utils::SDL3::Setup();
     Interfaces::Setup();

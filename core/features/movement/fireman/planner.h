@@ -391,15 +391,16 @@ template<class Driver>bool ride_plan(Driver &d,const prediction::State &root,flo
     if(!target.bottom_known)return false;
     const Vec normal{root.ladder_normal[0],root.ladder_normal[1],0};
     // mode 0 / 1 = hold / release jump in the ladder cooldown, press at jump_ready; 2 = fresh press on every exit-ready tick.
-    // -1 rejected, 0 riding, 1 launched
-    const auto attempt=[&](int mode,bool ducked,Plan &p)
+    // -1 rejected, 0 riding, 1 launched. away: back key (flat pitch) on the press tick
+    bool sticky=false;
+    const auto attempt=[&](int mode,bool ducked,bool away,Plan &p)
     {
-        bool detached=false,success=false,invalid=false,released=false;int walk_ticks=0;
+        bool detached=false,success=false,invalid=false,released=false,stuck=false;int walk_ticks=0;
         const auto policy=[&](const prediction::State &s,int i){Action a;a.yaw=into_yaw(target);a.pitch=pitch;
             if(ladder(s))
             {
                 const bool press=mode==2||jump_ready(s);
-                if(exit_ready(s,target,half)){a.jump=press?2:mode==1?0:1;a.duck=ducked&&press;return a;}
+                if(exit_ready(s,target,half)){a.jump=press?2:mode==1?0:1;a.duck=ducked&&press;if(away&&press){a.forward=-1;a.pitch=0;}return a;}
                 if(near_bottom(s,target)&&!jump_ready(s)&&s.velocity[2]>=-200)
                 {a.jump=mode==1?0:1;return a;}
                 // Preserve fast freefall only inside the actual native cooldown.
@@ -417,7 +418,8 @@ template<class Driver>bool ride_plan(Driver &d,const prediction::State &root,flo
         if(!rollout(d,root,ticks,policy,[&](const Plan &v,int i){
             const auto &before=v.states[i],&after=v.states[i+1];
             if(target.side&&ladder(after)&&!face_matches(after,target)){invalid=true;return true;}
-            if(ground_jump(before,after,v.actions[i])){success=true;return true;}
+            // log 12-09 19:18 cmd 31080: jump on the ladder foot stayed LADDER rising 298 -> fell back, hopped again
+            if(ground_jump(before,after,v.actions[i])){if(ladder(after))sticky=stuck=true;else success=true;return true;}
             if(ladder(before)&&!ladder(after))
             {
                 const bool floor_transition=target.floor_known&&ground(after);
@@ -435,6 +437,8 @@ template<class Driver>bool ride_plan(Driver &d,const prediction::State &root,flo
             if(detached&&ladder(after)){invalid=true;return true;}
             return success;
         },p)||invalid)return -1;
+        // the slide before a stuck press is still a ride; the press itself is never published
+        if(stuck&&--p.count<1)return -1;
         p.target=target;const auto &last=p.states[p.count];
         if(success){p.end=End::launch;p.score=10000+last.origin[2]+std::max(0.f,last.velocity[2])*.15f;return 1;}
         const bool descent=last.origin[2]<root.origin[2]-.05f;
@@ -442,19 +446,23 @@ template<class Driver>bool ride_plan(Driver &d,const prediction::State &root,flo
         if(!descent&&!waiting&&!detached)return -1;
         p.end=End::riding;p.score=root.origin[2]-last.origin[2];return 0;
     };
-    for(int mode=0;mode<2;++mode)for(bool ducked:{true,false})
+    for(bool away:{false,true})
     {
-        if(ducked&&!crouch)continue;
-        Plan p;const int result=attempt(mode,ducked,p);
-        if(result>0)
+        if(away&&!sticky)break;
+        for(int mode=0;mode<2;++mode)for(bool ducked:{true,false})
         {
-            // log 12-09 10:53 a15: landed inside the ladder cooldown, held jump 6 ticks standing until jump_ready
-            bool waited=false;for(int j=0;j<p.count;++j)waited=waited||(exit_ready(p.states[j],target,half)&&!jump_ready(p.states[j]));
-            Plan eager;if(waited&&d.admit(2)&&attempt(2,ducked,eager)>0&&eager.count<p.count)p=eager;
-            out=p;return true;
+            if(ducked&&!crouch)continue;
+            Plan p;const int result=attempt(mode,ducked,away,p);
+            if(result>0)
+            {
+                // log 12-09 10:53 a15: landed inside the ladder cooldown, held jump 6 ticks standing until jump_ready
+                bool waited=false;for(int j=0;j<p.count;++j)waited=waited||(exit_ready(p.states[j],target,half)&&!jump_ready(p.states[j]));
+                Plan eager;if(waited&&d.admit(2)&&attempt(2,ducked,away,eager)>0&&eager.count<p.count)p=eager;
+                out=p;return true;
+            }
+            if(result==0&&p.score>out.score)out=p;
+            if(!d.admit(2))return out.count>0;
         }
-        if(result==0&&p.score>out.score)out=p;
-        if(!d.admit(2))break;
     }
     return out.count>0;
 }

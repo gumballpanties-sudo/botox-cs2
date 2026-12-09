@@ -4,6 +4,7 @@
 #include "../../menu/menu_deps.h"
 #include "run_command_trial.h"
 #include "net_queue.h"
+#include "../../schema/schema.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,75 @@
 
 namespace {
 constexpr float kTickInterval = 1.0f / 64.0f;
+
+bool ServerCopy(uintptr_t from, void* to, size_t size)
+{
+	__try { std::memcpy(to, reinterpret_cast<const void*>(from), size); return true; }
+	__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// server.dll's own schema scope: its classes share names with client.dll's (CGameSceneNode, CCSPlayer_MovementServices) at
+// other offsets. className null = the first class declaring the field.
+uint32_t ServerField(CSchemaSystemTypeScope* scope, const char* className, const char* fieldName)
+{
+	for (int i = 0; i < scope->uNumDeclaredClasses; ++i)
+	{
+		CSchemaDeclaredClass* declared = scope->pDeclaredClasses[i].pDeclaredClass;
+		CSchemaClassBinding* binding = declared ? declared->pClass : nullptr;
+		if (!binding || !binding->szName || !binding->pFields || (className && std::strcmp(binding->szName, className)))
+			continue;
+		for (int f = 0; f < binding->uNumFields; ++f)
+			if (binding->pFields[f].szName && !std::strcmp(binding->pFields[f].szName, fieldName))
+				return binding->pFields[f].uOffset;
+	}
+	return 0;
+}
+
+struct ServerOffsets
+{
+	bool Ok = false, Told = false;
+	HMODULE Module = nullptr;
+	ULONGLONG Tried = 0;
+	// server.dll CGameEntitySystem* global: the 91 call sites of server GetEntityByIndex (0x180c0d550, same code as client
+	// 0x1809f6210: identity chunks [es+0x10 + (i>>9)*8], 0x70 each, handle at +0x10) load it (0x182175e98, 1.42.0.1)
+	uintptr_t Global = 0;
+	uint32_t Body = 0, SceneNode = 0, AbsOrigin = 0, AbsVelocity = 0, BaseVelocity = 0, Flags = 0, Services = 0, Remainder = 0, DuckAmount = 0, LastCommand = 0;
+};
+
+const ServerOffsets& Server()
+{
+	static ServerOffsets o;
+	const HMODULE module = GetModuleHandleA("server.dll");
+	if (module != o.Module)
+	{
+		o = ServerOffsets{};
+		o.Module = module;
+	}
+	if (o.Ok || !module || GetTickCount64() - o.Tried < 2000)
+		return o;
+	o.Tried = GetTickCount64();
+	CSchemaSystemTypeScope* scope = Interfaces::pSchemaSystem ? Interfaces::pSchemaSystem->FindTypeScopeForModule("server.dll") : nullptr;
+	if (!scope || !scope->pDeclaredClasses)
+		return o;
+	o.Global = reinterpret_cast<uintptr_t>(Utils::Memory::RelativeAddress(Utils::Memory::SignatureScan("server.dll", "48 8B 0D ? ? ? ? 8B D0 E8 ? ? ? ? 48 8B D8 4D 85 F6"), 3, 7));
+	o.Body = ServerField(scope, "CBaseEntity", "m_CBodyComponent");
+	o.SceneNode = ServerField(scope, nullptr, "m_pSceneNode");
+	o.AbsOrigin = ServerField(scope, "CGameSceneNode", "m_vecAbsOrigin");
+	o.AbsVelocity = ServerField(scope, "CBaseEntity", "m_vecAbsVelocity");
+	o.BaseVelocity = ServerField(scope, "CBaseEntity", "m_vecBaseVelocity");
+	o.Flags = ServerField(scope, "CBaseEntity", "m_fFlags");
+	o.Services = ServerField(scope, "CBasePlayerPawn", "m_pMovementServices");
+	o.Remainder = ServerField(scope, "CCSPlayer_MovementServices", "m_flAccumulatedJumpError");
+	o.DuckAmount = ServerField(scope, "CCSPlayer_MovementServices", "m_flDuckAmount");
+	o.LastCommand = ServerField(scope, "CPlayer_MovementServices", "m_nLastCommandNumberProcessed");
+	o.Ok = o.Global && o.Body && o.SceneNode && o.AbsOrigin && o.AbsVelocity && o.BaseVelocity && o.Flags && o.Services && o.Remainder && o.DuckAmount && o.LastCommand;
+	if (o.Ok || !o.Told)
+		MESSAGE_INFO("[prediction] server peek %s: entity system global %p, body %x node %x origin %x velocity %x base %x flags %x services %x jump error %x duck %x last cmd %x",
+			o.Ok ? "ready" : "missing a piece", reinterpret_cast<void*>(o.Global), o.Body, o.SceneNode, o.AbsOrigin, o.AbsVelocity, o.BaseVelocity, o.Flags, o.Services,
+			o.Remainder, o.DuckAmount, o.LastCommand);
+	o.Told = true;
+	return o;
+}
 
 int s_LastDelta = 0;
 uint32_t s_LastPredictedCmd = 0;
@@ -143,7 +213,6 @@ void Prediction::RestoreBeforeMove(CUserCmd* pCmd)
 
 bool Prediction::Run(CUserCmd* pCmd)
 {
-	const PredictedState last = Post;
 	Pre = Post = {};
 	void* pClient = NetworkGameClientWrapper::pNetworkGameClientWrapper;
 	C_CSPlayerPawn* const pawn = Globals::LocalPlayerPawn;
@@ -160,12 +229,14 @@ bool Prediction::Run(CUserCmd* pCmd)
 	// disagreed makes client.dll PostNetworkDataReceived (0x180be3450) drop every predicted slot and re-predict from the server
 	// state (CPrediction::Update 0x180bee010 "full repredict"): that shows here.
 	float node[3];
-	if (RunCommandTrial::NodeOrigin(pawn, node) && PostNodeValid && last.Valid && Pre.Valid && PostCommand + 1 == pCmd->CommandNumber)
+	if (Pre.Valid && TrialCommand + 1 == pCmd->CommandNumber && CorrectionChecked != pCmd->CommandNumber && RunCommandTrial::NodeOrigin(pawn, node))
 	{
+		CorrectionChecked = pCmd->CommandNumber;
+		++Checked;
 		// node origin only: the drawn abs origin interpolates between ticks (12-06 [camera] lines: abs walks, org holds), velocity
 		// might too; a velocity-only correction moves the origin one tick later anyway
-		const float distance = (Vector3D(node[0], node[1], node[2]) - PostNode).Length();
-		const float speed = (Pre.Velocity - last.Velocity).Length();
+		const float distance = (Vector3D(node[0], node[1], node[2]) - TrialEnd).Length();
+		const float speed = (Pre.Velocity - TrialVelocity).Length();
 		if (distance > 0.001f)
 		{
 			++Corrections;
@@ -193,6 +264,9 @@ bool Prediction::Run(CUserCmd* pCmd)
 	{
 		PostNode = Vector3D(node[0], node[1], node[2]);
 		Post.Origin = PostNode;
+		TrialCommand = pCmd->CommandNumber;
+		TrialEnd = PostNode;
+		TrialVelocity = Post.Velocity;
 	}
 	PostCommand = pCmd->CommandNumber;
 	s_LastPredictedCmd = pCmd->CommandNumber;
@@ -232,6 +306,36 @@ static bool SehCalculateShootPosition(CalculateShootPosition_t calculate, Vector
 	{
 		return false;
 	}
+}
+
+bool Prediction::ServerPlayerOf(void* clientPawn, uint32_t& command, uint32_t (&words)[12])
+{
+	const ServerOffsets& o = Server();
+	if (!o.Ok || !clientPawn)
+		return false;
+	// entity indices are the same on both sides
+	const int index = EntitySystem::GetEntityIndex(static_cast<C_BaseEntity*>(clientPawn));
+	if (index < 0 || index > 0x7ffe)
+		return false;
+	uintptr_t es = 0, chunk = 0, entity = 0, body = 0, node = 0, services = 0;
+	uint32_t handle = 0, before = 0, after = 0;
+	if (!ServerCopy(o.Global, &es, 8) || !es || !ServerCopy(es + 0x10 + static_cast<uintptr_t>(index >> 9) * 8, &chunk, 8) || !chunk)
+		return false;
+	const uintptr_t identity = chunk + static_cast<uintptr_t>(index & 0x1ff) * 0x70;
+	if (!ServerCopy(identity + 0x10, &handle, 4) || static_cast<int>(handle & 0x7fff) != index || !ServerCopy(identity, &entity, 8) || !entity)
+		return false;
+	if (!ServerCopy(entity + o.Body, &body, 8) || !body || !ServerCopy(body + o.SceneNode, &node, 8) || !node ||
+		!ServerCopy(entity + o.Services, &services, 8) || !services)
+		return false;
+	// the server may run on another thread: a cmd run between the reads tears the row
+	if (!ServerCopy(services + o.LastCommand, &before, 4) ||
+		!ServerCopy(node + o.AbsOrigin, words, 12) || !ServerCopy(entity + o.AbsVelocity, words + 3, 12) ||
+		!ServerCopy(entity + o.BaseVelocity, words + 6, 12) || !ServerCopy(services + o.Remainder, words + 9, 4) ||
+		!ServerCopy(services + o.DuckAmount, words + 10, 4) || !ServerCopy(entity + o.Flags, words + 11, 4) ||
+		!ServerCopy(services + o.LastCommand, &after, 4) || before != after || !before)
+		return false;
+	command = before;
+	return true;
 }
 
 Vector3D Prediction::ShootPosition(CUserCmd* pCmd)
@@ -493,14 +597,14 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 		return;
 	netState.LastLog = now;
 	static CConVar* const asked = Interfaces::pConVar ? Interfaces::pConVar->GetConVar("cl_cq_min_queue") : nullptr;
-	MESSAGE_INFO("[prediction] net: ping %d ms, cmd queue %.0f, recv margin %.0f ms (auto %d, server told %d), %d cmds/s | %u of %u acked cmds ran as server substitutes (%u had trials, %u made too slow here: ignored) | %u corrections (max %.3f u, %.2f u/s) | shoot pos %u calls, %u drawn eye fallbacks, max %.3f u off drawn | our cmd time max %.1f ms, %u cmds over %.0f ms (%u of the substitutes)",
+	MESSAGE_INFO("[prediction] net: ping %d ms, cmd queue %.0f, recv margin %.0f ms (auto %d, server told %d), %d cmds/s | %u of %u acked cmds ran as server substitutes (%u had trials, %u made too slow here: ignored) | %u corrections of %u cmds checked (max %.3f u, %.2f u/s) | shoot pos %u calls, %u drawn eye fallbacks, max %.3f u off drawn | our cmd time max %.1f ms, %u cmds over %.0f ms (%u of the substitutes)",
 		ping, FindNetVar(netState.Queue) ? netState.Queue.Var->value.fl : -1.f, FindNetVar(netState.Margin) ? netState.Margin.Var->value.fl : -1.f,
 		netState.Auto.Level, asked ? asked->value.i32 : -1, netState.CmdRate, netState.SubstituteCount, netState.Acked,
-		netState.TrialSubstituteCount, netState.LocalSubstituteCount, Corrections, MaxCorrection, MaxVelocityCorrection, ShootCalls, ShootMisses, MaxShootDiff,
+		netState.TrialSubstituteCount, netState.LocalSubstituteCount, Corrections, Checked, MaxCorrection, MaxVelocityCorrection, ShootCalls, ShootMisses, MaxShootDiff,
 		netState.MaxWorkMs, netState.SlowCount, SLOW_CMD_MS, netState.SlowSubstituteCount);
 	netState.Acked = netState.SubstituteCount = netState.TrialSubstituteCount = netState.LocalSubstituteCount = netState.SlowCount = netState.SlowSubstituteCount = 0;
 	netState.MaxWorkMs = 0.f;
-	Corrections = ShootCalls = ShootMisses = 0;
+	Corrections = Checked = ShootCalls = ShootMisses = 0;
 	MaxCorrection = MaxVelocityCorrection = MaxShootDiff = 0.f;
 }
 

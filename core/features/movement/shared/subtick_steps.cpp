@@ -381,6 +381,7 @@ void Movement::NoteSent(CUserCmd* pCommand)
 {
 	if (!pCommand || !pCommand->CSGOUserCmd.BaseUserCmd)
 		return;
+	MovementInternal::HeadSurfNoteSent(pCommand);
 
 	if (CurrentSent.Valid && CurrentSent.Command != pCommand->CommandNumber)
 	{

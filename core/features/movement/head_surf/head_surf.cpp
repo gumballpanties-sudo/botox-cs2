@@ -141,6 +141,10 @@ namespace
 		bool Catch = false;
 		Vector3D Origin, Velocity;
 		Vector3D Start, StartVelocity;  // the trial's start (this cmd's, from the game's command start)
+		char Exact[1024] = {};          // the cmd as its trial ran it, every bit
+		char Sent[1024] = {};           // as it went out (Movement::NoteSent, last pass)
+		Vector3D SentRerun;             // Prediction::TrialEndOf: the game's movement of the cmd as pass 1 left it (Run skips later passes)
+		bool SentRerunValid = false;
 		int Fragile = -1;
 		char Steps[320] = {};
 		uint32_t DiffLogged = 0;
@@ -148,6 +152,23 @@ namespace
 	PlanCheck Planned;
 	ULONGLONG PlanLog = 0;
 	Vector3D SearchStart, SearchStartVelocity;  // the cmd being searched, for Planned
+
+	// every bit the move reads: view, moves, buttons, steps (hex floats)
+	void ExactSignature(CUserCmd* pCommand, char* out, size_t size)
+	{
+		out[0] = 0;
+		CBaseUserCmdPB* pBase = pCommand->CSGOUserCmd.BaseUserCmd;
+		if (!pBase)
+			return;
+		int used = snprintf(out, size, "view %a %a f %a l %a b %llx/%llx/%llx |", pBase->ViewAngles ? pBase->ViewAngles->Angle.x : NAN, pBase->ViewAngles ? pBase->ViewAngles->Angle.y : NAN,
+			pBase->ForwardMove, pBase->SideMove, static_cast<unsigned long long>(pCommand->ButtonState.Value), static_cast<unsigned long long>(pCommand->ButtonState.ValueChanged),
+			static_cast<unsigned long long>(pCommand->ButtonState.ValueScroll));
+		auto& moves = pBase->SubtickMoves;
+		for (int i = 0; moves.pRep && i < StepCount(pCommand) && used > 0 && used + 120 < static_cast<int>(size); ++i)
+			if (const CSubtickMoveStep* pStep = moves.pRep->tElements[i])
+				used += snprintf(out + used, size - used, " %a:%llx%s/%a/%a/%a/%a", pStep->When, static_cast<unsigned long long>(pStep->Buttons), pStep->Pressed ? "p" : "",
+					pStep->AnalogForwardDelta, pStep->AnalogLeftDelta, pStep->AnalogPitchDelta, pStep->AnalogYawDelta);
+	}
 
 	void StepSignature(CUserCmd* pCommand, char* out, size_t size)
 	{
@@ -167,6 +188,61 @@ namespace
 				continue;
 			used += snprintf(out + used, size - used, " %.5f:%llx%s/%.6f/%.6f/%.4f", pStep->When, static_cast<unsigned long long>(pStep->Buttons), pStep->Pressed ? "p" : "",
 				pStep->AnalogForwardDelta, pStep->AnalogLeftDelta, i ? pStep->AnalogYawDelta : 0.f);
+		}
+	}
+
+	// 12-09 dropped catches the client game code holds too (pass-1 rerun off 0): the listen server's own player against the client's
+	// at each cmd boundary. Client = start of Command, server = end of Command.
+	struct BoundaryRow
+	{
+		uint32_t Command = 0;
+		uint32_t Words[12] = {};
+	};
+	BoundaryRow ClientStarts[16], ServerEnds[16];
+	uint32_t BoundaryPending = 0, ServerLatest = 0;
+	constexpr const char* BOUNDARY_NAMES[12] = { "origin x", "origin y", "origin z", "velocity x", "velocity y", "velocity z", "base velocity x",
+		"base velocity y", "base velocity z", "jump error", "duck amount", "flags" };
+
+	void LogBoundary(uint32_t k)
+	{
+		const BoundaryRow& client = ClientStarts[(k + 1) % 16];
+		const BoundaryRow& server = ServerEnds[k % 16];
+		const char* tag = k == BoundaryPending ? " (the dropped catch)" : "";
+		if (client.Command != k + 1 || server.Command != k)
+		{
+			MESSAGE_INFO("[headsurf] server check end of cmd %u%s: %s", k, tag, client.Command != k + 1 ? "no client start of the next cmd" : "server never seen at it");
+			return;
+		}
+		char text[900];
+		int used = 0;
+		text[0] = 0;
+		for (int i = 0; i < 12 && used >= 0 && used < 760; ++i)
+		{
+			if (client.Words[i] == server.Words[i])
+				continue;
+			float c, s;
+			std::memcpy(&c, &client.Words[i], 4);
+			std::memcpy(&s, &server.Words[i], 4);
+			used += i == 11 ? snprintf(text + used, sizeof(text) - used, " %s client %08x server %08x;", BOUNDARY_NAMES[i], client.Words[i], server.Words[i])
+				: snprintf(text + used, sizeof(text) - used, " %s client %.7f (%08x) server %.7f (%08x);", BOUNDARY_NAMES[i], c, client.Words[i], s, server.Words[i]);
+		}
+		MESSAGE_INFO("[headsurf] server check end of cmd %u%s:%s", k, tag, text[0] ? text : " server == client, every bit");
+	}
+
+	// every pass-1 search: the server's row; a pending drop prints once the server ran it (or 4 cmds later)
+	void NoteServer(C_CSPlayerPawn* pPawn, uint32_t command)
+	{
+		BoundaryRow row;
+		if (Prediction::ServerPlayerOf(pPawn, row.Command, row.Words))
+		{
+			ServerEnds[row.Command % 16] = row;
+			ServerLatest = row.Command;
+		}
+		if (BoundaryPending && (ServerLatest >= BoundaryPending || command >= BoundaryPending + 4))
+		{
+			for (uint32_t k = BoundaryPending - 3; k <= BoundaryPending; ++k)
+				LogBoundary(k);
+			BoundaryPending = 0;
 		}
 	}
 
@@ -198,6 +274,9 @@ namespace
 		Planned.Velocity = Vector3D(head_audit::picked_velocity[0], head_audit::picked_velocity[1], head_audit::picked_velocity[2]);
 		Planned.Start = SearchStart;
 		Planned.StartVelocity = SearchStartVelocity;
+		ExactSignature(pCommand, Planned.Exact, sizeof(Planned.Exact));
+		Planned.Sent[0] = 0;
+		Planned.SentRerunValid = false;
 		StepSignature(pCommand, Planned.Steps, sizeof(Planned.Steps));
 	}
 
@@ -2939,7 +3018,17 @@ namespace MovementInternal
 
 				if (const uint32_t buttons = Field("CPlayer_MovementServices", "m_nButtons"))
 					duckHeld = (Read<uint64_t>(search.Services, buttons + 8, 0) & IN_DUCK) != 0;
+
+				BoundaryRow& row = ClientStarts[pCommand->CommandNumber % 16];
+				row.Command = pCommand->CommandNumber;
+				const Vector3D base = Read<Vector3D>(pawn, Field("C_BaseEntity", "m_vecBaseVelocity"), Vector3D(0.f, 0.f, 0.f));
+				const float values[11] = { search.Origin.x, search.Origin.y, search.Origin.z, search.Velocity.x, search.Velocity.y, search.Velocity.z, base.x, base.y, base.z,
+					Read<float>(search.Services, Field("CCSPlayer_MovementServices", "m_flAccumulatedJumpError"), 0.f),
+					Read<float>(search.Services, Field("CCSPlayer_MovementServices", "m_flDuckAmount"), 0.f) };
+				std::memcpy(row.Words, values, sizeof(values));
+				row.Words[11] = startFlags;
 			});
+		NoteServer(pPawn, pCommand->CommandNumber);
 
 		if (!started || !Finite(search.Origin) || !Finite(search.Velocity) || !RunCommandTrial::Unpredicted(pController, pPawn, pCommand, search.Before))
 		{
@@ -2962,16 +3051,21 @@ namespace MovementInternal
 			if (Planned.Catch && Planned.Fragile >= 0)
 				++FragileSeen[(off > 0.002f ? 2 : 0) + (Planned.Fragile ? 1 : 0)];
 
-			// A dropped catch at 0 corrections (12-09 nuke clip: 19 of 1937): the end-of-CreateMove run of the sent cmd (Prediction::Post,
+			// A dropped catch at 0 corrections (12-09 nuke clip: 19 of 1937): the game's run of the pass-1 cmd (Prediction::TrialEndOf,
 			// same start) against the trial tells a sent cmd unlike the trial from a start / run the game had otherwise.
 			if (Planned.Catch && off > 0.002f)
 			{
-				const bool post = Prediction::Post.Valid && Prediction::PostCommand == Planned.Command;
-				const Vector3D p = post ? Prediction::Post.Origin - Planned.Origin : Vector3D(NAN, NAN, NAN);
-				MESSAGE_INFO("[headsurf] catch dropped: trial start %.6f %.6f %.6f v %.4f %.4f %.4f -> end %.6f %.6f %.6f; our rerun of the sent cmd ends %.6f %.6f %.6f off (%s), the game's next start %.6f %.6f %.6f v %.4f %.4f %.4f",
+				const bool post = Planned.SentRerunValid;
+				const Vector3D p = post ? Planned.SentRerun - Planned.Origin : Vector3D(NAN, NAN, NAN);
+				MESSAGE_INFO("[headsurf] catch dropped: trial start %.6f %.6f %.6f v %.4f %.4f %.4f -> end %.6f %.6f %.6f; our pass-1 rerun ends %.6f %.6f %.6f off (%s), the game's next start %.6f %.6f %.6f v %.4f %.4f %.4f",
 					Planned.Start.x, Planned.Start.y, Planned.Start.z, Planned.StartVelocity.x, Planned.StartVelocity.y, Planned.StartVelocity.z,
 					Planned.Origin.x, Planned.Origin.y, Planned.Origin.z, p.x, p.y, p.z, post ? "same cmd" : "no rerun of that cmd",
 					search.Origin.x, search.Origin.y, search.Origin.z, search.Velocity.x, search.Velocity.y, search.Velocity.z);
+				BoundaryPending = Planned.Command;
+				if (strcmp(Planned.Exact, Planned.Sent) != 0)
+					MESSAGE_INFO("[headsurf] catch dropped, cmd unlike its trial:\n  trial %s\n  sent  %s", Planned.Exact, Planned.Sent[0] ? Planned.Sent : "(never seen leaving)");
+				else
+					MESSAGE_INFO("[headsurf] catch dropped, cmd sent bit for bit as its trial ran it");
 			}
 		}
 		SearchStart = search.Origin;
@@ -3365,6 +3459,15 @@ namespace MovementInternal
 			}
 			waiting = 0;
 		}
+	}
+
+	// Movement::NoteSent: the head surf's planned cmd as it leaves (after lua, prediction, grenade aim)
+	void HeadSurfNoteSent(CUserCmd* pCommand)
+	{
+		if (!pCommand || Planned.Command != pCommand->CommandNumber)
+			return;
+		ExactSignature(pCommand, Planned.Sent, sizeof(Planned.Sent));
+		Planned.SentRerunValid = Prediction::TrialEndOf(pCommand->CommandNumber, Planned.SentRerun);
 	}
 
 	void DrawHeadSurf()
