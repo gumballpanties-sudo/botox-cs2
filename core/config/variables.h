@@ -148,6 +148,7 @@ enum e_keybind_indicators {
 	key_aal,
 	key_bs,
 	key_hs,
+	key_bounce,
 	key_max
 };
 
@@ -184,6 +185,7 @@ enum e_keybind_labels {
 	label_aal,
 	label_bs,
 	label_hs,
+	label_bounce,
 	label_max
 };
 
@@ -197,6 +199,7 @@ inline constexpr const char* k_keybind_labels[ label_max ][ 2 ] = {
 	{ "auto bounce", "ab" },   { "tung surf", "tung" },       { "edge skip", "es" },      { "half sideways", "hsw" },
 	{ "zeus bug", "zb" },      { "air freeze", "az" },        { "edge surf", "esurf" },   { "pj assist", "pjast" },
 	{ "edge catch", "ec" },    { "air align", "ag" },         { "backstab", "bs" },      { "headsurf", "hs" },
+	{ "bounce", "bc" },
 };
 
 enum e_indicator_style {
@@ -1890,6 +1893,8 @@ namespace n_variables
 #include "vars_vp_hud.inc"
 #include "vars_vp_items.inc"
 		ADD_VARIABLE( bool, m_mv_bhop_landing_duck, false );
+		ADD_VARIABLE( float, m_mv_texture_bug_assist_fov, 30.f ); /* appended 12-09: tb own assist, split off ps */
+		ADD_VARIABLE( int, m_mv_texture_bug_assist_ticks, 32 );
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

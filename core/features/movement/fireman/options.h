@@ -6,7 +6,7 @@ namespace movement::fireman
 struct Options
 {
     bool enabled=false;
-    bool sides_only=false,crouch_jump=true,approach=true,diagnostics=false;
+    bool sides_only=false,crouch_jump=false,approach=true,diagnostics=false;
 };
 }
 // lead wires config (m_mv_*) + menu + MoveVars sync onto these
@@ -14,7 +14,6 @@ namespace FiremanVars
 {
 	inline bool Enabled = false;      // "auto fireman"
 	inline bool SidesOnly = false;    // options: "Sides only" (shows the side key)
-	inline bool CrouchJump = true;    // options: "Crouch jump"
 	inline bool Approach = true;      // options: "Move to ladder"
 	inline bool Diagnostics = false;  // "Diagnostics" ([fireman] MESSAGE_INFO lines)
 }

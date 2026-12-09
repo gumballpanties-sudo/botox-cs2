@@ -282,7 +282,7 @@ namespace MovementInternal
 	void PixelSurfRide(CUserCmd* pCommand, const PreState& pre);
 	bool WritePixelSurfRide(CUserCmd* pCommand);
 	extern uint32_t LegSurfRanCommand; // the engine already searched this cmd (ps slot): the tb slot does not again
-	bool LegSurfBindRun(CUserCmd* pCommand, const PreState& pre, bool leg, bool head, bool bounce = true); // true: the engine owns the cmd; bounce = the bounce bind may join
+	bool LegSurfBindRun(CUserCmd* pCommand, const PreState& pre, bool leg, bool head, bool bounce = true, bool tb = false); // true: the engine owns the cmd; bounce = the bounce bind may join; tb = tb bind assist knobs
 	extern bool LegSurfHeadWanted; // this cmd's ps / tb engine call searches the head too (hs bind, the old head surf not holding)
 
 	// ---- defined in texturebug\ ----

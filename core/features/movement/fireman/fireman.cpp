@@ -410,7 +410,7 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
     // position. No unbounded replay envelope or stale final proof is reused.
     if(rising&&ladder(root))
     {
-        Action neutral;neutral.pitch=view_pitch(*cmd);neutral.yaw=view_yaw(*cmd);neutral.duck=root.duck>.5f;
+        Action neutral;neutral.pitch=view_pitch(*cmd);neutral.yaw=view_yaw(*cmd);
         pending_action=neutral;pending_root=root;pending_expected=root;pending_encoding_root=root;pending_encoding_buttons=previous_buttons;pending_target=engaged_target;pending_end=End::launch;
         pending_reapplication=true;pending=true;pending_rush=false;
         trace_row.action=neutral;trace_row.target=engaged_target;trace_row.target_valid=true;trace_row.plan_end=End::launch;
@@ -676,7 +676,6 @@ namespace MovementInternal
 		fr::Options o;
 		o.enabled = FiremanVars::Enabled;
 		o.sides_only = FiremanVars::SidesOnly;
-		o.crouch_jump = FiremanVars::CrouchJump;
 		o.approach = FiremanVars::Approach;
 		o.diagnostics = FiremanVars::Diagnostics;
 

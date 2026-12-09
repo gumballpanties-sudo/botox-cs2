@@ -29,6 +29,8 @@ namespace Variables::Misc
 
 	inline bool TextureBug = false;
 	inline Keybind TextureBugKey;
+	inline float TextureBugAssistFov = 30.f; // 0 = off
+	inline int TextureBugAssistTicks = 32;   // 0 = off
 
 	// bounce bind: the leg surf engine's rising path (Interium Leg Bounce / Head Bounce)
 	inline bool Bounce = false;

@@ -32,7 +32,25 @@ namespace LegSurf
 			Result& R;
 			Result Rcopy;
 			int Status = -1;
+			int Cands = 0, Off = 0, Slow = 0, Pool = 0, Tries = 0;
 		};
+
+		// one line per rise beside a wall: where the bounce was lost (no line, gap gate, no candidate, game refused)
+		struct Rise
+		{
+			int Last = 0, Cmds = 0, Wall = 0, Lines = 0, Wide = 0, Windows = 0, Cands = 0, Off = 0, Slow = 0, Pool = 0, Tries = 0, WinAt = -1, KeptAt = -1;
+			float Vz0 = 0.f, Gap0 = NAN, MinGap = FLT_MAX, WinGap = NAN, WinVz = 0.f;
+			bool WinDucked = false;
+		} rise;
+
+		void RiseFlush()
+		{
+			if (rise.Cmds && rise.Wall)
+				MESSAGE_INFO("[bounce] rise over: %d cmds from vz %.1f, gap first %.4f min %.4f, wall %d, line %d (gap over gate %d), searched %d (first at cmd %d, vz %.1f, gap %.4f, ducked %d): cands %d, switched off %d, slower %d, pool %d, game tries %d, kept %s",
+					rise.Cmds, rise.Vz0, rise.Gap0, rise.MinGap == FLT_MAX ? NAN : rise.MinGap, rise.Wall, rise.Lines, rise.Wide, rise.Windows, rise.WinAt, rise.WinVz, rise.WinGap,
+					rise.WinDucked ? 1 : 0, rise.Cands, rise.Off, rise.Slow, rise.Pool, rise.Tries, rise.KeptAt >= 0 ? "yes" : "no");
+			rise = Rise{};
+		}
 
 		Plan Coast()
 		{
@@ -190,12 +208,19 @@ namespace LegSurf
 			b.Limit[1] = budget + budget / 2;
 			Candidates(c.W, p, nullptr, [&](const Cand& k)
 			{
+				c.Cands += !next;
 				const bool head = HeadOrLeg(p, k.R);
 				if (head ? !c.Sw.HeadBounce : !c.Sw.Bounce)
+				{
+					c.Off += !next;
 					return false;
+				}
 				const float spd = p.SlideOk ? k.R.Vx * cs + k.R.Vy * sn : hypotf(k.R.Vx, k.R.Vy);
 				if (ref + -3.f > spd)
+				{
+					c.Slow += !next;
 					return false;
+				}
 				v.push_back({ k.P, k.R, head, spd });
 				return false;
 			}, b, false);
@@ -284,6 +309,11 @@ namespace LegSurf
 				}
 				tried.push_back(e.R);
 			}
+			if (!next)
+			{
+				c.Pool = static_cast<int>(count);
+				c.Tries = tries;
+			}
 			if (check && !pool.empty())
 			{
 				static ULONGLONG last = 0;
@@ -363,12 +393,55 @@ namespace LegSurf
 		}
 		Ctx c{ w, sw, live, P, transition, acqRise, out, out };
 
+		if (rise.Cmds && prim.Tick != rise.Last && prim.Tick != rise.Last + 1)
+			RiseFlush();
+		const bool fresh = !rise.Cmds || prim.Tick != rise.Last;
+		if (fresh)
+		{
+			if (!rise.Cmds)
+				rise.Vz0 = live.P.Velocity.z;
+			++rise.Cmds;
+			rise.Last = prim.Tick;
+			if (acqRise)
+			{
+				++rise.Wall;
+				if (std::isnan(rise.Gap0))
+					rise.Gap0 = P.Gap;
+				rise.MinGap = (std::min)(rise.MinGap, P.Gap);
+				if (P.HasLeg || P.HasHead)
+				{
+					++rise.Lines;
+					rise.Wide += !(GATE_GAP > P.Gap);
+				}
+			}
+		}
+
 		if (acqRise)
 		{
 			P.LegFlag = sw.Bounce && P.HasLeg;
 			P.HeadFlag = sw.HeadBounce && P.HasHead;
 			Result bres;
-			if ((P.LegFlag || P.HeadFlag) && GATE_GAP > P.Gap && Search(c, P, 2000, false, bres))
+			const bool window = (P.LegFlag || P.HeadFlag) && GATE_GAP > P.Gap;
+			const bool found = window && Search(c, P, 2000, false, bres);
+			if (window && fresh)
+			{
+				if (rise.WinAt < 0)
+				{
+					rise.WinAt = rise.Cmds;
+					rise.WinVz = live.P.Velocity.z;
+					rise.WinGap = P.Gap;
+					rise.WinDucked = live.P.Ducked;
+				}
+				++rise.Windows;
+				rise.Cands += c.Cands;
+				rise.Off += c.Off;
+				rise.Slow += c.Slow;
+				rise.Pool += c.Pool;
+				rise.Tries += c.Tries;
+				if (found && rise.KeptAt < 0)
+					rise.KeptAt = rise.Cmds;
+			}
+			if (found)
 			{
 				if (!CommitLazy(c))
 				{

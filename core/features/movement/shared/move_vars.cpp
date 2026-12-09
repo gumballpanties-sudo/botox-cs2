@@ -43,6 +43,8 @@ void MoveVars::Sync( )
 
 	TextureBug = On( g_variables.m_mv_texture_bug );
 	Bind( TextureBugKey, g_variables.m_mv_texture_bug_key );
+	TextureBugAssistFov   = Flt( g_variables.m_mv_texture_bug_assist_fov, 0.f, 90.f );
+	TextureBugAssistTicks = Int( g_variables.m_mv_texture_bug_assist_ticks, 0, 64 );
 
 	Bounce     = On( g_variables.m_mv_bounce );
 	Bind( BounceKey, g_variables.m_mv_bounce_key );
@@ -83,7 +85,6 @@ void MoveVars::Sync( )
 
 	FiremanVars::Enabled     = On( g_variables.m_mv_fireman );
 	FiremanVars::SidesOnly   = On( g_variables.m_mv_fireman_sides_only );
-	FiremanVars::CrouchJump  = On( g_variables.m_mv_fireman_crouch_jump );
 	FiremanVars::Approach    = On( g_variables.m_mv_fireman_approach );
 	FiremanVars::Diagnostics = On( g_variables.m_mv_fireman_diagnostics );
 }

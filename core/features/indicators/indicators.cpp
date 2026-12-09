@@ -339,8 +339,8 @@ namespace
 		int m_tb_off = INT_MAX, m_as_off = INT_MAX, m_ps_off = INT_MAX, m_bounce_off = INT_MAX;
 
 		bool m_ps_now = false, m_tb_now = false, m_as_now = false, m_ladder_now = false;
-		float m_eb_at = -1.f, m_wc_at = -1.f;
-		int m_fired_eb = 0, m_fired_ps = 0, m_fired_jb = 0, m_fired_tb = 0, m_fired_as = 0, m_fired_wc = 0, m_fired_fr = 0;
+		float m_eb_at = -1.f, m_wc_at = -1.f, m_bounce_at = -1.f;
+		int m_fired_eb = 0, m_fired_ps = 0, m_fired_jb = 0, m_fired_tb = 0, m_fired_as = 0, m_fired_wc = 0, m_fired_fr = 0, m_fired_bounce = 0;
 		bool m_eb_plan = false, m_ps_plan = false, m_jb_plan = false, m_hs_plan = false, m_es_plan = false;
 		int m_surf_tick = -1000, m_eb_plan_tick = -1000; /* last cmd hs / ps / tb, eb owned the move */
 		int m_ls_ps_tick = -1000, m_ls_tb_tick = -1000; /* last cmd the leg surf engine owned for the ps / tb bind */
@@ -632,6 +632,8 @@ namespace
 			d.m_ls_hit_seen = ls_hit_cmd;
 		const bool ls_bounce = ls_hit && MovementInternal::LegSurfHitType == 4;
 		if ( fresh( ls_bounce, d.m_bounce_off ) ) {
+			d.m_fired_bounce++;
+			d.m_bounce_at = now;
 			print_detection( detect_bounce, "bounced", pick_prefix( ) );
 			if ( mvfx_due( 6 ) )
 				MESSAGE_INFO( "[mvfx] bounce prev_vz=%.2f xy=%.1f head=%d tick=%d", d.m_prev_vz, speed, MovementInternal::LegSurfLastHead ? 1 : 0, tick );
@@ -862,6 +864,7 @@ void f_indicators::on_paint( )
 	snap.m_success[ label_esurf ] = d.m_tb_now;
 	snap.m_success[ label_air ]   = d.m_as_now;
 	snap.m_success[ label_wc ]    = pulse( d.m_wc_at );
+	snap.m_success[ label_bounce ] = pulse( d.m_bounce_at );
 	snap.m_success[ label_fr ]    = d.m_ladder_now;
 
 	std::fill( std::begin( snap.m_fired ), std::end( snap.m_fired ), -1 );
@@ -875,6 +878,7 @@ void f_indicators::on_paint( )
 	snap.m_fired[ label_air ]  = d.m_fired_as;
 	snap.m_fired[ label_wc ]   = d.m_fired_wc;
 	snap.m_fired[ label_fr ]   = d.m_fired_fr;
+	snap.m_fired[ label_bounce ] = d.m_fired_bounce;
 
 	snap.m_units      = d.m_units;
 	snap.m_units_vert = d.m_units_vert;

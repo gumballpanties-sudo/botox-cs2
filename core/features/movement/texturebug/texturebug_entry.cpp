@@ -411,20 +411,45 @@ namespace MovementInternal
 {
 	uint32_t TextureBugEngineCommand = 0;
 
+	namespace
+	{
+		constexpr float TB_WALL_REACH = 48.f;
+		constexpr int TB_WALL_RAYS = 16;
+
+		// a vertical face beside the body (box starts 16 u over the feet: a bare ledge under the feet is not a wall)
+		bool WallNear(const PreState& pre)
+		{
+			const Vector3D mins(pre.Mins.x, pre.Mins.y, pre.Mins.z + 16.f), maxs = pre.Maxs;
+			const Vector3D& o = pre.Origin;
+			for (int i = 0; i < TB_WALL_RAYS; ++i)
+			{
+				const float a = 6.2831853f * static_cast<float>(i) / TB_WALL_RAYS;
+				CGameTrace tr{};
+				if (!TrickCore::TraceHull("texturebug wall", o, Vector3D(o.x + TB_WALL_REACH * cosf(a), o.y + TB_WALL_REACH * sinf(a), o.z), mins, maxs, tr))
+					continue;
+				if (TrickCore::StartSolid(tr))
+					return true;
+				if (tr.Fraction < 1.f && std::fabs(tr.Normal.z) <= 0.2f)
+					return true;
+			}
+			return false;
+		}
+	}
+
 	void TextureBug(CUserCmd* pCommand, const PreState& pre)
 	{
 		namespace tb = movement::texturebug;
 		TextureBugActive = false;
 
-		// the tb bind = the leg surf engine (leg; bounce / air stuck = own binds, join this call). The old texturebug class steered
-		// every air stuck approach and caught nothing live (12-08 log): no bind runs it any more
-		const bool texture_active = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive();
+		// the tb bind = the leg surf engine (leg; bounce / air stuck = own binds, join this call), only with a wall beside the body
+		// (user 12-09: no edge lock). The old texturebug class caught nothing live (12-08 log): no bind runs it any more
+		const bool texture_active = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive() && WallNear(pre);
 		const bool airstuck_active = AirStuckVars::Enabled && AirStuckVars::Key.IsActive();
 		// hs bind without the tb / air stuck bind: the head surf slot makes this cmd's engine call
 		const bool head_bind = Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive();
 		if (pCommand && LegSurfRanCommand != pCommand->CommandNumber && (texture_active || airstuck_active || !head_bind))
 		{
-			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, (texture_active || airstuck_active) && LegSurfHeadWanted);
+			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, (texture_active || airstuck_active) && LegSurfHeadWanted, true, texture_active);
 			if (TextureBugActive)
 				TextureBugEngineCommand = pCommand->CommandNumber;
 			if (LegSurfHitCommand + 1 == pCommand->CommandNumber && (!LegSurfLastHead || LegSurfHitType == 5))

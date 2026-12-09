@@ -381,7 +381,7 @@ template<class Driver>bool rising_plan(Driver &d,const prediction::State &root,f
     // A rising ground-jump can still report LADDER for a command. Never issue
     // another fresh detach merely to force its type to WALK. Accept neutral
     // only when native simulation proves continued upward airborne movement.
-    Plan p;if(!rollout(d,root,1,[&](const auto &,int){Action a;a.pitch=pitch;a.yaw=yaw;a.duck=root.duck>.5f;return a;},[](const Plan &,int){return true;},p))return false;
+    Plan p;if(!rollout(d,root,1,[&](const auto &,int){Action a;a.pitch=pitch;a.yaw=yaw;return a;},[](const Plan &,int){return true;},p))return false;
     const auto &s=p.states[1];
     if(ground(s)||s.velocity[2]<=20||s.velocity[2]<root.velocity[2]-25||s.origin[2]<=root.origin[2])return false;
     p.end=End::launch;p.score=20000+s.velocity[2];out=p;return true;

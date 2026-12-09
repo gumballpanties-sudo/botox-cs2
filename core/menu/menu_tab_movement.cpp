@@ -7,13 +7,11 @@ void n_menu::impl_t::tab_movement( )
 	case 0: {
 		menu_columns_begin( );
 
-		const auto leg_surf_knobs = [ & ]( const char* id ) {
+		const auto leg_surf_knobs = [ & ]( const char* id, float& fov, int& ticks ) {
 			ImGui::PushID( id );
 			ImGui::Checkbox( "use duck pose", &GET_VARIABLE( g_variables.m_mv_leg_surf_duck_pose, bool ) );
 			ImGui::Checkbox( "acceleration", &GET_VARIABLE( g_variables.m_mv_leg_surf_accel, bool ) );
-			auto& fov = GET_VARIABLE( g_variables.m_mv_leg_surf_assist_fov, float );
 			ImGui::SliderFloat( "assist max fov", &fov, 0.f, 90.f, fov <= 0.f ? "off" : "%.0f deg", ImGuiSliderFlags_AlwaysClamp );
-			auto& ticks = GET_VARIABLE( g_variables.m_mv_leg_surf_assist_ticks, int );
 			ImGui::SliderInt( "assist max ticks", &ticks, 0, 64, ticks <= 0 ? "off" : "%d", ImGuiSliderFlags_AlwaysClamp );
 			ImGui::PopID( );
 		};
@@ -206,7 +204,6 @@ void n_menu::impl_t::tab_movement( )
 						ImGui::Label( "fireman keybind" );
 						ImGui::Keybind( "fireman key", &GET_VARIABLE( g_variables.m_mv_fireman_key, key_bind_t ) );
 						ImGui::Checkbox( "move to ladder##mvfrapproach", &GET_VARIABLE( g_variables.m_mv_fireman_approach, bool ) );
-						ImGui::Checkbox( "crouch jump##mvfrcrouch", &GET_VARIABLE( g_variables.m_mv_fireman_crouch_jump, bool ) );
 						ImGui::Checkbox( "sides only##mvfrsides", &GET_VARIABLE( g_variables.m_mv_fireman_sides_only, bool ) );
 						if ( GET_VARIABLE( g_variables.m_mv_fireman_sides_only, bool ) ) {
 							ImGui::Label( "side keybind" );
@@ -360,7 +357,7 @@ void n_menu::impl_t::tab_movement( )
 					[ & ]( ) {
 						ImGui::Label( "pixel surf keybind" );
 						ImGui::Keybind( "pixel surf key", &GET_VARIABLE( g_variables.m_mv_pixel_surf_key, key_bind_t ) );
-						leg_surf_knobs( "mvpsleg" );
+						leg_surf_knobs( "mvpsleg", GET_VARIABLE( g_variables.m_mv_leg_surf_assist_fov, float ), GET_VARIABLE( g_variables.m_mv_leg_surf_assist_ticks, int ) );
 						ImGui::Combo( "detection sound##pssound", &GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ),
 						              "none\0arena switch\0button\0money\0beep\0custom\0" );
 						if ( GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ) == 5 )
@@ -442,7 +439,7 @@ void n_menu::impl_t::tab_movement( )
 					[ & ]( ) {
 						ImGui::Label( "texture bug keybind" );
 						ImGui::Keybind( "texture bug key", &GET_VARIABLE( g_variables.m_mv_texture_bug_key, key_bind_t ) );
-						leg_surf_knobs( "mvtbleg" );
+						leg_surf_knobs( "mvtbleg", GET_VARIABLE( g_variables.m_mv_texture_bug_assist_fov, float ), GET_VARIABLE( g_variables.m_mv_texture_bug_assist_ticks, int ) );
 						ImGui::Combo( "detection sound##tbsound", &GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ),
 						              "none\0arena switch\0button\0money\0beep\0custom\0" );
 						if ( GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ) == 5 )
@@ -999,8 +996,8 @@ void n_menu::impl_t::tab_movement( )
 
 						/* only lamps of live features; config indices stay e_keybind_indicators */
 						static const std::vector< const char* > key_names = { "edgebug", "edge skip", "pixelsurf", "edgejump", "longjump", "minijump", "jumpbug",
-						                                                      "texturebug", "headsurf", "airstuck", "air strafe", "fast ladder", "fireman", "ladder glide" };
-						static const std::vector< int > key_map = { key_eb, key_es, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_hs, key_as, key_st, key_fl, key_fr, key_lg };
+						                                                      "texturebug", "headsurf", "bounce", "airstuck", "air strafe", "fast ladder", "fireman", "ladder glide" };
+						static const std::vector< int > key_map = { key_eb, key_es, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_hs, key_bounce, key_as, key_st, key_fl, key_fr, key_lg };
 						auto& key_items = GET_VARIABLE( g_variables.m_key_indicators, std::vector< bool > );
 						std::vector< bool > key_shown;
 						for ( const int index : key_map )
@@ -1026,7 +1023,7 @@ void n_menu::impl_t::tab_movement( )
 
 							for ( int i = 0; i < label_max && i < static_cast< int >( labels.size( ) ); i++ ) {
 								if ( i != label_eb && i != label_es && i != label_ps && i != label_ej && i != label_lj && i != label_mj && i != label_jb && i != label_tb &&
-								     i != label_hs && i != label_air && i != label_as && i != label_fl && i != label_fr && i != label_lg )
+								     i != label_hs && i != label_bounce && i != label_air && i != label_as && i != label_fl && i != label_fr && i != label_lg )
 									continue;
 								ImGui::PushID( i );
 								ImGui::SetCursorPosY( ImGui::GetCursorPosY( ) - 7.f - ( i > 0 ? ImGui::GetStyle( ).ItemSpacing.y : 0.f ) );
