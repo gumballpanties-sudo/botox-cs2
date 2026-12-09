@@ -26,7 +26,9 @@ namespace HeadLips
 	{
 		Vector3D A, B;         // the same z
 		Vector3D Dir;          // along it
-		Vector3D Normal;       // out of the wall
+		Vector3D Normal;       // out of the wall, level
+		double Face = 0.0;     // Normal . the edge: where the hull's side meets it (a wall leaning back: only at the edge)
+		float Lean = 0.f;      // how far the face goes back a unit up (0: a wall)
 		float Length = 0.f;
 		int Pieces = 0;
 		std::vector<uint8_t> Standing;
@@ -61,6 +63,10 @@ namespace HeadLips
 	// the wall a trace hit
 	void See(const CGameTrace& hit, const Vector3D& start, const Vector3D& end, const Vector3D& origin);
 
+	// lower edges of faces leaning back this far (normal z; playerclip slope of de_nuke A over the pipes: 0.115) are lips too: the
+	// edge sticks out, the face above goes back
+	constexpr float MAX_LEAN = 0.35f;
+
 	// the lips of the wall with this normal and face (normal . a point of it), the nearest to the top first
 	void Find(float normalX, float normalY, double face, const Vector3D& origin, float top, std::vector<Rail>& rails);
 
@@ -70,6 +76,7 @@ namespace HeadLips
 		float NormalX = 0.f;
 		float NormalY = 0.f;
 		double Face = 0.0;
+		float Lean = 0.f;      // the lip's face goes back this far a unit up: the hull's top passes the edge's line by that much
 	};
 
 	// the walls the hull is next to (a quarter of a unit) with a lip at its top that holds there

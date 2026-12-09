@@ -222,6 +222,7 @@ namespace
 		float NormalX = 0.f;         // its wall, when the probes next to the lip come back with the lip's plane instead
 		float NormalY = 0.f;
 		double Face = 0.0;
+		float Lean = 0.f;
 		int Commands = 0;
 		int Catches = 0;
 		int Misses = 0;
@@ -1937,7 +1938,9 @@ namespace
 		out.Gap = (static_cast<double>(ny) * static_cast<double>(search.Origin.y) + static_cast<double>(nx) * static_cast<double>(search.Origin.x)) - side.Face;
 		// A hair into the face is float error, the hull is at it: from there the next command goes on (runs of 455 and 800 commands ended
 		// "in the face").
-		if (out.Gap < 0.0004 && out.Gap > -0.004)
+		// A face leaning back (de_nuke A playerclip): the hull's top passes the edge's line by its lean times the top over the edge
+		// (a 26-hold chain there ended "in the face" at -0.0067).
+		if (out.Gap < 0.0004 && out.Gap > -0.004 - 0.25 * static_cast<double>(side.Lean))
 		{
 			out.Side.Face -= 0.0004 - out.Gap;
 			out.Gap = 0.0004;
@@ -2094,6 +2097,7 @@ namespace
 			HeadLips::Side side;
 			side.NormalX = Surf.NormalX;
 			side.NormalY = Surf.NormalY;
+			side.Lean = Surf.Lean;
 			side.Face = MeasureRailFace(search, Surf.NormalX, Surf.NormalY);
 
 			// the lip's own plane came back, or nothing: the wall is where it was
@@ -2310,6 +2314,7 @@ namespace
 			Surf.NormalX = nx;
 			Surf.NormalY = ny;
 			Surf.Face = best.Side.Face;
+			Surf.Lean = best.Side.Lean;
 			++Surf.Commands;
 			Surf.LastZ = search.Origin.z;
 			if (pRail)

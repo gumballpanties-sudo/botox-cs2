@@ -1297,11 +1297,10 @@ namespace
 	constexpr float BOOST_FLOOR = 0.006f;
 	constexpr int BOOST_HELD = 4;
 
-	// side != 0 (legit): only a lean and key to that side of the flight (+ = left), as the mouse turns
+	// side != 0 (legit): only a key on that side (+ = left), the mouse's
 	bool Accelerate(Search& search, Rim& edge, const AirModel::Player& start, const Ahead& base, double until, Ahead& out, float& lean, float side = 0.f)
 	{
 		const auto along = [&](const AirModel::Player& player) { return player.Velocity.x * edge.AlongX + player.Velocity.y * edge.AlongY; };
-		const bool intoLeft = search.NormalX * start.Velocity.y - search.NormalY * start.Velocity.x > 0.f;
 		const float baseGap = GapTo(search, edge, base.After.Origin);
 		const int needed = BOOST_HELD;
 		// speed boost: gain >= 0.1 u/s, gap drift <= 0.015 from this cmd's plain hold
@@ -1310,9 +1309,6 @@ namespace
 
 		for (float push : { 12.f, -12.f, 6.f, -6.f, 24.f, -24.f, 3.f, -3.f })
 		{
-			// push > 0 = into the wall
-			if (side != 0.f && ((push > 0.f) == intoLeft ? 1.f : -1.f) != side)
-				continue;
 			for (int k : { 8, 4, 12, 2, 6, 10, 14 })
 			{
 				if (ElapsedMs(search) >= until)
@@ -1579,12 +1575,13 @@ namespace
 	}
 
 	// one shape in the model from the command's start: false when it lands, leaves the edge or does not hold `needed` after it
-	bool RunShape(Search& search, Rim& edge, const AirModel::Player& start, const Ahead& base, int index, int needed, float baseGap, Ahead& out, StrafePhases& phases)
+	// side != 0 (legit): the key is the mouse's side (same push: the yaw turns with it); a split shape keeps the hold's key, so only on that side
+	bool RunShape(Search& search, Rim& edge, const AirModel::Player& start, const Ahead& base, int index, int needed, float baseGap, Ahead& out, StrafePhases& phases, float side = 0.f)
 	{
 		const Shape& shape = SHAPES[index];
 		// a whole key: SameLive publishes the plan as it is
-		const float left = shape.Split == 0 ? 1.f : base.First.Left > 0.f ? 1.f : base.First.Left < 0.f ? -1.f : 0.f;
-		if (left == 0.f)
+		const float left = shape.Split == 0 ? (side != 0.f ? side : 1.f) : base.First.Left > 0.f ? 1.f : base.First.Left < 0.f ? -1.f : 0.f;
+		if (left == 0.f || left * side < 0.f)
 			return false;
 
 		const float bearing = left > 0.f ? 90.f : -90.f;
@@ -1671,7 +1668,7 @@ namespace
 	}
 
 	// the shape with the most speed along over the plain hold: the last one while it gains, else all of them as time allows
-	bool Zigzag(Search& search, Rim& edge, const AirModel::Player& start, const Ahead& base, double until, Ahead& out, StrafePhases& phases, int& shape)
+	bool Zigzag(Search& search, Rim& edge, const AirModel::Player& start, const Ahead& base, double until, Ahead& out, StrafePhases& phases, int& shape, float side = 0.f)
 	{
 		const auto along = [&](const AirModel::Player& player) { return player.Velocity.x * edge.AlongX + player.Velocity.y * edge.AlongY; };
 		const float baseGap = GapTo(search, edge, base.After.Origin);
@@ -1683,7 +1680,7 @@ namespace
 			{
 				Ahead ahead;
 				StrafePhases tape;
-				if (!RunShape(search, edge, start, base, index, needed, baseGap, ahead, tape) || along(ahead.After) <= fastest)
+				if (!RunShape(search, edge, start, base, index, needed, baseGap, ahead, tape, side) || along(ahead.After) <= fastest)
 					return;
 				fastest = along(ahead.After);
 				out = ahead;
@@ -1929,25 +1926,28 @@ namespace
 			}
 
 			// "acceleration" menu knob: a faster cut that still holds, else the plain hold.
-			// legit: only while the mouse turns, the lean and key to its side; no zigzag (it flips sides inside the tick)
+			// legit: only while the mouse turns, the key on its side (12-09: zigzag off = +0.7 u/s in 188 cmds live, it is the gain)
 			const bool legit = LegSurfVars::AccelLegit;
-			const float side = search.Turn > 0.01f ? 1.f : search.Turn < -0.01f ? -1.f : 0.f;
+			const float side = !legit ? 0.f : search.Turn > 0.01f ? 1.f : search.Turn < -0.01f ? -1.f : 0.f;
+			if (LegSurfVars::Accel && legit && side == 0.f && best.Held >= 4 && Every(AccelLog, 1000))
+				MESSAGE_INFO("[ps] boost: legit, mouse still (turn %.3f deg)", search.Turn);
 			if (LegSurfVars::Accel && best.Held >= 4 && (!legit || side != 0.f))
 			{
 				Ahead fast;
 				float lean = 0.f;
 				const auto speedAlong = [&](const AirModel::Player& player) { return player.Velocity.x * edge.AlongX + player.Velocity.y * edge.AlongY; };
+				const char* legitWhy = side > 0.f ? ", legit left" : side < 0.f ? ", legit right" : "";
 
 				// zigzag first, the single cut below when no shape is taken
 				StrafePhases phases;
 				int shape = -1;
-				if (!legit && Zigzag(search, edge, start, best, ElapsedMs(search) + ZIG_MS, fast, phases, shape))
+				if (Zigzag(search, edge, start, best, ElapsedMs(search) + ZIG_MS, fast, phases, shape, side))
 				{
 					const float gain = speedAlong(fast.After) - speedAlong(best.After);
 					const bool live = SameLive(search, fast.First, fast.After, 0.f, &phases);
 					if (Every(AccelLog, 250))
-						MESSAGE_INFO("[ps] boost: zigzag shape %d (%d phases from %d/8): %+.3f u/s along (%.1f), %d held ahead, gap %.4f -> %.4f: %s", shape, phases.Count, SHAPES[shape].Split, gain,
-							speedAlong(fast.After), fast.Held, GapTo(search, edge, start.Origin), fast.Gap, live ? "taken" : "the game's movement ends elsewhere");
+						MESSAGE_INFO("[ps] boost: zigzag shape %d (%d phases from %d/8): %+.3f u/s along (%.1f), %d held ahead, gap %.4f -> %.4f%s: %s", shape, phases.Count, SHAPES[shape].Split, gain,
+							speedAlong(fast.After), fast.Held, GapTo(search, edge, start.Origin), fast.Gap, legitWhy, live ? "taken" : "the game's movement ends elsewhere");
 					if (live)
 					{
 						LastShape = shape;
@@ -1960,13 +1960,12 @@ namespace
 				}
 				LastShape = -1;
 
-				if (Accelerate(search, edge, start, best, ElapsedMs(search) + ACCEL_MS, fast, lean, legit ? side : 0.f))
+				if (Accelerate(search, edge, start, best, ElapsedMs(search) + ACCEL_MS, fast, lean, side))
 				{
 					const bool live = SameLive(search, fast.First, fast.After, fast.Cut);
 					if (Every(AccelLog, 250))
 						MESSAGE_INFO("[ps] boost: %+.3f u/s along (%.1f), cut %d/64, lean %.0f, %d held ahead%s: %s", speedAlong(fast.After) - speedAlong(best.After),
-							speedAlong(fast.After), static_cast<int>(fast.Cut * 64.f + 0.5f), lean, fast.Held, legit ? (side > 0.f ? ", legit left" : ", legit right") : "",
-							live ? "taken" : "the game's movement ends elsewhere");
+							speedAlong(fast.After), static_cast<int>(fast.Cut * 64.f + 0.5f), lean, fast.Held, legitWhy, live ? "taken" : "the game's movement ends elsewhere");
 					if (live)
 					{
 						++State.Boosts;

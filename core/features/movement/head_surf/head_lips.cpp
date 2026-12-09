@@ -37,8 +37,10 @@ namespace
 	struct Wall
 	{
 		uintptr_t Mesh = 0;
-		Vector3D Normal;
+		Vector3D Normal;                        // level
 		double Face = 0.0;
+		Vector3D Normal3;                       // the face's own (a wall: Normal; leaning back: z up to MAX_LEAN)
+		double Plane = 0.0;                     // Normal3 . a point of it (a wall: Face)
 		Vector3D Centre;                        // where it was read from
 		ULONGLONG Seen = 0;
 		std::vector<Lip> Lips;
@@ -104,12 +106,24 @@ namespace
 			return;
 
 		normal = Vector3D(normal.x / size, normal.y / size, normal.z / size);
-		if (Dot(normal, wall.Normal) < 0.999f)
-			return;
 
-		for (int i = 0; i < 3; ++i)
-			if (std::fabs(static_cast<double>(wall.Normal.x) * corners[i].x + static_cast<double>(wall.Normal.y) * corners[i].y - wall.Face) > 0.05)
+		// A level wall plane through the lower edge of a face leaning back: what the hull's contact gives at that edge (the trace
+		// meets the edge, not the face). A fall from a ledge reaches the lip before the scan turns to the face (de_nuke A clip).
+		float edgeLean = 0.f;
+		if (Dot(normal, wall.Normal3) < 0.999f)
+		{
+			const float flat = std::hypot(normal.x, normal.y);
+			if (wall.Normal3.z != 0.f || !(normal.z > 0.01f && normal.z <= MAX_LEAN) || normal.x * wall.Normal.x + normal.y * wall.Normal.y < 0.999f * flat)
 				return;
+			edgeLean = normal.z / flat;
+		}
+		else
+		{
+			for (int i = 0; i < 3; ++i)
+				if (std::fabs(static_cast<double>(wall.Normal3.x) * corners[i].x + static_cast<double>(wall.Normal3.y) * corners[i].y +
+					static_cast<double>(wall.Normal3.z) * corners[i].z - wall.Plane) > 0.05)
+					return;
+		}
 
 		for (int i = 0; i < 3 && wall.Lips.size() < MAX_LIPS; ++i)
 		{
@@ -117,6 +131,9 @@ namespace
 			const Vector3D& b = corners[(i + 1) % 3];
 			const Vector3D& third = corners[(i + 2) % 3];
 			if (std::fabs(a.z - b.z) > 0.02f || !(third.z > a.z + 0.05f))
+				continue;
+			if (edgeLean > 0.f && (std::fabs(static_cast<double>(wall.Normal.x) * a.x + static_cast<double>(wall.Normal.y) * a.y - wall.Face) > 0.05 ||
+				std::fabs(static_cast<double>(wall.Normal.x) * b.x + static_cast<double>(wall.Normal.y) * b.y - wall.Face) > 0.05))
 				continue;
 
 			Vector3D dir = Sub(b, a);
@@ -130,6 +147,8 @@ namespace
 			lip.B = b;
 			lip.Dir = Vector3D(dir.x / length, dir.y / length, 0.f);
 			lip.Normal = wall.Normal;
+			lip.Face = wall.Normal3.z == 0.f && edgeLean == 0.f ? wall.Face : static_cast<double>(wall.Normal.x) * a.x + static_cast<double>(wall.Normal.y) * a.y;
+			lip.Lean = edgeLean > 0.f ? edgeLean : wall.Normal3.z / std::hypot(wall.Normal3.x, wall.Normal3.y);
 			lip.Length = length;
 			lip.Pieces = std::clamp(static_cast<int>(std::ceil(length / PIECE)), 1, 512);
 			lip.Standing.assign(lip.Pieces, Untested);
@@ -251,13 +270,15 @@ namespace
 				const mg::Vec3 &a = g.vertices[triangle.a], &b = g.vertices[triangle.b], &c = g.vertices[triangle.c];
 				Vector3D corners[3] = { Vector3D(a.x, a.y, a.z), Vector3D(b.x, b.y, b.z), Vector3D(c.x, c.y, c.z) };
 				head_hulls::Face face;
-				if (!head_hulls::Vertical(corners[0], corners[1], corners[2], hull.CentreX, hull.CentreY, face))
+				if (!head_hulls::Vertical(corners[0], corners[1], corners[2], hull.CentreX, hull.CentreY, face, MAX_LEAN))
 					continue;
 
 				Wall piece;
 				piece.Mesh = HULLS;
 				piece.Normal = Vector3D(face.NormalX, face.NormalY, 0.f);
 				piece.Face = face.Plane;
+				piece.Normal3 = Vector3D(face.Normal[0], face.Normal[1], face.Normal[2]);
+				piece.Plane = face.Plane3;
 				piece.Centre = origin;
 				piece.Seen = now;
 				AddLips(piece, corners);
@@ -265,7 +286,8 @@ namespace
 					continue;
 
 				// one wall a plane (faces 0.1 apart may land in two: both are found)
-				const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(std::lround(face.Plane * 10.0))) << 32) |
+				const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(std::lround(face.Plane3 * 10.0))) << 32) |
+					(static_cast<uint64_t>(std::lround(face.Normal[2] * 1000.f)) << 30) ^
 					(static_cast<uint64_t>(std::lround(face.NormalX * 10000.f) + 20000) << 16) | static_cast<uint64_t>(std::lround(face.NormalY * 10000.f) + 20000);
 				const auto [it, fresh] = planes.try_emplace(key, found.size());
 				if (fresh)
@@ -614,7 +636,7 @@ namespace
 	// a wall that was hit: known already, or read now
 	void Note(const CGameTrace& hit, const Vector3D& start, const Vector3D& end, float half, const Vector3D& origin)
 	{
-		if (!ValidHit(hit) || hit.Fraction <= 0.f || std::fabs(hit.Normal.z) > 0.01f)
+		if (!ValidHit(hit) || hit.Fraction <= 0.f || hit.Normal.z < -0.01f || hit.Normal.z > MAX_LEAN)
 			return;
 
 		const uintptr_t mesh = MeshOf(hit);
@@ -637,9 +659,21 @@ namespace
 		const double face = static_cast<double>(nx) * x + static_cast<double>(ny) * y - reach;
 		const ULONGLONG now = GetTickCount64();
 
+		// leaning back: the plane from the box's corner nearest to it (the low front one), 1/32 off
+		Vector3D normal3(nx, ny, 0.f);
+		double plane = face;
+		if (std::fabs(hit.Normal.z) > 0.01f)
+		{
+			const float size = Length(hit.Normal);
+			normal3 = Vector3D(hit.Normal.x / size, hit.Normal.y / size, hit.Normal.z / size);
+			const double z = static_cast<double>(start.z) + (static_cast<double>(end.z) - start.z) * hit.Fraction;
+			plane = static_cast<double>(normal3.x) * x + static_cast<double>(normal3.y) * y + static_cast<double>(normal3.z) * z - 0.03125 -
+				static_cast<double>(std::fabs(normal3.x) + std::fabs(normal3.y) + std::fabs(normal3.z)) * half;
+		}
+
 		for (Wall& wall : Walls)
 		{
-			if (wall.Mesh != mesh || wall.Normal.x * nx + wall.Normal.y * ny < 0.9999f || std::fabs(wall.Face - face) > 0.1)
+			if (wall.Mesh != mesh || Dot(wall.Normal3, normal3) < 0.9999f || std::fabs(wall.Plane - plane) > 0.1)
 				continue;
 
 			wall.Seen = now;
@@ -665,6 +699,8 @@ namespace
 		wall.Mesh = mesh;
 		wall.Normal = Vector3D(nx, ny, 0.f);
 		wall.Face = face;
+		wall.Normal3 = normal3;
+		wall.Plane = plane;
 		wall.Centre = origin;
 		wall.Seen = now;
 
@@ -788,11 +824,19 @@ namespace HeadLips
 
 		for (const Wall& wall : Walls)
 		{
-			if (wall.Normal.x * normalX + wall.Normal.y * normalY < 0.9995f || std::fabs(wall.Face - face) > 0.1)
+			if (wall.Normal.x * normalX + wall.Normal.y * normalY < 0.9995f)
 				continue;
 
 			for (const Lip& lip : wall.Lips)
 			{
+				if (std::fabs(lip.Face - face) > 0.1)
+					continue;
+
+				// a leaning face's lip is in its own wall and in the level one of the contact at its edge
+				if (lip.Lean > 0.f && std::any_of(rails.begin(), rails.end(), [&](const Rail& other)
+					{ return other.pLip->Lean > 0.f && Length(Sub(other.pLip->A, lip.A)) < 0.01f && Length(Sub(other.pLip->B, lip.B)) < 0.01f; }))
+					continue;
+
 				Rail rail;
 				rail.pLip = &lip;
 				rail.Inside = static_cast<double>(origin.z) + top - lip.A.z;
@@ -821,12 +865,13 @@ namespace HeadLips
 		for (const Wall& wall : Walls)
 		{
 			const double support = (std::fabs(static_cast<double>(wall.Normal.x)) + std::fabs(static_cast<double>(wall.Normal.y))) * HALF_WIDTH;
-			const double gap = static_cast<double>(wall.Normal.x) * origin.x + static_cast<double>(wall.Normal.y) * origin.y - wall.Face - support;
-			if (gap < 0.0003 || gap > 0.25)
-				continue;
-
+			const double level = static_cast<double>(wall.Normal.x) * origin.x + static_cast<double>(wall.Normal.y) * origin.y;
 			for (const Lip& lip : wall.Lips)
 			{
+				const double gap = level - lip.Face - support;
+				if (gap < 0.0003 || gap > 0.25)
+					continue;
+
 				const double inside = static_cast<double>(origin.z) + top - lip.A.z;
 				if (inside < -0.03 || inside > 6.0)
 					continue;
@@ -842,7 +887,8 @@ namespace HeadLips
 				Side side;
 				side.NormalX = wall.Normal.x;
 				side.NormalY = wall.Normal.y;
-				side.Face = wall.Face + support;
+				side.Face = lip.Face + support;
+				side.Lean = lip.Lean;
 				sides.push_back(side);
 				break;
 			}
@@ -858,13 +904,11 @@ namespace HeadLips
 		for (const Wall& wall : Walls)
 		{
 			const double support = (std::fabs(static_cast<double>(wall.Normal.x)) + std::fabs(static_cast<double>(wall.Normal.y))) * HALF_WIDTH;
-			const double gap = static_cast<double>(wall.Normal.x) * origin.x + static_cast<double>(wall.Normal.y) * origin.y - wall.Face - support;
-			if (gap < -0.02 || gap > COMING_REACH)
-				continue;
-
+			const double level = static_cast<double>(wall.Normal.x) * origin.x + static_cast<double>(wall.Normal.y) * origin.y;
 			for (const Lip& lip : wall.Lips)
 			{
-				if (!lip.Any(ducked))
+				const double gap = level - lip.Face - support;
+				if (gap < -0.02 || gap > COMING_REACH || !lip.Any(ducked))
 					continue;
 
 				double inside = static_cast<double>(origin.z) + top - lip.A.z;
@@ -910,7 +954,8 @@ namespace HeadLips
 							best = cost;
 							side.NormalX = wall.Normal.x;
 							side.NormalY = wall.Normal.y;
-							side.Face = wall.Face + support;
+							side.Face = lip.Face + support;
+							side.Lean = lip.Lean;
 						}
 					}
 					break;
