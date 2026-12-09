@@ -144,6 +144,10 @@ namespace
 		Vector3D Mins, Maxs;
 		float Standable = 0.7f;
 		float Reach = 0.f;  // rising: how far over the feet the apex goes (ledges up to there are found)
+		bool NoLock = false;    // NextFace: a fresh search, not the locked ledge
+		float SkipX = 0.f;      // NextFace: the face that ended, not taken again
+		float SkipY = 0.f;
+		Vector3D SkipPoint;
 
 		// the traces
 		int Used = 0;
@@ -329,6 +333,10 @@ namespace
 
 			const float support = (std::fabs(nx) + std::fabs(ny)) * 0.125f;
 			const Vector3D point(start.x + (end.x - start.x) * trace.Fraction - support * nx, start.y + (end.y - start.y) * trace.Fraction - support * ny, ledgeZ);
+			// NextFace: the plane that ended (a joint a degree off is another plane, taken)
+			if ((search.SkipX != 0.f || search.SkipY != 0.f) && nx * search.SkipX + ny * search.SkipY > 0.99998f &&
+				std::fabs((point.x - search.SkipPoint.x) * nx + (point.y - search.SkipPoint.y) * ny) < 0.1f)
+				break;
 			const float gap = search.GapOf(search.Origin, nx, ny, point);
 			if (std::fabs(gap) <= 8.f)
 			{
@@ -365,7 +373,7 @@ namespace
 		}
 
 		// the one it is at
-		if (State.Locked && search.Reach <= 0.f)
+		if (State.Locked && search.Reach <= 0.f && !search.NoLock)
 		{
 			const float gap = search.GapOf(search.Origin, State.NormalX, State.NormalY, State.Point);
 			const float ledgeZ = StateLedgeAt(search.Origin);
@@ -2124,6 +2132,47 @@ namespace
 		return true;
 	}
 
+	// The face the ledge was found by is not under the hull's near corner any more (a wall turning away at a joint, a polygon ledge): the
+	// lock kept it, its plane stays near, Measure failed every cmd and the hull drifted onto the top. The next face of the same ledge.
+	void NextFace(Search& search)
+	{
+		Rim probe;
+		if (!search.Found || Measure(search, probe))
+			return;
+		const float oldX = search.NormalX, oldY = search.NormalY, oldZ = search.LedgeZ, oldGap = search.Gap, oldScore = search.Score, oldGx = search.GradX, oldGy = search.GradY;
+		const Vector3D oldPoint = search.Point;
+		search.Found = false;
+		search.Score = 10000.f;
+		search.NoLock = true;
+		search.SkipX = oldX;
+		search.SkipY = oldY;
+		search.SkipPoint = oldPoint;
+		search.GradX = search.GradY = 0.f;
+		FindLedge(search);
+		search.NoLock = false;
+		search.SkipX = search.SkipY = 0.f;
+		if (search.Found && search.NormalX * oldX + search.NormalY * oldY >= 0.7f && std::fabs(search.LedgeZ - oldZ) <= 2.f)
+		{
+			FollowTurn(search);
+			if (Measure(search, probe))
+			{
+				static ULONGLONG nextLog = 0;
+				if (Every(nextLog, 250))
+					MESSAGE_INFO("[ps] the face ends under the hull: next face %.1f degrees off (gap %.4f -> %.4f)", std::acos((std::min)(search.NormalX * oldX + search.NormalY * oldY, 1.f)) * 57.295776f, oldGap, search.Gap);
+				return;
+			}
+		}
+		search.Found = true;
+		search.Score = oldScore;
+		search.NormalX = oldX;
+		search.NormalY = oldY;
+		search.LedgeZ = oldZ;
+		search.Gap = oldGap;
+		search.GradX = oldGx;
+		search.GradY = oldGy;
+		search.Point = oldPoint;
+	}
+
 	float AsinDegrees(float part)
 	{
 		return std::asin(part) * 57.295776f + 0.25f;
@@ -2143,6 +2192,7 @@ namespace MovementInternal
 {
 	bool ClassicBindHeld();
 	extern uint32_t TextureBugEngineCommand; // texturebug_entry.cpp: last cmd the tb slot's engine owned
+	uint32_t ClassicHeldCommand = 0; // indicators: last cmd this ride sat on the edge
 	bool SurfLetGo(uint32_t command, const PreState& pre); // pixelsurf.cpp
 	bool SurfPinned(uint32_t command);
 
@@ -2225,6 +2275,7 @@ namespace MovementInternal
 			return Reset("no ledge");
 		}
 		FollowTurn(search);
+		NextFace(search);
 		// (up a ramp being ridden the rise is the slope's: its gradient is only there on the locked one)
 		const bool rising = SlopeVz(search.GradX, search.GradY, search.Velocity) > 0.f;
 
@@ -2369,6 +2420,7 @@ namespace MovementInternal
 		}
 
 		++State.Held;
+		ClassicHeldCommand = pCommand->CommandNumber;
 		State.HeldSpeed = speed;
 		State.HeldZ = search.Origin.z;
 		if (!State.HitLogged)

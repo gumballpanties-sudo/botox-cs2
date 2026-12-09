@@ -236,6 +236,9 @@ namespace LegSurf
 					budget -= used;
 					got = (std::max)(pre, 0.0);
 				}
+				// deviation: a held tick (no fall, in the band) has no leg line, Commit keeps it: count it as a hold, not a dead tick
+				else if (ok && look.Leg && k.SlideOk && (k.MeshPlane || k.GroundFound) && k.Dz == 0.f && k.Gap >= 0.f && k.GapAt(k.Pred.x, k.Pred.y) < BAND)
+					got = 1.0;
 
 				if (got >= 1.0 || (got > 0.0 && !partial))
 				{
@@ -675,6 +678,108 @@ namespace LegSurf
 		++out.Work;
 		if (!Acquire(w, p))
 			return fail("as: no wall");
+
+		// deviation: the lip tick's stop dead sees half the accel, so a hang there brakes < ~23 u/s only (live arrivals 30-70).
+		// Falling beside a wall whose top is under the feet: brake flat speed to 0 now, the player's own push keeps it flush, HangFamily
+		// hangs it at the lip. Lab 12-09 vs before: air 9.7 -> 33.9 %, airslow 34.3 -> 61.9, airend 4 -> 39, airjump 54.2 -> 87.9, airhead 46.1 -> 48.0
+		const auto preBrake = [&](const char* why) -> bool
+			{
+				if (p.Rising)
+					return fail(why);
+				if (!p.Hit || !(p.Gap < MESH_GATE))
+					return fail("as: gap / no line, brake: not flush");
+				if (p.Speed2D < 1.f)
+					return fail("as: gap / no line, brake: already slow");
+				constexpr float LIP_RANGE = 64.f;
+				const float feet = live.P.Origin.z, h = live.P.Ducked ? 54.f : 72.f;
+				CGameTrace tr{};
+				const char* lipWhy = "as: gap / no line, brake: wall above the feet";
+				// wall above the lip set back under 1/32 (live 12-09 flush at the apex): the 1/32 shift starts solid, retry at 1/256
+				for (const float k : { p.Gap + 0.03125f, p.Gap + 0.00390625f })
+				{
+					const Vector3D from(live.P.Origin.x - k * p.Nx, live.P.Origin.y - k * p.Ny, feet);
+					tr = CGameTrace{};
+					if (!TraceHull(w, from, Vector3D(from.x, from.y, feet - LIP_RANGE), Vector3D(-16.f, -16.f, 0.f), Vector3D(16.f, 16.f, h), tr))
+					{
+						lipWhy = "as: gap / no line, brake: trace refused";
+						break;
+					}
+					if (TrickCore::StartSolid(tr))
+						continue;
+					lipWhy = !(tr.Fraction < 1.f) ? "as: gap / no line, brake: no top within 64" : tr.Normal.z < 0.7f ? "as: gap / no line, brake: top too steep" : nullptr;
+					break;
+				}
+				if (lipWhy)
+					return fail(lipWhy);
+				const float lipZ = feet - tr.Fraction * LIP_RANGE;
+
+				// flat speed to 0: a k/64 press against it (whole tick past AccelTick), the slowest end wins. Owning the slow ticks after
+				// (a coast or a small into-wall target) lost the hang in the lab (airjump 87.9 -> 4.2 %)
+				const double da = -p.VAlong, di = -p.VInto;
+				const double need = std::hypot(da, di);
+				const float yaw = Norm180(static_cast<float>(std::atan2(di, da) * 57.29577951308232 * static_cast<double>(p.Side) + static_cast<double>(p.SlideYaw)));
+				Plan best;
+				TickRec bestRec;
+				float bestErr = FLT_MAX;
+				const auto tryPlan = [&](const Plan& q)
+					{
+						TickRec rec;
+						Run(w, p, q, &rec);
+						++out.Work;
+						if (!rec.Ok || rec.Ended)
+							return;
+						const float err = hypotf(rec.Vx, rec.Vy);
+						if (err < bestErr)
+						{
+							bestErr = err;
+							best = q;
+							bestRec = rec;
+						}
+					};
+				const int k0 = p.AccelTick > 0.f ? static_cast<int>(std::lround(need / (p.AccelTick / 64.0))) : 0;
+				if (k0 >= 64)
+				{
+					Plan q;
+					q.Fwd0 = true;
+					q.Yaw0 = q.Yaw1 = yaw;
+					tryPlan(q);
+				}
+				else
+					for (const int n : { k0 - 1, k0, k0 + 1 })
+						if (1 <= n && n <= 63)
+						{
+							Plan q;
+							q.Type = 2;
+							q.N = n;
+							q.Fwd0 = true;
+							q.Fwd1 = false;
+							q.Yaw0 = q.Yaw1 = yaw;
+							tryPlan(q);
+						}
+				if (bestErr == FLT_MAX)
+					return fail("as: gap / no line, brake: no plan stays in the air");
+
+				const int work = out.Work;
+				out = Result{};
+				out.Type = Kind::AirStuck;
+				out.P = best;
+				out.Pred = bestRec;
+				out.Duck = prim.P.Ducked;
+				out.LineValid = true;
+				out.Nx = p.Nx;
+				out.Ny = p.Ny;
+				out.Gap = p.Gap;
+				out.Parked = false;
+				out.Work = work;
+				out.Why = st.Why = "as: brake to the lip";
+				st.HasLeg = true;
+				st.FeetZ = feet;
+				st.LegZ = lipZ;
+				st.Gap = p.Gap;
+				Seed.Valid = false;
+				AsPrev = false;
+				return true;
+			};
 		bool go;
 		if (p.Rising)
 		{
@@ -694,7 +799,7 @@ namespace LegSurf
 		st.LegZ = p.LegZ;
 		st.HeadZ = p.HeadZ;
 		if (!go)
-			return fail("as: gap / no line");
+			return preBrake("as: gap / no line");
 
 		const Plan* prev = AsPrev && Seed.Valid && Seed.Tick + 1 == p.Tick ? &Seed.P : nullptr;
 		st.Prev = prev != nullptr;

@@ -10,11 +10,6 @@
 #include <string>
 #include <vector>
 
-namespace movement::texturebug
-{
-	void NotifyHit(const char* message);
-}
-
 namespace MovementInternal
 {
 	bool LegSurfActive = false;
@@ -152,7 +147,8 @@ namespace LegSurf
 
 		void HangAdd(const Result& r, const Body& body, const After& a, double ms)
 		{
-			if (!hang.On && r.Type != Kind::AirStuck)
+			const bool parked = r.Type == Kind::AirStuck && r.Parked;
+			if (!hang.On && !parked)
 				return;
 			const float speed = hypotf(a.Velocity.x, a.Velocity.y);
 			if (!hang.On)
@@ -166,15 +162,13 @@ namespace LegSurf
 			}
 			const bool commit = r.Type == Kind::Surf && std::strcmp(r.Why, "commit") == 0;
 			++hang.Cmds;
-			hang.Hangs += r.Type == Kind::AirStuck;
+			hang.Hangs += parked;
 			hang.Commits += commit;
 			hang.Surfs += r.Type == Kind::Surf && !commit;
 			hang.Held += a.Origin.z == body.P.Origin.z;
 			hang.Stopped += speed < 1.f;
 			hang.Z1 = a.Origin.z;
 			hang.S1 = speed;
-			if (speed < 1.f && hang.Stopped == 3 && AirStuckVars::HitNotification)
-				movement::texturebug::NotifyHit("AirStuck holding");
 			if (TrickCore::Every(hang.Log, 1000))
 				MESSAGE_INFO("[airstuck] engine hang: cmd %d, held z %d, stopped %d (live 2D < 1), live 2D %.3f, z %.4f, kept by type 5 %d / commit %d / surf %d, %.2f ms", hang.Cmds,
 					hang.Held, hang.Stopped, speed, a.Origin.z, hang.Hangs, hang.Commits, hang.Surfs, ms);
@@ -186,8 +180,8 @@ namespace LegSurf
 			bool On = false;
 			uint32_t Last = 0;
 			int Cmds = 0, Picks = 0, Kept = 0, Refused = 0, Count = 0;
-			const char* Reason[6] = {};
-			int Times[6] = {};
+			const char* Reason[10] = {};
+			int Times[10] = {};
 			const char* Refusal = "";
 			float PrevVz = 0.f;
 			int ApexAt = -1, NearAt = -1;
@@ -230,7 +224,7 @@ namespace LegSurf
 				++k;
 			if (k < j.Count)
 				++j.Times[k];
-			else if (j.Count < 6)
+			else if (j.Count < 10)
 			{
 				j.Reason[j.Count] = why;
 				j.Times[j.Count++] = 1;
@@ -742,7 +736,7 @@ namespace MovementInternal
 			asWhy = AirStuckPath(pCommand, w, body, eff, inDuck, asUntil, r);
 			// the allowance is the cmd's: spent on the hang search -> no surf / bounce / assist search after it
 			asLate = r.Type != Kind::AirStuck && AirModel::Clock() >= asUntil;
-			AsJumpAdd(command, body, asWhy ? asWhy : "type 5");
+			AsJumpAdd(command, body, asWhy ? asWhy : (r.Parked ? "type 5" : r.Why));
 			const double asMs = asClock.Ms();
 			const AirStuckStats& s = LastAirStuck;
 			static ULONGLONG searchLog = 0, timeLog = 0;
@@ -927,7 +921,8 @@ namespace MovementInternal
 		owns = LegSurfActive = true;
 		Last.Valid = true;
 		Last.Command = command;
-		Last.Type = r.Type;
+		// the pre-lip brake is no hit (indicators / detections read LegSurfHitType)
+		Last.Type = r.Type == Kind::AirStuck && !r.Parked ? Kind::None : r.Type;
 		Last.Head = r.Head;
 		Last.P = plan;
 		Last.Forward = body.FwdNow;

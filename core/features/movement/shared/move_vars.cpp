@@ -79,7 +79,6 @@ void MoveVars::Sync( )
 	AirStuckVars::Enabled         = On( g_variables.m_mv_air_stuck );
 	Bind( AirStuckVars::Key, g_variables.m_mv_air_stuck_key );
 	AirStuckVars::Silent          = On( g_variables.m_mv_air_stuck_silent );
-	AirStuckVars::HitNotification = On( g_variables.m_mv_air_stuck_hit_notification );
 	AirStuckVars::SearchMs        = Flt( g_variables.m_mv_air_stuck_search_ms, 0.5f, 50.f );
 
 	FiremanVars::Enabled     = On( g_variables.m_mv_fireman );

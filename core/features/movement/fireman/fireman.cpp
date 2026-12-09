@@ -25,6 +25,7 @@ bool begin(const Options &,bool key_active,bool side_key_active,unsigned actor,u
 bool run(CUserCmd *,void *pawn,void *movement,CCSPlayerController *,unsigned sequence,const Options &);
 bool finish(CUserCmd *);
 void yield(const char *owner=nullptr);
+bool claims();
 void reset();
 }
 namespace movement::fireman
@@ -44,7 +45,7 @@ struct Decision
 {
     bool valid{};unsigned sequence{};prediction::State root{},expected{};
     Action action{};Target target{};End end=End::none;
-    std::uint64_t previous_buttons{};
+    std::uint64_t previous_buttons{};bool rush{};
     // Render-time reprediction may be between the original start and endpoint.
     // Never extend this envelope on reapplication or across commands.
     bool compatible(const prediction::State &s,unsigned command,Vec half,Vec original_half)const
@@ -68,7 +69,7 @@ inline bool safe_reapplication(const Decision &d,const prediction::State &before
     if(!ground(before)&&before.velocity[2]>20&&d.end==End::launch)return rising_step(before,after);
     // The original full forecast already reserved root..root+1 reprediction.
     // A compatible later callback may consume that reserve, not require it twice.
-    if(d.end==End::catching&&d.action.jump==1&&floor_exit(d.target,half)&&ladder(after)&&
+    if(d.end==End::catching&&!d.rush&&d.action.jump==1&&floor_exit(d.target,half)&&ladder(after)&&
         !fastfall_catch(after,d.target,half,(std::min)(before.velocity[2],d.root.velocity[2]),0))return false;
     if(ladder(before))
     {
@@ -89,6 +90,8 @@ using Clock=std::chrono::steady_clock;
 double elapsed(Clock::time_point t){return std::chrono::duration<double,std::milli>(Clock::now()-t).count();}
 double now(){return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();}
 bool active{},side_active{},pressed_on_ladder{},was_active{},engaged{},jumped{},fault{},pending{},previous_air{};
+// parked catch forecast doomed this fall -> rush (catch_plan) first until landing / attempt end
+bool rush{},pending_rush{};
 unsigned actor{},sequence{},previous_sequence{},plan_sequence{};
 int previous_type=2;
 double used{},step_cost=.025,restore_cost=.15,launch_until{},ground_since{};
@@ -355,7 +358,7 @@ bool begin(const Options &o,bool key_active,bool side_key_active,unsigned who,un
     const std::string current_map=native::map_key();
     if(actor!=who||map!=current_map||(previous_sequence&&next!=previous_sequence&&next!=previous_sequence+1))
     {
-        clear_plan();engaged=jumped=pressed_on_ladder=previous_air=false;left_valid=false;launch_until=ground_since=0;target_locked=false;geometry_reset();
+        clear_plan();engaged=jumped=pressed_on_ladder=previous_air=rush=false;left_valid=false;launch_until=ground_since=0;target_locked=false;geometry_reset();
         actor=who;map=current_map;was_active=false;previous_type=2;have_published=false;decision={};exit_state={};
     }
     if(sequence!=next){used=0;sample={};sequence=next;trace_row={};trace_row.actor=who;trace_row.sequence=next;trace_row.map=current_map;}
@@ -365,7 +368,7 @@ bool begin(const Options &o,bool key_active,bool side_key_active,unsigned who,un
     configured=o;have_configuration=true;previous_side=side_active;
     diagnostic::journal.begin(o.diagnostics,active,who,next,current_map);
     if(!active)have_published=false;
-    if(!active){clear_plan();engaged=jumped=pressed_on_ladder=previous_air=false;launch_until=0;was_active=false;target_locked=false;left_valid=false;decision={};exit_state={};}
+    if(!active){clear_plan();engaged=jumped=pressed_on_ladder=previous_air=rush=false;launch_until=0;was_active=false;target_locked=false;left_valid=false;decision={};exit_state={};}
     previous_sequence=next;
     return active;
 }
@@ -384,7 +387,8 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
     trace_row.state=root;trace_row.half=half;
     // later CreateMove passes of the same command keep the previous command's answer
     static unsigned air_sequence{};static bool was_air{};
-    if(air_sequence!=next){was_air=previous_air&&air_sequence+1==next;air_sequence=next;}
+    // log 12-09: head surf took the catch cmd (yield, no run) -> chain broke -> fast catch "ownership withheld"; one yielded cmd allowed
+    if(air_sequence!=next){was_air=air_chain(previous_air,air_sequence,next);air_sequence=next;}
     previous_air=!ladder(root)&&!ground(root);
     if(engaged||target_locked){trace_row.target=engaged?engaged_target:locked_target;trace_row.target_valid=true;}
     trace_row.kind=diagnostic::Kind::Observe;diagnostic::journal.observe(trace_row);trace_row.kind=diagnostic::Kind::Decision;
@@ -408,7 +412,7 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
     {
         Action neutral;neutral.pitch=view_pitch(*cmd);neutral.yaw=view_yaw(*cmd);neutral.duck=root.duck>.5f;
         pending_action=neutral;pending_root=root;pending_expected=root;pending_encoding_root=root;pending_encoding_buttons=previous_buttons;pending_target=engaged_target;pending_end=End::launch;
-        pending_reapplication=true;pending=true;
+        pending_reapplication=true;pending=true;pending_rush=false;
         trace_row.action=neutral;trace_row.target=engaged_target;trace_row.target_valid=true;trace_row.plan_end=End::launch;
         publish_status("Preserving rising ground transition; native check pending",start);return true;
     }
@@ -418,13 +422,13 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
         if(ladder(root)&&action.jump&&!exit_ready(root,decision.target,half)&&jump_ready(root))
         {action.jump=0;action.forward=1;action.left=0;action.pitch=89;action.yaw=into_yaw(decision.target);}
         pending_action=action;pending_root=root;pending_encoding_root=decision.root;pending_encoding_buttons=decision.previous_buttons;pending_target=decision.target;pending_end=decision.end;
-        pending_expected=decision.expected;pending_reapplication=true;pending=true;
+        pending_expected=decision.expected;pending_reapplication=true;pending=true;pending_rush=decision.rush;
         trace_row.action=action;trace_row.target=decision.target;trace_row.target_valid=true;trace_row.plan_end=decision.end;
         publish_status("Reapplying command decision; native check pending",start);return true;
     }
     if(ground(root))
     {
-        if(!engaged)target_locked=false;
+        if(!engaged)target_locked=rush=false;
         if(!ground_since)ground_since=now();
         if(!engaged||now()-ground_since>.25){pressed_on_ladder=false;left_valid=false;}
     }
@@ -458,6 +462,7 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
             }
         }
         if(!engaged){clear_plan();publish_status(target_locked?"Attached state did not match the published catch; ownership withheld":"Manual ladder movement",start);previous_type=9;return false;}
+        rush=false;
     }
     else if(previous_type==9&&engaged)
     {
@@ -546,8 +551,23 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
                 trace_row.target=target;trace_row.target_valid=true;
                 if(!target.bottom_known&&!measure_target(probe,target,root,half)){if(trace_row.search_reason.empty())trace_row.search_reason="Could not measure a finite ladder face, bottom and width";++trace_row.rejected;continue;}
                 ++trace_row.measured;trace_row.target=target;
-                Plan candidate;const char *catch_reason=nullptr;int depth=std::clamp(budget.affordable(24),2,24);
-                bool candidate_ok=catch_plan(driver,root,target,half,0.f,depth,o.approach,candidate,physics,&catch_reason);
+                // 40 (rush range only) = the whole fall of a hop off the floor (a17: 28 cmds apex -> floor), so doomed is seen while
+                // it can be fixed; tall ladders keep 24
+                const bool can_rush=o.approach&&!target.side_path&&rush_drop(root,target,half,physics);const int reach=can_rush?40:24;
+                Plan candidate;const char *catch_reason=nullptr;int depth=std::clamp(budget.affordable(reach),2,reach);bool doomed=false;
+                bool candidate_ok=catch_plan(driver,root,target,half,0.f,depth,o.approach,candidate,physics,&catch_reason,nullptr,rush&&can_rush,&doomed);
+                if(!candidate_ok&&rush&&can_rush&&!driver.failed&&driver.admit(3))
+                    candidate_ok=catch_plan(driver,root,target,half,0.f,std::clamp(budget.affordable(reach),2,reach),o.approach,candidate,physics,&catch_reason,nullptr,false,&doomed);
+                else if(!rush&&doomed&&can_rush&&!driver.failed&&driver.admit(3))
+                {
+                    Plan fast;const char *fast_reason=nullptr;bool fast_doomed=false;
+                    rush=catch_plan(driver,root,target,half,0.f,std::clamp(budget.affordable(reach),2,reach),o.approach,fast,physics,&fast_reason,nullptr,true,&fast_doomed);
+                    if(configured.diagnostics)MESSAGE_INFO("[fireman] parked catch misses (%s) z %.1f vz %.1f: rush %s",catch_reason?catch_reason:"lands uncaught",
+                        root.origin[2],root.velocity[2],rush?(fast.end==End::catching?"catches":"steers in"):fast_reason?fast_reason:"failed");
+                    if(rush){candidate=fast;candidate_ok=true;doomed=fast_doomed;}
+                }
+                // doomed plan (parked or rush, budget left or not): search again next cmd, never kept
+                if(candidate_ok&&doomed&&candidate.end!=End::catching){candidate.count=1;candidate.truncated=true;}
                 if(candidate_ok)
                 {
                     chosen=candidate;accepted=true;locked_target=target;target_locked=true;break;
@@ -572,7 +592,7 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
     // Require the current prefix and actual state to agree before publication.
     trace_row.action=chosen.actions[0];trace_row.target=chosen.target;trace_row.target_valid=true;
     trace_row.truncated=chosen.truncated;trace_row.plan_end=chosen.end;
-    plan=chosen;plan_sequence=next;pending_action=chosen.actions[0];pending_root=root;pending_expected=chosen.states[1];pending=true;pending_encoding_root=root;pending_encoding_buttons=previous_buttons;
+    plan=chosen;plan_sequence=next;pending_action=chosen.actions[0];pending_root=root;pending_expected=chosen.states[1];pending=true;pending_encoding_root=root;pending_encoding_buttons=previous_buttons;pending_rush=chosen.rush;
     pending_target=chosen.target;pending_end=chosen.end;
     // Defer publication until after aim/nospread. A rejected final command then
     // restores the real user input, not an already-written Fireman command.
@@ -604,7 +624,7 @@ bool finish(CUserCmd *cmd)
     const bool ok=!capture(half,buttons,pre)&&matches(pre,pending_root)&&
         branch(1,[&](int,const prediction::State &after){prediction::TrialStep s;s.before=pre;s.after=after;
             if(pending_target.side&&ladder(s.after)&&!face_matches(s.after,pending_target))return true;
-            if(pending_reapplication){Decision candidate=decision;candidate.action=pending_action;candidate.end=pending_end;candidate.target=pending_target;
+            if(pending_reapplication){Decision candidate=decision;candidate.action=pending_action;candidate.end=pending_end;candidate.target=pending_target;candidate.rush=pending_rush;
                 same=safe_reapplication(candidate,pending_root,s.after,trace_row.half);if(same)pending_expected=s.after;return true;}
             same=matches(s.after,pending_expected);return true;},rollback);
     check.restored=restored_types;check.message=ok?"botox final trial finished":"botox final trial unavailable or start changed";
@@ -612,7 +632,7 @@ bool finish(CUserCmd *cmd)
     if(!ok||!same||!check.restored){clear_plan();publish_status("Final input changed; native plan rejected",start);return false;}
     guard.commit();pending=false;
     if(!pending_reapplication)
-    {decision={true,sequence,pending_root,pending_expected,pending_action,pending_target,pending_end,pending_encoding_buttons};decision_half=trace_row.half;}
+    {decision={true,sequence,pending_root,pending_expected,pending_action,pending_target,pending_end,pending_encoding_buttons,pending_rush};decision_half=trace_row.half;}
     have_published=true;published_sequence=sequence;
     trace_row.kind=diagnostic::Kind::Published;
     republish={true,cmd->CommandNumber,pending_action,pending_encoding_root,pending_encoding_buttons};
@@ -624,10 +644,12 @@ void yield(const char *owner)
     clear_plan();if(owner)decision={};
     if(configured.diagnostics&&active){trace_row.kind=diagnostic::Kind::Yield;trace_row.reason=owner?owner:sample.reason;diagnostic::journal.record(trace_row);}
 }
+// last cmd ended with a ladder locked / ridden under the bind: the next airborne cmd is the fireman's before the other tricks
+bool claims(){return active&&(engaged||target_locked);}
 void reset()
 {
     diagnostic::journal.end("Movement reset; attempt interrupted");have_published=false;decision={};exit_state={};republish={};
-    clear_plan();active=side_active=pressed_on_ladder=was_active=engaged=jumped=false;actor=sequence=previous_sequence=0;map.clear();launch_until=ground_since=0;left_valid=false;target_locked=false;geometry_reset();sample={};
+    clear_plan();active=side_active=pressed_on_ladder=was_active=engaged=jumped=rush=false;actor=sequence=previous_sequence=0;map.clear();launch_until=ground_since=0;left_valid=false;target_locked=false;geometry_reset();sample={};
 }
 }
 
@@ -685,6 +707,11 @@ namespace MovementInternal
 
 		MoveRebuiltCommand = pCommand->CommandNumber;
 		return true;
+	}
+
+	bool FiremanClaims()
+	{
+		return movement::fireman::claims();
 	}
 
 	void ResetFireman()

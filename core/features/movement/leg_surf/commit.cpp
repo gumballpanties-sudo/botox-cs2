@@ -140,6 +140,21 @@ namespace LegSurf
 		const float cs = std::cos(yaw), sn = std::sin(yaw);
 		auto keeps = [&](const TickRec& r) { return s.VAlong * 0.5f <= cs * r.Vx + sn * r.Vy; };
 
+		// deviation: a coast that holds (z kept) while the gap is still under the target stays; pushing out to 7/256 dropped deep catches
+		{
+			const Body& start = s.Base ? *s.Base : *s.S;
+			if (s.GapAt(s.Pred.x, s.Pred.y) < T0)
+			{
+				TickRec r = SimPlan(w, start, Plan{});
+				if (r.Ok && !r.Ended && r.Origin.z == start.P.Origin.z)
+				{
+					io.P = Plan{};
+					io.P.Type = 3;
+					io.R = r;
+					return true;
+				}
+			}
+		}
 		Cand tmp = io;
 		if (!GapSolve(w, s, T0, T0, tmp))
 			return false;

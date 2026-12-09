@@ -35,6 +35,10 @@ namespace
 	constexpr float k_preview_line_dist  = 300.f;
 	constexpr float k_pos_close_eps      = 0.1f;
 	constexpr float k_approach_give_up   = 3.f;
+	/* server starts a tick from the last cmd's held keys / move: frame 0 needs keyless cmds before it, like the recording had */
+	constexpr int k_settle_cmds          = 2;
+	constexpr std::size_t k_trace_ticks  = 24;
+	constexpr int k_trace_diff_lines     = 20;
 	constexpr float k_indicator_lerp_k   = 6.f;
 	constexpr float k_clip_min_seconds   = 0.2f;
 	constexpr std::size_t k_clip_history = 8;
@@ -143,6 +147,8 @@ namespace
 	bool s_playing = false, s_wish = false;
 	std::size_t s_play_idx = 0;
 	int s_approach_ticks   = 0;
+	int s_idle_cmds        = 0; /* approach cmds in a row sent keyless */
+	int s_trace_diffs      = 0;
 	float s_step_realtime = 0.f, s_smooth_t0 = 0.f, s_render_start = 0.f;
 	Vector3D s_smooth_from{ }, s_lock_view{ };
 	std::vector< frame_t > s_play_frames;
@@ -466,6 +472,21 @@ namespace
 	{
 		return raw.pitch != out.pitch || raw.yaw != out.yaw || raw.fwd != out.fwd || raw.left != out.left || raw.up != out.up ||
 		       ( ( raw.buttons ^ out.buttons ) & k_move_mask ) != 0 || raw.steps != out.steps;
+	}
+
+	/* sent vs recorded cmd, field groups that differ ( empty = same ) */
+	std::string input_diff( const input_t& sent, const input_t& rec )
+	{
+		std::string d;
+		if ( sent.pitch != rec.pitch || sent.yaw != rec.yaw )
+			d += " view";
+		if ( sent.fwd != rec.fwd || sent.left != rec.left || sent.up != rec.up )
+			d += " move";
+		if ( ( ( sent.buttons ^ rec.buttons ) | ( sent.changed ^ rec.changed ) ) & ( k_move_mask | IN_SPRINT ) )
+			d += " btn";
+		if ( sent.steps != rec.steps )
+			d += " steps " + std::to_string( sent.steps.size( ) ) + "/" + std::to_string( rec.steps.size( ) );
+		return d;
 	}
 
 	/* live = a feature bind was armed or the features changed the cmd: playback flies it again from the raw input */
@@ -1088,6 +1109,8 @@ namespace
 		selected_clip( )  = static_cast< int >( index );
 		s_wish            = true;
 		s_approach_ticks  = 0;
+		s_idle_cmds       = 0;
+		s_trace_diffs     = 0;
 		s_smooth_t0       = n_practice::now( );
 		s_play_max_drift  = 0.f;
 		s_play_drift_tick = -1;
@@ -1241,7 +1264,8 @@ namespace
 			const bool timed_out = static_cast< float >( ++s_approach_ticks ) > k_approach_give_up * k_tickrate;
 			/* standing on it: a start mid stride replays from the wrong speed */
 			const bool exact    = dist_2d <= k_pos_close_eps && std::fabs( delta.z ) <= 1.f && s_pre.grounded && s_pre.velocity.Length( ) < 1.f && duck_ok;
-			const bool at_start = exact || ( timed_out && dist < 1.f );
+			const bool settled  = s_idle_cmds >= k_settle_cmds;
+			const bool at_start = ( exact && settled ) || ( timed_out && dist < 1.f );
 			/* weapon sets max speed: start only once the recorded one is out */
 			const bool weapon_ok = !GET_VARIABLE( g_variables.m_movement_rec_force_weapon, bool ) || select_weapon( first );
 
@@ -1250,8 +1274,8 @@ namespace
 				s_playing      = true;
 				s_play_idx     = 0;
 				s_render_start = n_practice::now( );
-				log( "start %s dist=%.3f v=%.2f duck=%.2f/%.2f approach=%d wpn=%d", exact ? "exact" : "INEXACT", dist, s_pre.velocity.Length( ), s_pre.duck,
-				     first.duck_amount, s_approach_ticks, first.weapon_def );
+				log( "start %s dist=%.3f v=%.2f duck=%.2f/%.2f approach=%d idle=%d wpn=%d", exact ? "exact" : "INEXACT", dist, s_pre.velocity.Length( ), s_pre.duck,
+				     first.duck_amount, s_approach_ticks, s_idle_cmds, first.weapon_def );
 			} else if ( timed_out && !at_start ) {
 				log( "approach gave up dist=%.2f dz=%.2f v=%.2f duck_ok=%d", dist, delta.z, s_pre.velocity.Length( ), duck_ok ? 1 : 0 );
 				movement_add_window( 0, "couldn't reach route start" );
@@ -1273,6 +1297,12 @@ namespace
 					s_plan.act      = n_approach::plan( vars, { delta.x, delta.y }, { s_pre.velocity.x, s_pre.velocity.y }, duck, s_plan.dir );
 					s_plan.duck     = duck || ( s_plan.act.sign != 0 && s_plan.act.mode == n_approach::mode_duck );
 				}
+				/* on the spot, not settled: stand keyless so the next tick starts like the recording's frame 0 */
+				if ( exact ) {
+					s_plan.act  = { };
+					s_plan.duck = duck;
+				}
+				s_idle_cmds = s_plan.act.sign == 0 ? s_idle_cmds + 1 : 0;
 				log( "approach t=%d d=%.3f dz=%.2f v=%.2f ground=%d key=%d/%d", s_approach_ticks, dist_2d, delta.z, len2d( s_pre.velocity ), s_pre.grounded ? 1 : 0,
 				     s_plan.act.sign, s_plan.act.mode );
 			}
@@ -1383,10 +1413,21 @@ namespace
 
 		/* frame plan.frame went out this cmd: its recorded start pos vs ours = desync */
 		if ( carried ) {
+			/* last pass of the cmd before went out: same cmd as the recording? ( capture i = frame i ) */
+			std::string sent_diff;
+			if ( fresh && !s_play_capture.empty( ) && s_play_capture.size( ) - 1 < s_play_frames.size( ) )
+				sent_diff = input_diff( s_play_capture.back( ).in, s_play_frames[ s_play_capture.size( ) - 1 ].in );
 			put( s_play_capture, f, fresh );
 			if ( fresh ) {
 				const std::size_t idx = s_plan.frame;
 				const float drift     = f.position.DistanceTo( s_play_frames[ idx ].position );
+				const float dv        = s_pre.velocity.DistanceTo( s_play_frames[ idx ].velocity );
+				if ( idx < k_trace_ticks || ( !sent_diff.empty( ) && s_trace_diffs < k_trace_diff_lines ) ) {
+					if ( idx >= k_trace_ticks )
+						++s_trace_diffs;
+					log( "trace tick=%d drift=%.4f dv=%.3f v=%.2f rec_v=%.2f live=%d prev cmd%s", static_cast< int >( idx ), drift, dv, s_pre.velocity.Length( ),
+					     s_play_frames[ idx ].velocity.Length( ), s_play_frames[ idx ].live ? 1 : 0, sent_diff.empty( ) ? " same" : sent_diff.c_str( ) );
+				}
 				s_play_max_drift      = std::max( s_play_max_drift, drift );
 				if ( drift > 1.f && s_play_drift_tick < 0 ) {
 					s_play_drift_tick = static_cast< int >( idx );

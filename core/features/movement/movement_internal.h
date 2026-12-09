@@ -295,6 +295,7 @@ namespace MovementInternal
 	extern bool FiremanActive;
 	void Fireman(CUserCmd* pCommand, bool held, bool sideHeld, const char* owner); // owner != null -> fireman::yield(owner)
 	bool WriteFireman(CUserCmd* pCommand);
+	bool FiremanClaims(); // last cmd had a ladder locked / ridden under the bind
 	void ResetFireman();
 
 	// ---- defined in ground\quick_stop.cpp (OwnMoveKeys: movement.cpp) ----

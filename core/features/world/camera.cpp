@@ -231,6 +231,8 @@ void n_world::camera_override_view( CViewSetup* setup )
 
 	const Vector3D from = eye - forward * distance;
 	setup->Origin       = from;
+	/* game cam yaw lags input: look dir must match offset dir or player sways on turn */
+	setup->Angles = Vector3D( view->x, view->y, 0.f );
 
 	/* c_thirdpersonshoulder: shift in camera right / up */
 	const float side = GET_VARIABLE( g_variables.m_third_person_offset_side, float );
@@ -239,7 +241,7 @@ void n_world::camera_override_view( CViewSetup* setup )
 		return;
 
 	Vector3D right{ }, up_dir{ };
-	angle_vectors( Vector3D( setup->Angles.x, setup->Angles.y, 0.f ), nullptr, &right, &up_dir );
+	angle_vectors( setup->Angles, nullptr, &right, &up_dir );
 
 	const Vector3D to = from + right * side + up_dir * up;
 	setup->Origin     = collision ? from + ( to - from ) * collide( from, to, pawn ) : to;

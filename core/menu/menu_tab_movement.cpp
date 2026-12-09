@@ -7,6 +7,17 @@ void n_menu::impl_t::tab_movement( )
 	case 0: {
 		menu_columns_begin( );
 
+		const auto leg_surf_knobs = [ & ]( const char* id ) {
+			ImGui::PushID( id );
+			ImGui::Checkbox( "use duck pose", &GET_VARIABLE( g_variables.m_mv_leg_surf_duck_pose, bool ) );
+			ImGui::Checkbox( "acceleration", &GET_VARIABLE( g_variables.m_mv_leg_surf_accel, bool ) );
+			auto& fov = GET_VARIABLE( g_variables.m_mv_leg_surf_assist_fov, float );
+			ImGui::SliderFloat( "assist max fov", &fov, 0.f, 90.f, fov <= 0.f ? "off" : "%.0f deg", ImGuiSliderFlags_AlwaysClamp );
+			auto& ticks = GET_VARIABLE( g_variables.m_mv_leg_surf_assist_ticks, int );
+			ImGui::SliderInt( "assist max ticks", &ticks, 0, 64, ticks <= 0 ? "off" : "%d", ImGuiSliderFlags_AlwaysClamp );
+			ImGui::PopID( );
+		};
+
 		if ( menu_group_begin( "movement" ) ) {
 			ImGui::Checkbox( "bunny hop", &GET_VARIABLE( g_variables.m_mv_bhop, bool ) );
 			if ( GET_VARIABLE( g_variables.m_mv_bhop, bool ) ) {
@@ -19,42 +30,14 @@ void n_menu::impl_t::tab_movement( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "air strafe", &GET_VARIABLE( g_variables.m_mv_air_strafe, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_air_strafe, bool ) ) {
+			ImGui::Checkbox( "delay hop", &GET_VARIABLE( g_variables.m_mv_delay_hop, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_delay_hop, bool ) ) {
 				ImGui::OptionPopup(
-					"air strafe settings",
+					"delay hop settings",
 					[ & ]( ) {
-						ImGui::Label( "air strafe keybind" );
-						ImGui::Keybind( "air strafe key", &GET_VARIABLE( g_variables.m_mv_air_strafe_key, key_bind_t ) );
-						ImGui::Combo( "type##mvastype", &GET_VARIABLE( g_variables.m_mv_air_strafe_type, int ), "normal\0advanced\0" );
-						ImGui::Checkbox( "fully directional##mvasdir", &GET_VARIABLE( g_variables.m_mv_air_strafe_directional, bool ) );
-						ImGui::Checkbox( "sub tick strafer##mvasquant", &GET_VARIABLE( g_variables.m_mv_strafe_quantized, bool ) );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "jump bug", &GET_VARIABLE( g_variables.m_mv_jump_bug, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_jump_bug, bool ) ) {
-				ImGui::OptionPopup(
-					"jump bug settings",
-					[ & ]( ) {
-						ImGui::Label( "jump bug keybind" );
-						ImGui::Keybind( "jump bug key", &GET_VARIABLE( g_variables.m_mv_jump_bug_key, key_bind_t ) );
-						ImGui::Checkbox( "standing##mvjbstand", &GET_VARIABLE( g_variables.m_mv_jump_bug_standing, bool ) );
-						ImGui::Checkbox( "crouching##mvjbcrouch", &GET_VARIABLE( g_variables.m_mv_jump_bug_crouching, bool ) );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "crouch bug", &GET_VARIABLE( g_variables.m_mv_crouch_bug, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_crouch_bug, bool ) ) {
-				ImGui::OptionPopup(
-					"crouch bug settings",
-					[ & ]( ) {
-						ImGui::Label( "crouch bug keybind" );
-						ImGui::Keybind( "crouch bug key", &GET_VARIABLE( g_variables.m_mv_crouch_bug_key, key_bind_t ) );
-						ImGui::Checkbox( "standing##mvcbstand", &GET_VARIABLE( g_variables.m_mv_crouch_bug_standing, bool ) );
-						ImGui::Checkbox( "crouching##mvcbcrouch", &GET_VARIABLE( g_variables.m_mv_crouch_bug_crouching, bool ) );
+						ImGui::Label( "delay hop keybind" );
+						ImGui::Keybind( "delay hop key", &GET_VARIABLE( g_variables.m_mv_delay_hop_key, key_bind_t ) );
+						ImGui::SliderInt( "ticks to wait##mvdhticks", &GET_VARIABLE( g_variables.m_mv_delay_hop_ticks, int ), 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
@@ -98,14 +81,28 @@ void n_menu::impl_t::tab_movement( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "delay hop", &GET_VARIABLE( g_variables.m_mv_delay_hop, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_delay_hop, bool ) ) {
+			ImGui::Checkbox( "jump bug", &GET_VARIABLE( g_variables.m_mv_jump_bug, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_jump_bug, bool ) ) {
 				ImGui::OptionPopup(
-					"delay hop settings",
+					"jump bug settings",
 					[ & ]( ) {
-						ImGui::Label( "delay hop keybind" );
-						ImGui::Keybind( "delay hop key", &GET_VARIABLE( g_variables.m_mv_delay_hop_key, key_bind_t ) );
-						ImGui::SliderInt( "ticks to wait##mvdhticks", &GET_VARIABLE( g_variables.m_mv_delay_hop_ticks, int ), 1, 8, "%d", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::Label( "jump bug keybind" );
+						ImGui::Keybind( "jump bug key", &GET_VARIABLE( g_variables.m_mv_jump_bug_key, key_bind_t ) );
+						ImGui::Checkbox( "standing##mvjbstand", &GET_VARIABLE( g_variables.m_mv_jump_bug_standing, bool ) );
+						ImGui::Checkbox( "crouching##mvjbcrouch", &GET_VARIABLE( g_variables.m_mv_jump_bug_crouching, bool ) );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "crouch bug", &GET_VARIABLE( g_variables.m_mv_crouch_bug, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_crouch_bug, bool ) ) {
+				ImGui::OptionPopup(
+					"crouch bug settings",
+					[ & ]( ) {
+						ImGui::Label( "crouch bug keybind" );
+						ImGui::Keybind( "crouch bug key", &GET_VARIABLE( g_variables.m_mv_crouch_bug_key, key_bind_t ) );
+						ImGui::Checkbox( "standing##mvcbstand", &GET_VARIABLE( g_variables.m_mv_crouch_bug_standing, bool ) );
+						ImGui::Checkbox( "crouching##mvcbcrouch", &GET_VARIABLE( g_variables.m_mv_crouch_bug_crouching, bool ) );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
@@ -133,21 +130,16 @@ void n_menu::impl_t::tab_movement( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "no ladder regrab", &GET_VARIABLE( g_variables.m_mv_no_ladder_regrab, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_no_ladder_regrab, bool ) ) {
+			ImGui::Checkbox( "air strafe", &GET_VARIABLE( g_variables.m_mv_air_strafe, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_air_strafe, bool ) ) {
 				ImGui::OptionPopup(
-					"no ladder regrab settings",
-					[ & ]( ) { ImGui::Checkbox( "ignore held keys##mvnlrheld", &GET_VARIABLE( g_variables.m_mv_no_ladder_regrab_ignore_held, bool ) ); },
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "ladder glide", &GET_VARIABLE( g_variables.m_mv_ladder_glide, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_ladder_glide, bool ) ) {
-				ImGui::OptionPopup(
-					"ladder glide settings",
+					"air strafe settings",
 					[ & ]( ) {
-						ImGui::Label( "ladder glide keybind" );
-						ImGui::Keybind( "ladder glide key", &GET_VARIABLE( g_variables.m_mv_ladder_glide_key, key_bind_t ) );
+						ImGui::Label( "air strafe keybind" );
+						ImGui::Keybind( "air strafe key", &GET_VARIABLE( g_variables.m_mv_air_strafe_key, key_bind_t ) );
+						ImGui::Combo( "type##mvastype", &GET_VARIABLE( g_variables.m_mv_air_strafe_type, int ), "normal\0advanced\0" );
+						ImGui::Checkbox( "fully directional##mvasdir", &GET_VARIABLE( g_variables.m_mv_air_strafe_directional, bool ) );
+						ImGui::Checkbox( "sub tick strafer##mvasquant", &GET_VARIABLE( g_variables.m_mv_strafe_quantized, bool ) );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
@@ -165,16 +157,21 @@ void n_menu::impl_t::tab_movement( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "null strafes", &GET_VARIABLE( g_variables.m_mv_null_strafes, bool ) );
-			ImGui::Checkbox( "snap tap", &GET_VARIABLE( g_variables.m_mv_snap_tap, bool ) );
-
-			ImGui::Checkbox( "edge stop", &GET_VARIABLE( g_variables.m_mv_edge_stop, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_edge_stop, bool ) ) {
+			ImGui::Checkbox( "no ladder regrab", &GET_VARIABLE( g_variables.m_mv_no_ladder_regrab, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_no_ladder_regrab, bool ) ) {
 				ImGui::OptionPopup(
-					"edge stop settings",
+					"no ladder regrab settings",
+					[ & ]( ) { ImGui::Checkbox( "ignore held keys##mvnlrheld", &GET_VARIABLE( g_variables.m_mv_no_ladder_regrab_ignore_held, bool ) ); },
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "ladder glide", &GET_VARIABLE( g_variables.m_mv_ladder_glide, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_ladder_glide, bool ) ) {
+				ImGui::OptionPopup(
+					"ladder glide settings",
 					[ & ]( ) {
-						ImGui::Label( "edge stop keybind" );
-						ImGui::Keybind( "edge stop key", &GET_VARIABLE( g_variables.m_mv_edge_stop_key, key_bind_t ) );
+						ImGui::Label( "ladder glide keybind" );
+						ImGui::Keybind( "ladder glide key", &GET_VARIABLE( g_variables.m_mv_ladder_glide_key, key_bind_t ) );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
@@ -201,43 +198,25 @@ void n_menu::impl_t::tab_movement( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "slow walk", &GET_VARIABLE( g_variables.m_mv_slow_walk, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_slow_walk, bool ) ) {
+			ImGui::Checkbox( "auto fireman", &GET_VARIABLE( g_variables.m_mv_fireman, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_fireman, bool ) ) {
 				ImGui::OptionPopup(
-					"slow walk settings",
+					"auto fireman settings",
 					[ & ]( ) {
-						ImGui::Label( "slow walk keybind" );
-						ImGui::Keybind( "slow walk key", &GET_VARIABLE( g_variables.m_mv_slow_walk_key, key_bind_t ) );
-						ImGui::SliderFloat( "speed##mvslowwalk", &GET_VARIABLE( g_variables.m_mv_slow_walk_speed, float ), 1.f, 100.f, "%.0f",
-						                    ImGuiSliderFlags_AlwaysClamp );
+						ImGui::Label( "fireman keybind" );
+						ImGui::Keybind( "fireman key", &GET_VARIABLE( g_variables.m_mv_fireman_key, key_bind_t ) );
+						ImGui::Checkbox( "move to ladder##mvfrapproach", &GET_VARIABLE( g_variables.m_mv_fireman_approach, bool ) );
+						ImGui::Checkbox( "crouch jump##mvfrcrouch", &GET_VARIABLE( g_variables.m_mv_fireman_crouch_jump, bool ) );
+						ImGui::Checkbox( "sides only##mvfrsides", &GET_VARIABLE( g_variables.m_mv_fireman_sides_only, bool ) );
+						if ( GET_VARIABLE( g_variables.m_mv_fireman_sides_only, bool ) ) {
+							ImGui::Label( "side keybind" );
+							ImGui::Keybind( "fireman side key", &GET_VARIABLE( g_variables.m_mv_fireman_side_key, key_bind_t ) );
+						}
+						ImGui::Checkbox( "diagnostics##mvfrdiag", &GET_VARIABLE( g_variables.m_mv_fireman_diagnostics, bool ) );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "quick stop", &GET_VARIABLE( g_variables.m_mv_quick_stop, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_quick_stop, bool ) ) {
-				ImGui::OptionPopup(
-					"quick stop settings",
-					[ & ]( ) { ImGui::Checkbox( "on land##mvqsland", &GET_VARIABLE( g_variables.m_mv_quick_stop_on_land, bool ) ); },
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "blockbot", &GET_VARIABLE( g_variables.m_mv_blockbot, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_blockbot, bool ) ) {
-				ImGui::OptionPopup(
-					"blockbot settings",
-					[ & ]( ) {
-						ImGui::Label( "blockbot keybind" );
-						ImGui::Keybind( "blockbot key", &GET_VARIABLE( g_variables.m_mv_blockbot_key, key_bind_t ) );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "high ping buffer", &GET_VARIABLE( g_variables.m_mv_net_buffer, bool ) );
-		}
-		menu_group_end( );
-
-		if ( menu_group_begin( "edge bug" ) ) {
 			ImGui::Checkbox( "edge bug", &GET_VARIABLE( g_variables.m_mv_edge_bug, bool ) );
 			if ( GET_VARIABLE( g_variables.m_mv_edge_bug, bool ) ) {
 				ImGui::OptionPopup(
@@ -373,23 +352,7 @@ void n_menu::impl_t::tab_movement( )
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
-		}
-		menu_group_end( );
 
-		menu_columns_next( );
-
-		const auto leg_surf_knobs = [ & ]( const char* id ) {
-			ImGui::PushID( id );
-			ImGui::Checkbox( "use duck pose", &GET_VARIABLE( g_variables.m_mv_leg_surf_duck_pose, bool ) );
-			ImGui::Checkbox( "acceleration", &GET_VARIABLE( g_variables.m_mv_leg_surf_accel, bool ) );
-			auto& fov = GET_VARIABLE( g_variables.m_mv_leg_surf_assist_fov, float );
-			ImGui::SliderFloat( "assist max fov", &fov, 0.f, 90.f, fov <= 0.f ? "off" : "%.0f deg", ImGuiSliderFlags_AlwaysClamp );
-			auto& ticks = GET_VARIABLE( g_variables.m_mv_leg_surf_assist_ticks, int );
-			ImGui::SliderInt( "assist max ticks", &ticks, 0, 64, ticks <= 0 ? "off" : "%d", ImGuiSliderFlags_AlwaysClamp );
-			ImGui::PopID( );
-		};
-
-		if ( menu_group_begin( "surf" ) ) {
 			ImGui::Checkbox( "pixel surf", &GET_VARIABLE( g_variables.m_mv_pixel_surf, bool ) );
 			if ( GET_VARIABLE( g_variables.m_mv_pixel_surf, bool ) ) {
 				ImGui::OptionPopup(
@@ -454,24 +417,6 @@ void n_menu::impl_t::tab_movement( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "texture bug", &GET_VARIABLE( g_variables.m_mv_texture_bug, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_texture_bug, bool ) ) {
-				ImGui::OptionPopup(
-					"texture bug settings",
-					[ & ]( ) {
-						ImGui::Label( "texture bug keybind" );
-						ImGui::Keybind( "texture bug key", &GET_VARIABLE( g_variables.m_mv_texture_bug_key, key_bind_t ) );
-						leg_surf_knobs( "mvtbleg" );
-						ImGui::Combo( "detection sound##tbsound", &GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ),
-						              "none\0arena switch\0button\0money\0beep\0custom\0" );
-						if ( GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ) == 5 )
-							sound_file_combo( "sound file##tbsndpath", GET_VARIABLE( g_variables.m_mv_texture_bug_sound_file, std::string ) );
-						if ( GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ) > 0 )
-							ImGui::SliderFloat( "sound volume##tbsndvol", &GET_VARIABLE( g_variables.m_mv_texture_bug_sound_volume, float ), 0.f, 2.f, "%.2f" );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
 			ImGui::Checkbox( "bounce", &GET_VARIABLE( g_variables.m_mv_bounce, bool ) );
 			if ( GET_VARIABLE( g_variables.m_mv_bounce, bool ) ) {
 				ImGui::OptionPopup(
@@ -490,6 +435,24 @@ void n_menu::impl_t::tab_movement( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
+			ImGui::Checkbox( "texture bug", &GET_VARIABLE( g_variables.m_mv_texture_bug, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_texture_bug, bool ) ) {
+				ImGui::OptionPopup(
+					"texture bug settings",
+					[ & ]( ) {
+						ImGui::Label( "texture bug keybind" );
+						ImGui::Keybind( "texture bug key", &GET_VARIABLE( g_variables.m_mv_texture_bug_key, key_bind_t ) );
+						leg_surf_knobs( "mvtbleg" );
+						ImGui::Combo( "detection sound##tbsound", &GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ),
+						              "none\0arena switch\0button\0money\0beep\0custom\0" );
+						if ( GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ) == 5 )
+							sound_file_combo( "sound file##tbsndpath", GET_VARIABLE( g_variables.m_mv_texture_bug_sound_file, std::string ) );
+						if ( GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ) > 0 )
+							ImGui::SliderFloat( "sound volume##tbsndvol", &GET_VARIABLE( g_variables.m_mv_texture_bug_sound_volume, float ), 0.f, 2.f, "%.2f" );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
 			ImGui::Checkbox( "airstuck", &GET_VARIABLE( g_variables.m_mv_air_stuck, bool ) );
 			if ( GET_VARIABLE( g_variables.m_mv_air_stuck, bool ) ) {
 				ImGui::OptionPopup(
@@ -498,34 +461,65 @@ void n_menu::impl_t::tab_movement( )
 						ImGui::Label( "airstuck keybind" );
 						ImGui::Keybind( "airstuck key", &GET_VARIABLE( g_variables.m_mv_air_stuck_key, key_bind_t ) );
 						ImGui::Checkbox( "silent##mvassilent", &GET_VARIABLE( g_variables.m_mv_air_stuck_silent, bool ) );
-						ImGui::Checkbox( "hit notification##mvashit", &GET_VARIABLE( g_variables.m_mv_air_stuck_hit_notification, bool ) );
 						ImGui::SliderFloat( "search allowance##mvasms", &GET_VARIABLE( g_variables.m_mv_air_stuck_search_ms, float ), 0.5f, 50.f, "%.1f ms" );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
-			ImGui::Checkbox( "auto fireman", &GET_VARIABLE( g_variables.m_mv_fireman, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_fireman, bool ) ) {
-				ImGui::OptionPopup(
-					"auto fireman settings",
-					[ & ]( ) {
-						ImGui::Label( "fireman keybind" );
-						ImGui::Keybind( "fireman key", &GET_VARIABLE( g_variables.m_mv_fireman_key, key_bind_t ) );
-						ImGui::Checkbox( "move to ladder##mvfrapproach", &GET_VARIABLE( g_variables.m_mv_fireman_approach, bool ) );
-						ImGui::Checkbox( "crouch jump##mvfrcrouch", &GET_VARIABLE( g_variables.m_mv_fireman_crouch_jump, bool ) );
-						ImGui::Checkbox( "sides only##mvfrsides", &GET_VARIABLE( g_variables.m_mv_fireman_sides_only, bool ) );
-						if ( GET_VARIABLE( g_variables.m_mv_fireman_sides_only, bool ) ) {
-							ImGui::Label( "side keybind" );
-							ImGui::Keybind( "fireman side key", &GET_VARIABLE( g_variables.m_mv_fireman_side_key, key_bind_t ) );
-						}
-						ImGui::Checkbox( "diagnostics##mvfrdiag", &GET_VARIABLE( g_variables.m_mv_fireman_diagnostics, bool ) );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
 		}
 		menu_group_end( );
 
+		menu_columns_next( );
+
 		if ( menu_group_begin( "other" ) ) {
+			ImGui::Checkbox( "high ping buffer", &GET_VARIABLE( g_variables.m_mv_net_buffer, bool ) );
+
+			ImGui::Checkbox( "null strafes", &GET_VARIABLE( g_variables.m_mv_null_strafes, bool ) );
+
+			ImGui::Checkbox( "snap tap", &GET_VARIABLE( g_variables.m_mv_snap_tap, bool ) );
+
+			ImGui::Checkbox( "blockbot", &GET_VARIABLE( g_variables.m_mv_blockbot, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_blockbot, bool ) ) {
+				ImGui::OptionPopup(
+					"blockbot settings",
+					[ & ]( ) {
+						ImGui::Label( "blockbot keybind" );
+						ImGui::Keybind( "blockbot key", &GET_VARIABLE( g_variables.m_mv_blockbot_key, key_bind_t ) );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "quick stop", &GET_VARIABLE( g_variables.m_mv_quick_stop, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_quick_stop, bool ) ) {
+				ImGui::OptionPopup(
+					"quick stop settings",
+					[ & ]( ) { ImGui::Checkbox( "on land##mvqsland", &GET_VARIABLE( g_variables.m_mv_quick_stop_on_land, bool ) ); },
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "edge stop", &GET_VARIABLE( g_variables.m_mv_edge_stop, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_edge_stop, bool ) ) {
+				ImGui::OptionPopup(
+					"edge stop settings",
+					[ & ]( ) {
+						ImGui::Label( "edge stop keybind" );
+						ImGui::Keybind( "edge stop key", &GET_VARIABLE( g_variables.m_mv_edge_stop_key, key_bind_t ) );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "slow walk", &GET_VARIABLE( g_variables.m_mv_slow_walk, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_slow_walk, bool ) ) {
+				ImGui::OptionPopup(
+					"slow walk settings",
+					[ & ]( ) {
+						ImGui::Label( "slow walk keybind" );
+						ImGui::Keybind( "slow walk key", &GET_VARIABLE( g_variables.m_mv_slow_walk_key, key_bind_t ) );
+						ImGui::SliderFloat( "speed##mvslowwalk", &GET_VARIABLE( g_variables.m_mv_slow_walk_speed, float ), 1.f, 100.f, "%.0f",
+						                    ImGuiSliderFlags_AlwaysClamp );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
 			ImGui::Checkbox( "distance calculator", &GET_VARIABLE( g_variables.m_dist_calc, bool ) );
 			if ( GET_VARIABLE( g_variables.m_dist_calc, bool ) ) {
 				ImGui::OptionPopup(
@@ -1005,8 +999,8 @@ void n_menu::impl_t::tab_movement( )
 
 						/* only lamps of live features; config indices stay e_keybind_indicators */
 						static const std::vector< const char* > key_names = { "edgebug", "edge skip", "pixelsurf", "edgejump", "longjump", "minijump", "jumpbug",
-						                                                      "texturebug", "headsurf", "air strafe", "fast ladder", "fireman", "ladder glide" };
-						static const std::vector< int > key_map = { key_eb, key_es, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_hs, key_st, key_fl, key_fr, key_lg };
+						                                                      "texturebug", "headsurf", "airstuck", "air strafe", "fast ladder", "fireman", "ladder glide" };
+						static const std::vector< int > key_map = { key_eb, key_es, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_hs, key_as, key_st, key_fl, key_fr, key_lg };
 						auto& key_items = GET_VARIABLE( g_variables.m_key_indicators, std::vector< bool > );
 						std::vector< bool > key_shown;
 						for ( const int index : key_map )
@@ -1032,7 +1026,7 @@ void n_menu::impl_t::tab_movement( )
 
 							for ( int i = 0; i < label_max && i < static_cast< int >( labels.size( ) ); i++ ) {
 								if ( i != label_eb && i != label_es && i != label_ps && i != label_ej && i != label_lj && i != label_mj && i != label_jb && i != label_tb &&
-								     i != label_hs && i != label_as && i != label_fl && i != label_fr && i != label_lg )
+								     i != label_hs && i != label_air && i != label_as && i != label_fl && i != label_fr && i != label_lg )
 									continue;
 								ImGui::PushID( i );
 								ImGui::SetCursorPosY( ImGui::GetCursorPosY( ) - 7.f - ( i > 0 ? ImGui::GetStyle( ).ItemSpacing.y : 0.f ) );
@@ -1110,7 +1104,7 @@ void n_menu::impl_t::tab_movement( )
 					"detection settings",
 					[ & ]( ) {
 						ImGui::MultiCombo( "detections", GET_VARIABLE( g_variables.m_detection_types, std::vector< bool > ),
-					                       { "edgebug", "texturebug", "airstuck", "pixelsurf", "wallclimb", "edgesurf", "headsurf", "risebug" },
+					                       { "edgebug", "texturebug", "airstuck", "pixelsurf", "wallclimb", "edgesurf", "headsurf", "risebug", "bounce" },
 					                       GET_VARIABLE( g_variables.m_detection_types, std::vector< bool > ).size( ) );
 						ImGui::Checkbox( "stack edgebugs##detstack", &GET_VARIABLE( g_variables.m_detection_stack_eb, bool ) );
 

@@ -216,6 +216,19 @@ void Movement::Run(CUserCmd* pCommand)
 	LegSurfHeadWanted = HeadEngineWanted(pCommand->CommandNumber);
 	HeadSurfActive = false;
 
+	// a ladder locked / ridden under the fireman bind goes first (log 12-09: head surf took the -600 u/s catch cmd)
+	const bool frFirst = frHeld && FiremanClaims();
+	if (frFirst)
+	{
+		Fireman(pCommand, frHeld, frSide, nullptr);
+		if (FiremanActive)
+		{
+			if (Record.StepCount)
+				SortSubtickSteps(pCommand);
+			return;
+		}
+	}
+
 	// pixelsurf / texturebug binds: the leg surf engine (ps slot first; the tb slot only if the ps slot did not search)
 	PixelSurfRide(pCommand, Pre);
 	if (PixelRecodeActive)
@@ -231,7 +244,8 @@ void Movement::Run(CUserCmd* pCommand)
 	const bool earlier = PixelRecodeActive || ebOwns || TextureBugActive || RiseBugActive || HeadSurfActive;
 	const char* frOwner = PixelRecodeActive ? "Pixelsurf owns command" : ebOwns ? "Edgebug owns command" : TextureBugActive ? "Texturebug owns command"
 		: (RiseBugActive || HeadSurfActive) ? "Rise Bug / Wallsurf owns command" : nullptr;
-	Fireman(pCommand, frHeld, frSide, frOwner);
+	if (!frFirst)
+		Fireman(pCommand, frHeld, frSide, frOwner);
 	if (earlier || FiremanActive)
 	{
 		if (FiremanActive && Record.StepCount)

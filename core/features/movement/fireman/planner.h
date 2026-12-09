@@ -67,7 +67,7 @@ struct Plan
     static constexpr int capacity=40;
     std::array<Action,capacity> actions{};
     std::array<prediction::State,capacity+1> states{};
-    Target target{};int count{};bool truncated{};End end=End::none;float score=-std::numeric_limits<float>::infinity();
+    Target target{};int count{};bool truncated{},rush{};End end=End::none;float score=-std::numeric_limits<float>::infinity();
 };
 inline bool face_matches(const prediction::State &s,const Target &target)
 {
@@ -196,7 +196,7 @@ inline bool catch_window(const prediction::State &s,const Target &t,Vec half)
 }
 inline bool fastfall_catch(const prediction::State &s,const Target &t,Vec half,float entry_speed,float reserve=catch_margin)
 {return ground(s)||(s.velocity[2]<=entry_speed+2&&fastfall_time(s,t,half)<=fastfall_left(s)-reserve);}
-// far gate: steer only toward a face the air can close before the catch window; beside the column (64u) never refuses
+// far gate: steer only toward a face the air strafe can close before the catch window; beside the column (64u) never refuses
 inline float time_to_height(float z,float vz,float h,float g)
 {const float drop=z-h;return drop>0&&g>0?(vz+std::sqrt(vz*vz+2*g*drop))/g:0.f;}
 inline bool reachable(const prediction::State &s,const Target &t,Vec half,const Physics &physics)
@@ -204,10 +204,16 @@ inline bool reachable(const prediction::State &s,const Target &t,Vec half,const 
     const float gap=horizontal(alignment_goal(s,t,half,false,true)-position(s));
     if(gap<=64)return true;
     const float window=time_to_height(s.origin[2],s.velocity[2],catch_height(t,half),physics.gravity)-.2f;
-    return window>0&&gap<=std::max(horizontal(velocity(s)),physics.air_cap)*window+8;
+    if(!(window>0))return false;
+    // approach_action strafes (wish across the velocity): v^2 grows air_cap^2/2 a tick, a straight push stalls at air_cap
+    float v2=std::max(horizontal(velocity(s)),physics.air_cap);v2*=v2;float reach=8;
+    for(int k=0,ticks=std::min(int(window*64),640);k<ticks&&reach<gap;++k){reach+=std::sqrt(v2)/64;v2+=physics.air_cap*physics.air_cap*.5f;}
+    return reach>=gap;
 }
 // ours_ladder: a ladder caught out of our own active airborne command is ours, forecast endpoint or not
 inline bool fell_onto(const prediction::State &s,bool was_air){return was_air&&ladder(s)&&!ground(s);}
+// was_air for cmd `next`: airborne at the last run cmd `last`, at most one cmd between taken by another trick (yield, no run)
+inline bool air_chain(bool previous_air,unsigned last,unsigned next){return previous_air&&next-last<=2;}
 // hands adopt: hanging on a climbed ladder, no keys, hold / toggle bind (always-on would slide every ladder pause),
 // not at its foot
 inline bool hands_adopt(const prediction::State &s,const Target &t,bool real_bind)
@@ -215,7 +221,8 @@ inline bool hands_adopt(const prediction::State &s,const Target &t,bool real_bin
 inline bool jump_ready(const prediction::State &s)
 {return float(s.tick+1)*(1.f/64)+.00001f>=s.ladder_jump_time;}
 inline float into_yaw(const Target &t){return std::atan2(-t.normal.y,-t.normal.x)*57.295779513f;}
-inline Action approach_action(const prediction::State &s,const Target &t,Vec half,float camera_pitch,const Physics &physics={},bool grab=false,bool approach=true)
+// rush: grab goal + strafe boost from afar (no 3u park), used only once the parked catch is forecast to miss
+inline Action approach_action(const prediction::State &s,const Target &t,Vec half,float camera_pitch,const Physics &physics={},bool grab=false,bool approach=true,bool rush=false)
 {
     // Native WALK acquisition sweeps2u along analog wish. Stay outside that
     // distance until the catch window; a1.5u stand-off still acquires early.
@@ -240,7 +247,7 @@ inline Action approach_action(const prediction::State &s,const Target &t,Vec hal
     // wishspeed cap. The wish direction turns while there is braking room.
     // Enumerate legal yaw proposals, keeping the same measured target.
     const float speed=horizontal(vel),toward=closing_speed(distance,physics);
-    if(!grab&&distance>24&&speed>28&&toward>speed+1&&
+    if((!grab||rush)&&distance>24&&speed>28&&toward>speed+1&&
         distance>brake_travel(speed,physics.acceleration,1.f/64)+8)
     {
         const Vec n=error*(1/distance),tangent{-n.y,n.x,0};
@@ -287,17 +294,24 @@ bool rollout(Driver &d,const prediction::State &root,int ticks,Policy policy,Sto
     }))failed=true;
     return !failed&&out.count>0;
 }
-template<class Driver>bool catch_plan(Driver &d,const prediction::State &root,const Target &target,Vec half,float pitch,int ticks,bool approach,Plan &out,const Physics &physics={},const char **failure=nullptr,const Action *opening=nullptr)
+// rush only for a short drop left (hop at a ladder foot): a tall ladder keeps waiting for the fast-slide window
+inline bool rush_drop(const prediction::State &s,const Target &t,Vec half,const Physics &p)
+{return time_to_height(s.origin[2],s.velocity[2],catch_height(t,half),p.gravity)<=.5f;}
+// rush (log 12-09 10:53 a13/a14/a17: parked catch arrived late or attached outside the fast-slide window -> fell to the
+// floor): push into the face now, jump held from 6u, any attach that holds or lands = caught (ride_plan slides it down).
+// doomed: this forecast reached the floor uncaught or attached outside the window (not a face mismatch)
+template<class Driver>bool catch_plan(Driver &d,const prediction::State &root,const Target &target,Vec half,float pitch,int ticks,bool approach,Plan &out,const Physics &physics={},const char **failure=nullptr,const Action *opening=nullptr,bool rush=false,bool *doomed=nullptr)
 {
-    if(failure)*failure=nullptr;
+    if(failure)*failure=nullptr;if(doomed)*doomed=false;
     const auto fail=[&](const char *reason){if(failure)*failure=reason;return false;};
     const auto contact=face_contact(root,target,half);
     if(!target.bottom_known||root.origin[2]+half.z<target.bottom-.5f||
         (!approach&&(!contact.overlap||contact.gap<-.5f||contact.gap>2.f||!catch_window(root,target,half))))return fail("Outside validated catch contact / timing window");
     if(approach&&!reachable(root,target,half,physics))return fail("Ladder out of reach before the catch window");
     const bool support=floor_exit(target,half);
-    int first=-1;bool caught=false,rejected=false;float entry_speed{};Plan p;const char *rejection="Catch forecast rejected";
+    int first=-1;bool caught=false,rejected=false,mismatch=false;float entry_speed{};Plan p;const char *rejection="Catch forecast rejected";
     if(!rollout(d,root,ticks,[&](const auto &s,int index){if(ladder(s)){Action a;a.jump=1;a.pitch=pitch;a.yaw=into_yaw(target);return a;}
+        if(rush){auto a=approach_action(s,target,half,pitch,physics,true,approach,true);if(face_contact(s,target,half).gap>6)a.jump=0;return a;}
         if(index==0&&opening&&!catch_window(s,target,half))return *opening;
         // Preserve enough lateral overlap for the native cooldown, rather than
         // accepting a fast sideways pass after only two attached states.
@@ -309,7 +323,8 @@ template<class Driver>bool catch_plan(Driver &d,const prediction::State &root,co
         const auto &s=v.states[i+1];
         if(ladder(s))
         {
-            if(!face_matches(s,target)){rejection="Native catch face mismatch";rejected=true;return true;}
+            if(!face_matches(s,target)){rejection="Native catch face mismatch";rejected=mismatch=true;return true;}
+            if(rush){if(first<0)first=i;caught=ground(s)||i>first;return caught;}
             if(first<0&&!catch_window(v.states[i],target,half)){rejection="Native attachment before safe catch window";rejected=true;return true;}
             if(first<0){first=i;entry_speed=v.states[i].velocity[2];}
             if(support)
@@ -323,11 +338,12 @@ template<class Driver>bool catch_plan(Driver &d,const prediction::State &root,co
             }
             else if(i>first){caught=s.origin[2]<v.states[first].origin[2]-.1f||ground(s);return true;}
         }
-        else if(first>=0){caught=support&&ground(s);rejected=!caught;rejection="Native forecast left ladder before support";return true;}
+        else if(first>=0){caught=(support||rush)&&ground(s);rejected=!caught;rejection="Native forecast left ladder before support";return true;}
         return ground(s)||s.actual_move_type!=2&&s.actual_move_type!=9;
     },p))return fail(p.truncated?"Catch forecast budget exhausted before a usable step":"Native catch forecast or rewind failed");
+    if(doomed)*doomed=!caught&&!mismatch&&(rejected||ground(p.states[p.count]));
     if(rejected)return fail(rejection);
-    p.target=target;
+    p.target=target;p.rush=rush;
     if(caught){p.end=End::catching;p.score=10000.f+float(first);out=p;return true;}
     const bool unconfirmed_input=support&&std::any_of(p.actions.begin(),p.actions.begin()+p.count,[](const auto &a){return a.jump!=0;});
     if(first>=0||unconfirmed_input)
@@ -374,16 +390,18 @@ template<class Driver>bool ride_plan(Driver &d,const prediction::State &root,flo
 {
     if(!target.bottom_known)return false;
     const Vec normal{root.ladder_normal[0],root.ladder_normal[1],0};
-    for(int wait_mode=0;wait_mode<2;++wait_mode)for(bool ducked:{true,false})
+    // mode 0 / 1 = hold / release jump in the ladder cooldown, press at jump_ready; 2 = fresh press on every exit-ready tick.
+    // -1 rejected, 0 riding, 1 launched
+    const auto attempt=[&](int mode,bool ducked,Plan &p)
     {
-        if(ducked&&!crouch)continue;
-        bool detached=false,success=false,invalid=false,released=false;int walk_ticks=0;Plan p;
+        bool detached=false,success=false,invalid=false,released=false;int walk_ticks=0;
         const auto policy=[&](const prediction::State &s,int i){Action a;a.yaw=into_yaw(target);a.pitch=pitch;
             if(ladder(s))
             {
-                if(exit_ready(s,target,half)){a.jump=jump_ready(s)?2:wait_mode?0:1;a.duck=ducked&&jump_ready(s);return a;}
+                const bool press=mode==2||jump_ready(s);
+                if(exit_ready(s,target,half)){a.jump=press?2:mode==1?0:1;a.duck=ducked&&press;return a;}
                 if(near_bottom(s,target)&&!jump_ready(s)&&s.velocity[2]>=-200)
-                {a.jump=wait_mode?0:1;return a;}
+                {a.jump=mode==1?0:1;return a;}
                 // Preserve fast freefall only inside the actual native cooldown.
                 if(!jump_ready(s)&&s.velocity[2]<-200){a.jump=1;return a;}
                 a.forward=1;a.pitch=89;return a; // legal native down input, never a rotating side direction
@@ -416,18 +434,26 @@ template<class Driver>bool ride_plan(Driver &d,const prediction::State &root,flo
             }
             if(detached&&ladder(after)){invalid=true;return true;}
             return success;
-        },p)||invalid)continue;
+        },p)||invalid)return -1;
         p.target=target;const auto &last=p.states[p.count];
-        if(success){p.end=End::launch;p.score=10000+last.origin[2]+std::max(0.f,last.velocity[2])*.15f;}
-        else
+        if(success){p.end=End::launch;p.score=10000+last.origin[2]+std::max(0.f,last.velocity[2])*.15f;return 1;}
+        const bool descent=last.origin[2]<root.origin[2]-.05f;
+        const bool waiting=ladder(last)&&near_bottom(last,target)&&!jump_ready(root);
+        if(!descent&&!waiting&&!detached)return -1;
+        p.end=End::riding;p.score=root.origin[2]-last.origin[2];return 0;
+    };
+    for(int mode=0;mode<2;++mode)for(bool ducked:{true,false})
+    {
+        if(ducked&&!crouch)continue;
+        Plan p;const int result=attempt(mode,ducked,p);
+        if(result>0)
         {
-            const bool descent=last.origin[2]<root.origin[2]-.05f;
-            const bool waiting=ladder(last)&&near_bottom(last,target)&&!jump_ready(root);
-            if(!descent&&!waiting&&!detached)continue;
-            p.end=End::riding;p.score=root.origin[2]-last.origin[2];
+            // log 12-09 10:53 a15: landed inside the ladder cooldown, held jump 6 ticks standing until jump_ready
+            bool waited=false;for(int j=0;j<p.count;++j)waited=waited||(exit_ready(p.states[j],target,half)&&!jump_ready(p.states[j]));
+            Plan eager;if(waited&&d.admit(2)&&attempt(2,ducked,eager)>0&&eager.count<p.count)p=eager;
+            out=p;return true;
         }
-        if(p.score>out.score)out=p;
-        if(success)return true;
+        if(result==0&&p.score>out.score)out=p;
         if(!d.admit(2))break;
     }
     return out.count>0;

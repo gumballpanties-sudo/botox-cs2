@@ -17,14 +17,15 @@
 #include "../../../valve/structs/c_user_cmd.h"
 #include "../movement/movement.h"
 #include "../movement/edgebug/eb_logic.h"
+#include "../movement/shared/move_vars.h"
 #include "../view/view.h"
 
 namespace MovementInternal
 {
 	extern bool JumpBugActive, EdgeBugActive, PixelSurfActive, HeadSurfActive, TextureBugActive, EdgeSkipActive;
 	extern int EdgeSkipFired;
-	extern bool LegSurfActive;
-	extern std::uint32_t LegSurfHitCommand;
+	extern bool LegSurfActive, LegSurfLastHead;
+	extern std::uint32_t LegSurfHitCommand, ClassicHeldCommand;
 	extern int LegSurfHitType;
 	extern std::uint32_t BhopPressCommand, EdgeBugSoundCommand, EdgeSkipSoundCommand;
 }
@@ -335,7 +336,7 @@ namespace
 		int m_cand_tick = 0;
 		float m_cand_vz = 0.f;
 		int m_last_bug_tick = 0, m_chain = 0, m_ground_ticks = 0;
-		int m_tb_off = INT_MAX, m_as_off = INT_MAX, m_ps_off = INT_MAX;
+		int m_tb_off = INT_MAX, m_as_off = INT_MAX, m_ps_off = INT_MAX, m_bounce_off = INT_MAX;
 
 		bool m_ps_now = false, m_tb_now = false, m_as_now = false, m_ladder_now = false;
 		float m_eb_at = -1.f, m_wc_at = -1.f;
@@ -453,6 +454,20 @@ namespace
 	static_assert( hop_land_frac( -0.048828f, -300.f, 293.75f, 12.5f, 1.f / 64.f ) > 0.49f &&
 	               hop_land_frac( -0.048828f, -300.f, 293.75f, 12.5f, 1.f / 64.f ) < 0.51f );
 	static_assert( hop_land_frac( 0.f, 0.f, -12.5f, 12.5f, 1.f / 64.f ) == 1.f );
+
+	/* ledge ride / engine leg surf owner: 1 tb, 2 ps, 0 none. a bounce ( hit type 4 ) never gets here */
+	constexpr int surf_owner( const bool tb_bind, const bool classic, const bool ls_surf, const bool ls_ps )
+	{
+		if ( tb_bind )
+			return classic || ls_surf ? 1 : 0;
+		return classic || ( ls_surf && ls_ps ) ? 2 : 0;
+	}
+	static_assert( surf_owner( true, true, false, false ) == 1 );
+	static_assert( surf_owner( true, false, true, false ) == 1 );
+	static_assert( surf_owner( false, true, false, false ) == 2 );
+	static_assert( surf_owner( false, false, true, true ) == 2 );
+	static_assert( surf_owner( false, false, true, false ) == 0 ); /* air stuck bind's engine surf: neither */
+	static_assert( surf_owner( true, false, false, false ) == 0 );
 
 	void units_land( det_t& d, const int tick, const Vector3D& at )
 	{
@@ -616,14 +631,28 @@ namespace
 		if ( ls_hit )
 			d.m_ls_hit_seen = ls_hit_cmd;
 		const bool ls_bounce = ls_hit && MovementInternal::LegSurfHitType == 4;
-		const bool tb_like = ( tb_face && !ls_ps ) || ( pinned && ls_tb );
+		if ( fresh( ls_bounce, d.m_bounce_off ) ) {
+			print_detection( detect_bounce, "bounced", pick_prefix( ) );
+			if ( mvfx_due( 6 ) )
+				MESSAGE_INFO( "[mvfx] bounce prev_vz=%.2f xy=%.1f head=%d tick=%d", d.m_prev_vz, speed, MovementInternal::LegSurfLastHead ? 1 : 0, tick );
+		}
 
-		const bool tb_phys = ( tb_like && prev_ok && d.m_prev_vz < 0.f ) || ls_bounce;
+		/* a ledge ride's own on-edge count ( boosted rides swing vz -0.4 .. -6.6, never pinned ); the bind that ran it names it */
+		const bool classic = MovementInternal::ClassicHeldCommand && tick - static_cast< int >( MovementInternal::ClassicHeldCommand ) <= 2;
+		const bool ls_surf = ls_hit && MovementInternal::LegSurfHitType == 1 && !MovementInternal::LegSurfLastHead;
+		const bool tb_bind = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive( ) &&
+		                     !( Variables::Misc::PixelSurf && Variables::Misc::PixelSurfKey.IsActive( ) );
+		const int owner    = surf_owner( tb_bind, classic, ls_surf, ls_ps );
+		const bool tb_ride = owner == 1, ps_ride = owner == 2;
+		const bool tb_like = ( tb_face && !ls_ps ) || ( pinned && ls_tb ) || tb_ride;
+
+		const bool tb_phys = ( tb_like && prev_ok && d.m_prev_vz < 0.f ) || tb_ride;
 		if ( fresh( tb_phys, d.m_tb_off ) ) {
 			d.m_fired_tb++;
 			print_detection( detect_tb, "texturebugged", pick_prefix( ) );
 			if ( mvfx_due( 1 ) )
-				MESSAGE_INFO( "[mvfx] tb prev_vz=%.2f xy=%.1f sound=%d tick=%d", d.m_prev_vz, speed, GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ), tick );
+				MESSAGE_INFO( "[mvfx] tb prev_vz=%.2f xy=%.1f ride=%s sound=%d tick=%d", d.m_prev_vz, speed, classic ? "ledge" : ls_surf ? "engine" : "pin",
+				              GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ), tick );
 		}
 
 		/* the engine's hang ends every tick at v (0,0,0) (game stop dead), not pinned: its kept type 5 names it */
@@ -636,7 +665,7 @@ namespace
 				MESSAGE_INFO( "[mvfx] as vz=%.3f tick=%d", vz, tick );
 		}
 
-		const bool ps_phys = pinned && prev_pinned && speed > 0.f && !as_phys && !tb_like;
+		const bool ps_phys = ( ( pinned && prev_pinned && speed > 0.f ) || ps_ride ) && !as_phys && !tb_like;
 		if ( ps_phys )
 			d.m_units_trick_tick = tick;
 		if ( fresh( ps_phys, d.m_ps_off ) ) {

@@ -15,6 +15,5 @@ namespace AirStuckVars
 	inline bool Enabled = false;          // "airstuck"
 	inline Keybind Key;                   // "airstuck key"
 	inline bool Silent = true;            // "silent"
-	inline bool HitNotification = false;  // "hit notification"
 	inline float SearchMs = 7.9f;         // "search allowance", 0.5 .. 50 ms
 }

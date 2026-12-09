@@ -113,6 +113,7 @@ enum e_detection_types {
 	detect_es,
 	detect_hs,
 	detect_rb,
+	detect_bounce,
 	detect_max
 };
 
@@ -1083,7 +1084,6 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_air_stuck, false );
 		ADD_VARIABLE( key_bind_t, m_mv_air_stuck_key, key_bind_t( 0, 1 ) );
 		ADD_VARIABLE( bool, m_mv_air_stuck_silent, true );
-		ADD_VARIABLE( bool, m_mv_air_stuck_hit_notification, false );
 		ADD_VARIABLE( float, m_mv_air_stuck_search_ms, 7.9f );
 
 		ADD_VARIABLE( bool, m_mv_fireman, false );
