@@ -1,8 +1,4 @@
 /* visual port 12-07 unit impacts: ADD_VARIABLE lines only, appended inside n_variables::impl_t */
-		ADD_VARIABLE( bool, m_vp_impacts_death_sound, false );
-		ADD_VARIABLE( int, m_vp_impacts_death_sound_type, 2 );
-		ADD_VARIABLE( float, m_vp_impacts_death_sound_volume, 20.f );
-		ADD_VARIABLE( std::string, m_vp_impacts_death_sound_custom, "kill.wav" );
 		ADD_VARIABLE( bool, m_vp_impacts_hit_effect, false );
 		ADD_VARIABLE( c_color, m_vp_impacts_hit_effect_color, c_color( 173, 192, 255, 255 ) );
 		ADD_VARIABLE( float, m_vp_impacts_hit_effect_duration, 0.75f );

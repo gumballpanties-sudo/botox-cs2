@@ -11,6 +11,8 @@ void n_menu::impl_t::tab_movement( )
 			ImGui::PushID( id );
 			ImGui::Checkbox( "use duck pose", &GET_VARIABLE( g_variables.m_mv_leg_surf_duck_pose, bool ) );
 			ImGui::Checkbox( "acceleration", &GET_VARIABLE( g_variables.m_mv_leg_surf_accel, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_leg_surf_accel, bool ) )
+				ImGui::Checkbox( "legit acceleration", &GET_VARIABLE( g_variables.m_mv_leg_surf_accel_legit, bool ) );
 			ImGui::SliderFloat( "assist max fov", &fov, 0.f, 90.f, fov <= 0.f ? "off" : "%.0f deg", ImGuiSliderFlags_AlwaysClamp );
 			ImGui::SliderInt( "assist max ticks", &ticks, 0, 64, ticks <= 0 ? "off" : "%d", ImGuiSliderFlags_AlwaysClamp );
 			ImGui::PopID( );

@@ -3,7 +3,9 @@
 #include "../../../valve/structs/c_view_setup.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace
@@ -101,13 +103,15 @@ namespace
 		}
 	};
 
-	/* velocity removals: particles / world / players / viewmodel */
-	managed_convar_t g_particles{ "r_drawparticles" }, g_world{ "r_drawworld" }, g_players{ "r_drawcsplayers" }, g_viewmodel{ "r_drawviewmodel" };
+	/* velocity removals: particles / players / viewmodel. world: r_drawworld ( worldrenderer ) ignores a raw write, scene.cpp skips the
+	   aggregate draws instead ( read on render workers ) */
+	managed_convar_t g_particles{ "r_drawparticles" }, g_players{ "r_drawcsplayers" }, g_viewmodel{ "r_drawviewmodel" };
+	std::atomic< bool > g_world_removed{ false };
 
 	void convars( const bool off )
 	{
 		g_particles.apply( !off && GET_VARIABLE( g_variables.m_remove_particles, bool ), 0.0 );
-		g_world.apply( !off && GET_VARIABLE( g_variables.m_remove_world, bool ), 0.0 );
+		g_world_removed = !off && GET_VARIABLE( g_variables.m_remove_world, bool );
 		g_players.apply( !off && GET_VARIABLE( g_variables.m_remove_players, bool ), 0.0 );
 		g_viewmodel.apply( !off && GET_VARIABLE( g_variables.m_remove_viewmodel, bool ), 0.0 );
 	}
@@ -116,6 +120,53 @@ namespace
 	using set_alpha_fn = void( __fastcall* )( void*, std::uint8_t );
 	set_alpha_fn g_set_alpha = nullptr;
 	bool g_alpha_changed     = false;
+
+	void seh_set_alpha( void* entity, const std::uint8_t alpha )
+	{
+		__try {
+			g_set_alpha( entity, alpha );
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+		}
+	}
+
+	/* cs2 ragdoll = the dead C_CSPlayerPawn's own body ( materials.cpp ragdoll gravity writes its m_vRagdollDamageForce ); the client never
+	   reads cl_disable_ragdolls. dead pawns go alpha 0, back to 255 on respawn / off. runs after local_alpha so a dead local body stays hidden */
+	std::vector< std::uint32_t > g_hidden_pawns{ };
+
+	void ragdolls( const bool off )
+	{
+		if ( !g_set_alpha )
+			return;
+		/* out of game the bodies died with the map: forget them, never touch stale handles */
+		if ( !local_pawn( ) ) {
+			g_hidden_pawns.clear( );
+			return;
+		}
+		std::vector< std::uint32_t > hidden{ };
+		if ( !off && GET_VARIABLE( g_variables.m_remove_ragdolls, bool ) ) {
+			for ( int i = 1; i <= 64; i++ ) {
+				C_BaseEntity* const controller = EntitySystem::GetEntityByIndex( i );
+				if ( !controller || !controller->IsEntityPlayerController( ) )
+					continue;
+				const std::uint32_t* const handle = n_view::field< std::uint32_t >( controller, "CCSPlayerController", "m_hPlayerPawn" );
+				C_BaseEntity* const pawn          = handle ? EntitySystem::GetEntityByHandle( C_BaseHandle( *handle ) ) : nullptr;
+				if ( !pawn || pawn->GetHealth( ) > 0 )
+					continue;
+				seh_set_alpha( pawn, 0 );
+				hidden.push_back( *handle );
+			}
+			if ( !hidden.empty( ) && g_hidden_pawns.empty( ) ) {
+				static bool logged = false;
+				if ( !std::exchange( logged, true ) )
+					MESSAGE_INFO( "[vp_removals] ragdolls: %d dead pawn(s) hidden", static_cast< int >( hidden.size( ) ) );
+			}
+		}
+		for ( const std::uint32_t handle : g_hidden_pawns )
+			if ( std::find( hidden.begin( ), hidden.end( ), handle ) == hidden.end( ) )
+				if ( C_BaseEntity* const pawn = EntitySystem::GetEntityByHandle( C_BaseHandle( handle ) ) )
+					seh_set_alpha( pawn, 255 );
+		g_hidden_pawns = std::move( hidden );
+	}
 
 	void local_alpha( const bool off )
 	{
@@ -275,13 +326,17 @@ void n_vp_removals::frame_stage( const int stage )
 		return;
 	convars( false );
 	local_alpha( false );
+	ragdolls( false );
 }
 
 void n_vp_removals::restore( )
 {
 	convars( true );
 	local_alpha( true );
+	ragdolls( true );
 }
+
+bool n_vp_removals::world_removed( ) { return !g_ctx.m_unloading && g_world_removed.load( std::memory_order_relaxed ); }
 
 void n_vp_removals::override_fov( CViewSetup* setup, C_CSPlayerPawn* pawn )
 {

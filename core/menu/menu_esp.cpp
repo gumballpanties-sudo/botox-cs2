@@ -423,8 +423,6 @@ void esp_ui::draw_page( )
 
 		ImGui::Checkbox( "ragdolls##chams ragdolls", &GET_VARIABLE( g_variables.m_chams_ragdolls, bool ) );
 
-		chams_dropdown( "backtrack material", GET_VARIABLE( g_variables.m_chams_backtrack_layers, std::vector< int > ), GET_VARIABLE( g_variables.m_chams_backtrack_colors, std::vector< c_color > ), GET_VARIABLE( g_variables.m_chams_backtrack_dark_colors, std::vector< c_color > ) );
-
 		chams_dropdown( "shot material", GET_VARIABLE( g_variables.m_chams_shot_layers, std::vector< int > ), GET_VARIABLE( g_variables.m_chams_shot_colors, std::vector< c_color > ), GET_VARIABLE( g_variables.m_chams_shot_dark_colors, std::vector< c_color > ) );
 
 		if ( has_layers( GET_VARIABLE( g_variables.m_chams_shot_layers, std::vector< int > ) ) ) {
@@ -442,14 +440,6 @@ void esp_ui::draw_page( )
 			ImGui::SliderFloat( "sound max distance##sound esp chams", &GET_VARIABLE( g_variables.m_sound_esp_max_distance, float ), 0.f, 6000.f, "%.0f u",
 			                    ImGuiSliderFlags_AlwaysClamp );
 		}
-
-		ImGui::Checkbox( "backtrack xqz", &GET_VARIABLE( g_variables.m_chams_backtrack_xqz, bool ) );
-		ImGui::Combo( "backtrack type", &GET_VARIABLE( g_variables.m_chams_backtrack_type, int ), "oldest record\0all records\0aimbot target record\0" );
-
-		if ( GET_VARIABLE( g_variables.m_chams_backtrack_type, int ) == 1 )
-			ImGui::SliderInt( "backtrack max ghosts", &GET_VARIABLE( g_variables.m_chams_backtrack_max_ghosts, int ), 2, 64 );
-
-		ImGui::Checkbox( "backtrack tick gradient", &GET_VARIABLE( g_variables.m_chams_backtrack_gradient, bool ) );
 
 		ImGui::EndDisabled( );
 

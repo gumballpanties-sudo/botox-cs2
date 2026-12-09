@@ -71,12 +71,8 @@ namespace
 			if ( hash == 0x24470A87 ? first( logged_gamma ) : first( logged_bloom ) )
 				MESSAGE_INFO( "[vp_world] %s override live ( hash 0x%08X = %.3f )", hash == 0x24470A87 ? "gamma" : "bloom", hash, wanted );
 		}
-		alignas( 16 ) float wind[ 4 ];
-		if ( value && !g_ctx.m_unloading && g_post.m_in_game ) {
-			if ( n_vp_weather::on_set_shader_param( hash, wind ) )
-				value = wind;
+		if ( value && !g_ctx.m_unloading && g_post.m_in_game )
 			n_vp_surface::on_shader_param( hash, value );
-		}
 		return o_update_param( params, hash, value );
 	}
 

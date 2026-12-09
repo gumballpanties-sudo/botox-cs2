@@ -6,8 +6,6 @@
 #include "../../../valve/interfaces/global_vars.h"
 #include "../../../valve/math/math.h"
 
-#include <mmsystem.h>
-
 #include <algorithm>
 #include <atomic>
 #include <cfloat>
@@ -15,13 +13,9 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
-#include <format>
 #include <fstream>
-#include <iterator>
 #include <mutex>
 #include <vector>
-
-#pragma comment( lib, "winmm.lib" )
 
 /* velocity core\features\misc\impl\impacts.cpp on botox infra ( hit / miss logs removed 12-08, particle tracer = bullet tracers style,
    death effect = death particles type ). not ported: CCSUsrMsg_ReportHit hook ( marker spot = own bullet_impact near the hit bone instead ),
@@ -72,79 +66,7 @@ namespace
 		return node ? node->GetAbsOrigin( ) + ( view ? *view : Vector3D( ) ) : Vector3D( );
 	}
 
-	/* ---- output: sounds / particles ---- */
-
-	/* velocity sound_type: shop click, home click, bell, killcard, bullet casing, coin pickup, item drop, popcan, key press, custom */
-	constexpr const char* k_sounds[] = { "sounds/ui/panorama/mainmenu_press_shop_01", "sounds/ui/panorama/mainmenu_press_home_01", "sounds/training/timer_bell",
-		                                 "sounds/ui/killcard_1", "sounds/weapons/fx/tink/bullet_casing_07", "sounds/ui/coin_pickup_01", "sounds/ui/item_drop",
-		                                 "sounds/physics/metal/metal_popcan_impact_hard3", "sounds/weapons/c4/key_press7" };
-
-	/* custom = wav in C:\botox-cs2\sounds ( botox hit sound folder ), 16 bit pcm scaled by volume, other formats played as is */
-	void play_custom( const std::string& file, const float volume )
-	{
-		static std::vector< char > s_playing{ };
-		if ( file.empty( ) )
-			return;
-		std::filesystem::path path = std::filesystem::path( reinterpret_cast< const char8_t* >( file.c_str( ) ) );
-		if ( !path.is_absolute( ) )
-			path = std::filesystem::path( L"C:\\botox-cs2\\sounds" ) / path;
-		std::ifstream in( path, std::ios::binary );
-		std::vector< char > wav( ( std::istreambuf_iterator< char >( in ) ), std::istreambuf_iterator< char >( ) );
-		if ( wav.size( ) < 44 || std::memcmp( wav.data( ), "RIFF", 4 ) || std::memcmp( wav.data( ) + 8, "WAVE", 4 ) ) {
-			static bool logged = false;
-			if ( !std::exchange( logged, true ) )
-				MESSAGE_ERROR( "[vp_impacts] death sound: %s missing or not a wav", path.string( ).c_str( ) );
-			return;
-		}
-
-		const auto u16 = [ & ]( const std::size_t at ) {
-			std::uint16_t v = 0;
-			std::memcpy( &v, wav.data( ) + at, 2 );
-			return static_cast< int >( v );
-		};
-		int tag = 0, bits = 0;
-		const float scale = std::clamp( volume / 100.f, 0.f, 1.f );
-		for ( std::size_t at = 12; at + 8 <= wav.size( ); ) {
-			std::uint32_t chunk = 0;
-			std::memcpy( &chunk, wav.data( ) + at + 4, 4 );
-			const std::size_t body = at + 8;
-			if ( !std::memcmp( wav.data( ) + at, "fmt ", 4 ) && body + 16 <= wav.size( ) ) {
-				tag  = u16( body );
-				bits = u16( body + 14 );
-			} else if ( !std::memcmp( wav.data( ) + at, "data", 4 ) && tag == 1 && bits == 16 ) {
-				const std::size_t end = ( std::min )( body + static_cast< std::size_t >( chunk ), wav.size( ) );
-				for ( std::size_t i = body; i + 1 < end; i += 2 ) {
-					std::int16_t sample = 0;
-					std::memcpy( &sample, wav.data( ) + i, 2 );
-					sample = static_cast< std::int16_t >( sample * scale );
-					std::memcpy( wav.data( ) + i, &sample, 2 );
-				}
-			}
-			at = body + chunk + ( chunk & 1 );
-		}
-
-		/* SND_MEMORY + SND_ASYNC reads the buffer while playing: stop first, then swap */
-		PlaySoundW( nullptr, nullptr, 0 );
-		s_playing = std::move( wav );
-		PlaySoundW( reinterpret_cast< LPCWSTR >( s_playing.data( ) ), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT );
-	}
-
-	void play_death_sound( )
-	{
-		const int type     = GET_VARIABLE( g_variables.m_vp_impacts_death_sound_type, int );
-		const float volume = GET_VARIABLE( g_variables.m_vp_impacts_death_sound_volume, float );
-		if ( type == 9 ) {
-			play_custom( GET_VARIABLE( g_variables.m_vp_impacts_death_sound_custom, std::string ), volume );
-			return;
-		}
-		if ( type < 0 || type > 8 )
-			return;
-		const std::string command = std::format( "playvol {} {:.2f}", k_sounds[ type ], volume / 100.f );
-		static bool logged        = false;
-		if ( !std::exchange( logged, true ) )
-			MESSAGE_INFO( "[vp_impacts] death sound: first '%s'", command.c_str( ) );
-		n_misc_impl::exec_now( command.c_str( ) );
-	}
+	/* ---- output: particles ---- */
 
 	/* loose files under game\csgo load like precip's murky vpcf_c */
 	bool write_vpcf( )
@@ -261,8 +183,7 @@ namespace
 
 	bool any_hurt_feature( )
 	{
-		return GET_VARIABLE( g_variables.m_vp_impacts_death_sound, bool ) || GET_VARIABLE( g_variables.m_vp_impacts_hit_effect, bool ) ||
-		       GET_VARIABLE( g_variables.m_vp_impacts_hit_marker, bool );
+		return GET_VARIABLE( g_variables.m_vp_impacts_hit_effect, bool ) || GET_VARIABLE( g_variables.m_vp_impacts_hit_marker, bool );
 	}
 
 	void player_hurt( void* event )
@@ -278,7 +199,6 @@ namespace
 		const int damage   = n_hud::event_int( event, "dmg_health" );
 		const int hitgroup = n_hud::event_int( event, "hitgroup" );
 		const int health   = n_hud::event_int( event, "health" );
-		const bool kill    = health <= 0;
 		const float time   = now( );
 
 		static bool logged = false;
@@ -317,8 +237,6 @@ namespace
 			}
 		}
 
-		if ( kill && GET_VARIABLE( g_variables.m_vp_impacts_death_sound, bool ) )
-			play_death_sound( );
 		if ( GET_VARIABLE( g_variables.m_vp_impacts_hit_effect, bool ) )
 			g_hit_effect_time = time;
 	}
@@ -532,11 +450,10 @@ void n_vp_impacts::render( )
 	render_hit_effect( ImGui::GetBackgroundDrawList( ), now( ) );
 }
 
-void n_vp_impacts::shutdown( ) { PlaySoundW( nullptr, nullptr, 0 ); }
+void n_vp_impacts::shutdown( ) { }
 
 void n_vp_impacts::reset( )
 {
-	PlaySoundW( nullptr, nullptr, 0 );
 	std::scoped_lock lock( g_mutex );
 	g_markers.clear( );
 	g_boxes.clear( );

@@ -261,6 +261,7 @@ namespace MovementInternal
 
 	void HeadSurf(CUserCmd* pCommand, const PreState& pre);
 	bool WriteHeadSurf(CUserCmd* pCommand);
+	void HeadSurfWeapon(CUserCmd* pCommand); // RunLast: a weapon switch waits while the head surf owns the cmd
 
 	// ---- defined in head_surf\head_engine.cpp (hybrid: the leg surf engine's head mode on cmds the head surf does not steer) ----
 

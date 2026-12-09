@@ -2101,10 +2101,18 @@ void n_menu::impl_t::tab_misc( )
 			ImGui::OptionPopup(
 				"hit sound settings",
 				[]( ) {
-					ImGui::Combo( "sound##hitsound", &GET_VARIABLE( g_variables.m_hit_sound_type, int ),
-				                  "arena switch\0button\0money\0beep\0custom\0bell\0blip\0power switch\0" );
+					/* id 2 money = money_collect_01.wav, never shipped in C:\botox-cs2\sounds ( silent ): hidden, stale id snaps to arena switch */
+					static constexpr int k_ids[]       = { 0, 1, 3, 4, 5, 6, 7 };
+					static const char* const k_names[] = { "arena switch", "button", "beep", "custom", "bell", "blip", "power switch" };
+					int& type_var                      = GET_VARIABLE( g_variables.m_hit_sound_type, int );
+					int shown                          = 0;
+					for ( int i = 0; i < IM_ARRAYSIZE( k_ids ); i++ )
+						if ( k_ids[ i ] == type_var )
+							shown = i;
+					ImGui::Combo( "sound##hitsound", &shown, k_names, IM_ARRAYSIZE( k_names ) );
+					type_var = k_ids[ shown ];
 
-					if ( GET_VARIABLE( g_variables.m_hit_sound_type, int ) == 4 ) {
+					if ( type_var == 4 ) {
 						sound_file_combo( "sound file##hitsndpath", GET_VARIABLE( g_variables.m_hit_sound_custom, std::string ) );
 					}
 
@@ -2125,19 +2133,23 @@ void n_menu::impl_t::tab_misc( )
 				ImVec2( 220.f, -1.f ) );
 		}
 
-		/* where a player died; a pick the map never precached falls back to an energy splash.
-		   smoke / soul / bouncy balls / melt / minecraft are our own particles, balls only on your own kills */
+		/* where a player died. smoke / soul / bouncy balls / minecraft are our own particles ( balls only on your own kills ), fade = Mori vpcf.
+		   ids 0 1 2 4 7 9 were csgo particles kill_on_death never spawned: hidden, a stale one snaps to smoke puff */
 		ImGui::Checkbox( "death particles", &GET_VARIABLE( g_variables.m_death_particles, bool ) );
 		if ( GET_VARIABLE( g_variables.m_death_particles, bool ) ) {
 			ImGui::OptionPopup(
 				"death particles settings",
 				[]( ) {
-					ImGui::Combo( "effect##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_type, int ),
-					              "blood burst\0sparks\0confetti\0smoke puff\0explosion\0soul\0bouncy balls\0melt\0minecraft\0hl2 dissolve\0fade (mori)\0" );
-
-					const int type = GET_VARIABLE( g_variables.m_death_particles_type, int );
-					if ( ( type < 5 && type != 3 ) || type == 9 )
-						return;
+					static constexpr int k_ids[]           = { 3, 5, 6, 8, 10 };
+					static const char* const k_names[]     = { "smoke puff", "soul", "bouncy balls", "minecraft", "fade (mori)" };
+					int& type_var                          = GET_VARIABLE( g_variables.m_death_particles_type, int );
+					int shown                              = 0;
+					for ( int i = 0; i < IM_ARRAYSIZE( k_ids ); i++ )
+						if ( k_ids[ i ] == type_var )
+							shown = i;
+					ImGui::Combo( "effect##deathparticles", &shown, k_names, IM_ARRAYSIZE( k_names ) );
+					type_var       = k_ids[ shown ];
+					const int type = type_var;
 
 					/* Mori kill effect: fade.vpcf tinted rgb, no alpha */
 					if ( type == 10 ) {
@@ -2153,7 +2165,7 @@ void n_menu::impl_t::tab_misc( )
 						ImGui::Combo( "soul##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_soul_style, int ),
 						              "energy\0heavy electrical\0light electrical\0core\0explode\0" );
 
-					if ( type != 3 && type != 7 && type != 8 ) {
+					if ( type != 3 && type != 8 ) {
 						// color of the body part each particle comes from; color below = fallback when that part is off screen / behind a wall
 						ImGui::Checkbox( "model colors##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_model_colors, bool ) );
 						ImGui::Checkbox( "multicolor##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_multicolor, bool ) );
@@ -2174,12 +2186,11 @@ void n_menu::impl_t::tab_misc( )
 					if ( type == 6 )
 						ImGui::SliderInt( "balls##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_amount, int ), 5, 100, "%d",
 						                  ImGuiSliderFlags_AlwaysClamp );
-					else if ( type != 7 && type != 8 )
+					else if ( type != 8 )
 						ImGui::SliderInt( "amount##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_amount, int ), 1, 40,
 						                  "%d per bone", ImGuiSliderFlags_AlwaysClamp );
 
-					if ( type != 7 )
-						ImGui::SliderFloat( "size##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_size, float ), 0.5f, type == 6 ? 4.f : 3.f,
+					ImGui::SliderFloat( "size##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_size, float ), 0.5f, type == 6 ? 4.f : 3.f,
 						                    "%.1fx", ImGuiSliderFlags_AlwaysClamp );
 					if ( type != 8 )
 						ImGui::SliderFloat( "lifetime##deathparticles", &GET_VARIABLE( g_variables.m_death_particles_lifetime, float ), 1.f, 8.f,
@@ -2347,7 +2358,8 @@ void n_menu::impl_t::tab_misc( )
 						ImGui::Label( "%s", bot_names_status( ).c_str( ) );
 					}
 
-					ImGui::Checkbox( "random ping##botnames", &GET_VARIABLE( g_variables.m_bot_names_ping, bool ) );
+					ImGui::Checkbox( "remove bot prefix##botnames", &GET_VARIABLE( g_variables.m_bot_names_no_prefix, bool ) );
+					ImGui::Checkbox( "random ping##botnames",&GET_VARIABLE( g_variables.m_bot_names_ping, bool ) );
 					ImGui::Checkbox( "random rank + medal##botnames", &GET_VARIABLE( g_variables.m_bot_names_profile, bool ) );
 					ImGui::Checkbox( "teammate colors##botnames", &GET_VARIABLE( g_variables.m_bot_names_colors, bool ) );
 

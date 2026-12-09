@@ -579,18 +579,11 @@ namespace n_variables
 		ADD_VARIABLE( float, m_chams_glass_refract, 12.f );
 		ADD_VARIABLE( float, m_chams_glass_bump, 1.f );
 		ADD_VARIABLE( bool, m_chams_ragdolls, false );
-		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_backtrack_layers, -1 );
-		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_backtrack_colors, c_color( 114, 155, 221, 153 ) );
-		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_backtrack_dark_colors, c_color( 20, 30, 60, 153 ) );
-		ADD_VARIABLE( bool, m_chams_backtrack_xqz, false );
 		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_shot_layers, -1 );
 		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_shot_colors, c_color( 255, 255, 255, 200 ) );
 		ADD_VARIABLE_VECTOR( c_color, chams_max_layers, m_chams_shot_dark_colors, c_color( 60, 60, 60, 200 ) );
 		ADD_VARIABLE( float, m_chams_shot_duration, 2.f );
 		ADD_VARIABLE( bool, m_chams_shot_xqz, true );
-		ADD_VARIABLE( int, m_chams_backtrack_type, 0 );
-		ADD_VARIABLE( bool, m_chams_backtrack_gradient, false );
-		ADD_VARIABLE( int, m_chams_backtrack_max_ghosts, 8 );
 		ADD_VARIABLE( float, m_sound_esp_min_volume, 0.f );
 		ADD_VARIABLE( float, m_sound_esp_max_distance, 0.f );
 		ADD_VARIABLE_VECTOR( int, chams_max_layers, m_chams_sound_layers, -1 );
@@ -735,8 +728,6 @@ namespace n_variables
 		ADD_VARIABLE( c_color, m_custom_molotov_color, c_color( 255, 255, 255, 255 ) );
 		ADD_VARIABLE( bool, m_custom_blood, false );
 		ADD_VARIABLE( c_color, m_custom_blood_color, c_color( 255, 255, 255, 255 ) );
-		ADD_VARIABLE( bool, m_custom_precipitation, false );
-		ADD_VARIABLE( c_color, m_custom_precipitation_color, c_color( 255, 255, 255, 255 ) );
 		ADD_VARIABLE( bool, m_footstep_fx, false );
 		ADD_VARIABLE( int, m_footstep_fx_type, 0 );
 		ADD_VARIABLE( bool, m_footstep_fx_custom_color, false );
@@ -1063,6 +1054,7 @@ namespace n_variables
 		/* leg surf engine knobs, shared by the pixel surf and texture bug binds */
 		ADD_VARIABLE( bool, m_mv_leg_surf_duck_pose, true );
 		ADD_VARIABLE( bool, m_mv_leg_surf_accel, false );
+		ADD_VARIABLE( bool, m_mv_leg_surf_accel_legit, false );
 		ADD_VARIABLE( float, m_mv_leg_surf_assist_fov, 30.f );
 		ADD_VARIABLE( int, m_mv_leg_surf_assist_ticks, 32 );
 
@@ -1111,8 +1103,6 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_death_particles_multicolor, false );
 		ADD_VARIABLE( bool, m_death_particles_model_colors, false );
 		ADD_VARIABLE( bool, m_death_particles_glow, true );
-		ADD_VARIABLE( float, m_death_particles_melt_goo, 1.f );
-		ADD_VARIABLE( float, m_death_particles_melt_speed, 1.f );
 		ADD_VARIABLE( int, m_death_particles_mc_mode, 0 );
 		ADD_VARIABLE( float, m_death_particles_mc_xp_time, 10.f );
 		ADD_VARIABLE( key_bind_t, m_free_point_key, key_bind_t( 0, 1 ) );

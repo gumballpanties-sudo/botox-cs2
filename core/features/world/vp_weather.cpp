@@ -37,17 +37,6 @@ namespace
 	constexpr const char* k_color_stars = "particles/botox/vp_color_stars.vpcf";
 	constexpr const char* k_names[ kind_max ] = { "glow stars", "glow snow", "ash", "color snow", "wind rain", "color stars" };
 
-	constexpr std::uint32_t k_hash_wind_direction = 0xCDE54581;
-	constexpr std::uint32_t k_hash_wind_strength  = 0xEB0D997E;
-
-	struct transform_t {
-		float m_px, m_py, m_pz, m_pw;
-		float m_qx, m_qy, m_qz, m_qw;
-	};
-	static_assert( sizeof( transform_t ) == 0x20 );
-	/* client 0x180a11c30 ( mgr, effect, cp, const CTransform*, float ); SetControlPoint 0x180a11640 builds { pos, 1.f, quat } and calls it */
-	using fn_transform_t = bool( __fastcall* )( void*, int, int, const transform_t*, float );
-
 	constexpr int k_shapes = n_particle_shape::k_last + 1;
 	/* g.m_kind key of clipart shape s = k_clipart_key + s */
 	constexpr int k_clipart_key = kind_max;
@@ -59,8 +48,6 @@ namespace
 		int m_written = 0; // 0 unchecked, 1 ok, -1 failed
 		int m_clipart_written[ k_shapes ]{ };
 		bool m_logged[ kind_max + k_shapes ]{ };
-		bool m_transform_tried = false;
-		fn_transform_t m_transform = nullptr;
 	} g{ };
 
 	/* game\csgo\bin\win64\client.dll -> game\csgo, empty = failed */
@@ -149,15 +136,6 @@ namespace
 		return ok;
 	}
 
-	bool seh_transform( const fn_transform_t fn, void* manager, const int effect, const transform_t* transform )
-	{
-		__try {
-			return fn( manager, effect, 0, transform, 0.f );
-		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
-			return false;
-		}
-	}
-
 	/* kind = g.m_kind key ( clipart = k_clipart_key + shape ) */
 	void create( const int kind )
 	{
@@ -201,47 +179,6 @@ namespace
 	}
 
 	void point( const int effect, const int cp, const Vector3D& v ) { n_materials::particle_point( effect, cp, v ); }
-
-	/* velocity: wind on = cp 0 transform tilted up to 80 deg along the ( turbulent ) wind heading */
-	void rain_origin( const int effect, const Vector3D& origin )
-	{
-		void* const manager = n_materials::particle_manager( );
-		if ( !GET_VARIABLE( g_variables.m_vp_weather_wind, bool ) || !manager ) {
-			point( effect, 0, origin );
-			return;
-		}
-		if ( !g.m_transform_tried ) {
-			g.m_transform_tried = true;
-			g.m_transform       = reinterpret_cast< fn_transform_t >(
-                Utils::Memory::SignatureScan( "client.dll", "48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 48 83 EC 40 48 8B F9 49 8B E9" ) );
-			MESSAGE_INFO( "[vp_weather] SetControlPointTransform %p%s", reinterpret_cast< void* >( g.m_transform ), g.m_transform ? "" : " NOT FOUND ( rain not tilted )" );
-		}
-		if ( !g.m_transform ) {
-			point( effect, 0, origin );
-			return;
-		}
-
-		constexpr float k_rad = std::numbers::pi_v< float > / 180.f;
-		const float direction  = GET_VARIABLE( g_variables.m_vp_weather_wind_direction, float ) * k_rad;
-		const float strength   = std::clamp( GET_VARIABLE( g_variables.m_vp_weather_wind_strength, float ) / 5.f, 0.f, 1.f );
-		const float turbulence = std::clamp( GET_VARIABLE( g_variables.m_vp_weather_wind_turbulence, float ) / 5.f, 0.f, 1.f );
-		float vx = strength * std::cos( direction ), vy = strength * std::sin( direction );
-		if ( turbulence > 0.f ) {
-			const double time   = static_cast< double >( GetTickCount64( ) ) * 0.0006;
-			const float noise_x = static_cast< float >( 0.60 * std::sin( time * 0.90 + 0.3 ) + 0.30 * std::sin( time * 2.30 + 1.7 ) + 0.15 * std::sin( time * 5.10 + 4.2 ) );
-			const float noise_y = static_cast< float >( 0.60 * std::sin( time * 1.10 + 2.0 ) + 0.30 * std::sin( time * 2.70 + 0.5 ) + 0.15 * std::sin( time * 4.60 + 3.1 ) );
-			vx += turbulence * 0.9f * noise_x;
-			vy += turbulence * 0.9f * noise_y;
-		}
-		const float magnitude = ( std::min )( std::sqrt( vx * vx + vy * vy ), 1.f );
-		const float tilt      = magnitude * 80.f * k_rad;
-		const float heading   = vx != 0.f || vy != 0.f ? std::atan2( vy, vx ) : 0.f;
-		const float sine      = std::sin( tilt * 0.5f );
-		/* pw = 1 like the game's own SetControlPoint ( velocity wrote 0 ) */
-		const transform_t transform{ origin.x, origin.y, origin.z, 1.f, std::sin( heading ) * sine, -std::cos( heading ) * sine, 0.f, std::cos( tilt * 0.5f ) };
-		if ( !seh_transform( g.m_transform, manager, effect, &transform ) )
-			point( effect, 0, origin );
-	}
 }
 
 void n_vp_weather::stop( )
@@ -335,10 +272,7 @@ void run( const int kind, C_CSPlayerPawn* pawn )
 
 	if ( kind >= kind_color_snow && kind < kind_max ) {
 		const int effect = g.m_effects[ 0 ];
-		if ( kind == kind_wind_rain )
-			rain_origin( effect, origin );
-		else
-			point( effect, 0, origin );
+		point( effect, 0, origin );
 		point( effect, 1, color_255( GET_VARIABLE( g_variables.m_vp_weather_color, c_color ) ) );
 		return;
 	}
@@ -411,25 +345,3 @@ void run( const int kind, C_CSPlayerPawn* pawn )
 	}
 }
 } // namespace
-
-bool n_vp_weather::on_set_shader_param( const std::uint32_t hash, float* out )
-{
-	if ( hash != k_hash_wind_direction && hash != k_hash_wind_strength )
-		return false;
-	if ( !GET_VARIABLE( g_variables.m_vp_weather_wind, bool ) )
-		return false;
-	static std::atomic< bool > s_logged{ false };
-	if ( !s_logged.exchange( true ) )
-		MESSAGE_INFO( "[vp_weather] foliage wind param %08X first override", hash );
-	if ( hash == k_hash_wind_direction ) {
-		const float direction = GET_VARIABLE( g_variables.m_vp_weather_wind_direction, float ) * ( std::numbers::pi_v< float > / 180.f );
-		out[ 0 ]              = std::cos( direction );
-		out[ 1 ]              = std::sin( direction );
-		out[ 2 ] = out[ 3 ] = 0.f;
-		return true;
-	}
-	/* foliage packs low / high sway as ( strength, frequency, strength, frequency ) */
-	out[ 0 ] = out[ 2 ] = GET_VARIABLE( g_variables.m_vp_weather_wind_strength, float );
-	out[ 1 ] = out[ 3 ] = GET_VARIABLE( g_variables.m_vp_weather_wind_turbulence, float );
-	return true;
-}

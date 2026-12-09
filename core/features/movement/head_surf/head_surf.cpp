@@ -110,6 +110,8 @@ namespace
 		int64_t CopyCommand = -1;
 		HeadPlan Move;
 		float ViewYaw = 0.f;
+		float ViewPitch = 0.f;
+		uint64_t FirstButtons[3] = {};  // value / changed / scroll of the cmd's first pass (the trial's)
 		float StartForward = 0.f;
 		float StartLeft = 0.f;
 		uint32_t Command = 0;         // the cmd the plan is in, written again on every later pass
@@ -406,12 +408,37 @@ namespace
 		}
 	}
 
+	// A button step of the player's inside the tick (a shot, a reload, keys of a later CreateMove pass) cuts the move into pieces
+	// the trial never ran (game BuildSteps: a step at the moment of another cuts nothing): the catch is lost. Moved to 0; the duck
+	// is the plan's, walk / jump changes are dropped.
+	void SettleSteps(CUserCmd* pCommand)
+	{
+		auto& moves = pCommand->CSGOUserCmd.BaseUserCmd->SubtickMoves;
+		bool moved = false;
+		for (int i = 0; moves.pRep && i < StepCount(pCommand); ++i)
+		{
+			CSubtickMoveStep* pStep = moves.pRep->tElements[i];
+			if (!pStep || !pStep->Buttons || !(pStep->When > 0.f && pStep->When < 1.f))
+				continue;
+
+			pStep->SetBits(MOVESTEP_BITS_BUTTON);
+			pStep->Buttons &= ~static_cast<uint64_t>(IN_DUCK | IN_JUMP | IN_SPRINT);
+			if (pStep->Buttons)
+			{
+				pStep->SetBits(MOVESTEP_BITS_WHEN);
+				pStep->When = 0.f;
+				moved = true;
+			}
+		}
+		if (moved)
+			SortSubtickSteps(pCommand);
+	}
+
 	void Apply(CUserCmd* pCommand, float startForward, float startLeft, float viewYaw, const HeadPlan& plan, float cut, bool duckHeld)
 	{
 		ApplyMove(pCommand, startForward, startLeft, viewYaw, plan, cut, SILENT);
 		if (plan.Coast && cut > 0.f && cut < 1.f)
 			CoastFirstPiece(pCommand, startForward, startLeft, plan, cut);
-		DropEmptySteps(pCommand);
 
 		if (plan.Press)
 			PressDuck(pCommand, false);
@@ -420,6 +447,8 @@ namespace
 		else
 			ReleaseDuck(pCommand, plan.Release && duckHeld);
 
+		SettleSteps(pCommand);
+		DropEmptySteps(pCommand);
 		SyncButtons(pCommand);
 	}
 
@@ -2815,6 +2844,10 @@ namespace MovementInternal
         BeginRailCommand(pCommand->CommandNumber);
 
 		State.ViewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : pre.ViewAngles.y;
+		State.ViewPitch = pBase->ViewAngles ? pBase->ViewAngles->Angle.x : pre.ViewAngles.x;
+		State.FirstButtons[0] = pCommand->ButtonState.Value;
+		State.FirstButtons[1] = pCommand->ButtonState.ValueChanged;
+		State.FirstButtons[2] = pCommand->ButtonState.ValueScroll;
 
 		const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
 		const uint32_t flags = Read<uint32_t>(pawn, Field("C_BaseEntity", "m_fFlags"), 0);
@@ -3253,9 +3286,20 @@ namespace MovementInternal
 		if (!HeadSurfActive || !State.Active || State.Command != pCommand->CommandNumber || !Variables::Misc::HeadSurf)
 			return false;
 
+		// A later pass carries the mouse and keys moved since the first: the view, walk and jump go out as the trial ran them (the
+		// pitch too: the wish direction is cut from the full angles, a float apart = a catch apart). Freelook drops lived here.
 		CBaseUserCmdPB* pBase = pCommand->CSGOUserCmd.BaseUserCmd;
-		const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : State.ViewYaw;
-		Apply(pCommand, State.StartForward, State.StartLeft, viewYaw, State.Written, State.WrittenCut, State.WrittenDuckHeld);
+		if (pBase->ViewAngles && Finite(State.ViewPitch))
+		{
+			*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(pBase->ViewAngles) + 0x10) |= 1;
+			pBase->ViewAngles->Angle.x = State.ViewPitch;
+		}
+		Apply(pCommand, State.StartForward, State.StartLeft, State.ViewYaw, State.Written, State.WrittenCut, State.WrittenDuckHeld);
+		constexpr uint64_t FIRST = IN_JUMP | IN_SPRINT;
+		pCommand->ButtonState.Value = (pCommand->ButtonState.Value & ~FIRST) | (State.FirstButtons[0] & FIRST);
+		pCommand->ButtonState.ValueChanged = (pCommand->ButtonState.ValueChanged & ~FIRST) | (State.FirstButtons[1] & FIRST);
+		pCommand->ButtonState.ValueScroll = (pCommand->ButtonState.ValueScroll & ~FIRST) | (State.FirstButtons[2] & FIRST);
+		SyncButtons(pCommand);
 		MoveRebuiltCommand = pCommand->CommandNumber;
 
 		if (Planned.Command == pCommand->CommandNumber && Planned.DiffLogged != pCommand->CommandNumber)
@@ -3269,6 +3313,35 @@ namespace MovementInternal
 			}
 		}
 		return true;
+	}
+
+	// A weapon switch changes the max speed, so the air accel, under a cmd whose trial ran with the old one (the server takes the
+	// switch, the trial only the move): the catch is lost. It waits for the first cmd the head surf does not own.
+	void HeadSurfWeapon(CUserCmd* pCommand)
+	{
+		static int waiting = 0;
+		CBaseUserCmdPB* pBase = pCommand ? pCommand->CSGOUserCmd.BaseUserCmd : nullptr;
+		if (!pBase)
+			return;
+
+		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
+		const bool owned = HeadSurfActive && Variables::Misc::HeadSurf && pPawn && pPawn->IsEntityAlive();
+		if (owned && pBase->WeaponSelect)
+		{
+			if (pBase->WeaponSelect != waiting)
+				MESSAGE_INFO("[headsurf] weapon switch (%d) waits for the run to end", pBase->WeaponSelect);
+			waiting = pBase->WeaponSelect;
+			pBase->WeaponSelect = 0;
+		}
+		else if (!owned && waiting)
+		{
+			if (!pBase->WeaponSelect && pPawn && pPawn->IsEntityAlive())
+			{
+				pBase->SetBits(BASE_BITS_WEAPONSELECT);
+				pBase->WeaponSelect = waiting;
+			}
+			waiting = 0;
+		}
 	}
 
 	void DrawHeadSurf()

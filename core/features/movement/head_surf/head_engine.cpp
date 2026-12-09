@@ -71,6 +71,7 @@ namespace MovementInternal
 
 	bool WriteHeadSurfRide(CUserCmd* pCommand)
 	{
+		HeadSurfWeapon(pCommand);
 		if (HeadSurfActive && EngineCommand == pCommand->CommandNumber && LegSurfWrite(pCommand))
 			return true;
 		return WriteHeadSurf(pCommand);

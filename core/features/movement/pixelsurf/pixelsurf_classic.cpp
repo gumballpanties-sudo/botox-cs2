@@ -144,6 +144,7 @@ namespace
 		Vector3D Mins, Maxs;
 		float Standable = 0.7f;
 		float Reach = 0.f;  // rising: how far over the feet the apex goes (ledges up to there are found)
+		float Turn = 0.f;   // the mouse this cmd, deg (+ = left)
 		bool NoLock = false;    // NextFace: a fresh search, not the locked ledge
 		float SkipX = 0.f;      // NextFace: the face that ended, not taken again
 		float SkipY = 0.f;
@@ -962,6 +963,7 @@ namespace
 
 	constexpr float ENTRY_GAP = 0.021f;
 	constexpr float HOVER_GAP = 0.0276f;
+	constexpr float RISE_FAR = 8.f, RISE_PART = 0.1f, RISE_OFF = 2.f; // rising under the top: standoff = part of the height left, at most off
 	constexpr double DRAW_MS = 1.4;
 	constexpr double BACK_MS = 1.6;
 	constexpr double LOOK_MS = 1.2;     // the approach's look into the command that crosses the ledge
@@ -1295,9 +1297,11 @@ namespace
 	constexpr float BOOST_FLOOR = 0.006f;
 	constexpr int BOOST_HELD = 4;
 
-	bool Accelerate(Search& search, Rim& edge, const AirModel::Player& start, const Ahead& base, double until, Ahead& out, float& lean)
+	// side != 0 (legit): only a lean and key to that side of the flight (+ = left), as the mouse turns
+	bool Accelerate(Search& search, Rim& edge, const AirModel::Player& start, const Ahead& base, double until, Ahead& out, float& lean, float side = 0.f)
 	{
 		const auto along = [&](const AirModel::Player& player) { return player.Velocity.x * edge.AlongX + player.Velocity.y * edge.AlongY; };
+		const bool intoLeft = search.NormalX * start.Velocity.y - search.NormalY * start.Velocity.x > 0.f;
 		const float baseGap = GapTo(search, edge, base.After.Origin);
 		const int needed = BOOST_HELD;
 		// speed boost: gain >= 0.1 u/s, gap drift <= 0.015 from this cmd's plain hold
@@ -1306,6 +1310,9 @@ namespace
 
 		for (float push : { 12.f, -12.f, 6.f, -6.f, 24.f, -24.f, 3.f, -3.f })
 		{
+			// push > 0 = into the wall
+			if (side != 0.f && ((push > 0.f) == intoLeft ? 1.f : -1.f) != side)
+				continue;
 			for (int k : { 8, 4, 12, 2, 6, 10, 14 })
 			{
 				if (ElapsedMs(search) >= until)
@@ -1315,7 +1322,7 @@ namespace
 				AirModel::Player player = start;
 				float x, y;
 				const MovePlan first = KeyFor(search, edge, player, push, x, y, part);
-				if (first.Left == 0.f)
+				if (first.Left == 0.f || first.Left * side < 0.f)
 					continue;
 				AirModel::Tick(edge.Air, player, x, y, 1.f, part * 0.015625f);
 				if (player.OnGround || player.Touched || player.Origin.z - TopAt(edge, player.Origin) < -0.16f)
@@ -1921,8 +1928,11 @@ namespace
 				}
 			}
 
-			// "acceleration" menu knob: a faster cut that still holds, else the plain hold
-			if (LegSurfVars::Accel && best.Held >= 4)
+			// "acceleration" menu knob: a faster cut that still holds, else the plain hold.
+			// legit: only while the mouse turns, the lean and key to its side; no zigzag (it flips sides inside the tick)
+			const bool legit = LegSurfVars::AccelLegit;
+			const float side = search.Turn > 0.01f ? 1.f : search.Turn < -0.01f ? -1.f : 0.f;
+			if (LegSurfVars::Accel && best.Held >= 4 && (!legit || side != 0.f))
 			{
 				Ahead fast;
 				float lean = 0.f;
@@ -1931,7 +1941,7 @@ namespace
 				// zigzag first, the single cut below when no shape is taken
 				StrafePhases phases;
 				int shape = -1;
-				if (Zigzag(search, edge, start, best, ElapsedMs(search) + ZIG_MS, fast, phases, shape))
+				if (!legit && Zigzag(search, edge, start, best, ElapsedMs(search) + ZIG_MS, fast, phases, shape))
 				{
 					const float gain = speedAlong(fast.After) - speedAlong(best.After);
 					const bool live = SameLive(search, fast.First, fast.After, 0.f, &phases);
@@ -1950,12 +1960,13 @@ namespace
 				}
 				LastShape = -1;
 
-				if (Accelerate(search, edge, start, best, ElapsedMs(search) + ACCEL_MS, fast, lean))
+				if (Accelerate(search, edge, start, best, ElapsedMs(search) + ACCEL_MS, fast, lean, legit ? side : 0.f))
 				{
 					const bool live = SameLive(search, fast.First, fast.After, fast.Cut);
 					if (Every(AccelLog, 250))
-						MESSAGE_INFO("[ps] boost: %+.3f u/s along (%.1f), cut %d/64, lean %.0f, %d held ahead: %s", speedAlong(fast.After) - speedAlong(best.After),
-							speedAlong(fast.After), static_cast<int>(fast.Cut * 64.f + 0.5f), lean, fast.Held, live ? "taken" : "the game's movement ends elsewhere");
+						MESSAGE_INFO("[ps] boost: %+.3f u/s along (%.1f), cut %d/64, lean %.0f, %d held ahead%s: %s", speedAlong(fast.After) - speedAlong(best.After),
+							speedAlong(fast.After), static_cast<int>(fast.Cut * 64.f + 0.5f), lean, fast.Held, legit ? (side > 0.f ? ", legit left" : ", legit right") : "",
+							live ? "taken" : "the game's movement ends elsewhere");
 					if (live)
 					{
 						++State.Boosts;
@@ -2026,7 +2037,12 @@ namespace
 			// rising ticks ahead brake at air friction 0.25 (air_model FrictionOf), also when this one still has 1
 			const float brake = player.Velocity.z > 0.f ? 2.f * edge.Accel * 0.25f : 0.f;
 			float x, y;
-			MovePlan plan = KeyFor(search, edge, player, away - SpeedTo(gap - ENTRY_GAP, brake), x, y);
+			// rising far under the top (jump / jb up to it): no nearer than a part of the height left, never pushed off. Lab 12-09 a3: hugging a
+			// polygon wall from 26 under hit the next face's joint (206 -> 0 u/s); 220 -> 244 caught, other rows same or better
+			const float under = top - player.Origin.z;
+			const float rest = below && under > RISE_FAR ? (std::min)(under * RISE_PART, RISE_OFF) : 0.f;
+			const float aim = (std::max)(ENTRY_GAP, (std::min)(gap, rest));
+			MovePlan plan = KeyFor(search, edge, player, away - SpeedTo(gap - aim, brake), x, y);
 			if (!haveFirst)
 			{
 				first = plan;
@@ -2034,7 +2050,7 @@ namespace
 
 				// The wall goes on over the ledge: the trace lets nothing that goes straight at it nearer than 7/8 of its 1/32. So to there,
 				// and further in only by a small part of the fall (the texturebug hovers the same way).
-				if (gap < 1.f)
+				if (gap < 1.f && aim <= ENTRY_GAP)
 				{
 					const float fall = (std::max)(std::fabs(EdgeVz(edge, player) - half) * 0.015625f, 0.5f);
 					float aims[10];
@@ -2206,6 +2222,8 @@ namespace MovementInternal
 		Search search;
 		QueryPerformanceCounter(&search.Started);
 		TracesLeft = TRACE_BUDGET;
+		// every cmd, before any return: MouseTurn compares with the cmd before
+		search.Turn = MouseTurn(pCommand ? pCommand->CommandNumber : 0, pre.ViewAngles.y);
 
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
 		CCSPlayerController* pController = Globals::LocalPlayerController;

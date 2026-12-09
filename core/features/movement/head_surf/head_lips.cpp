@@ -1,7 +1,13 @@
 #include "head_lips.h"
+#include "hull_faces.h"
+#include <cfloat>
+#include <unordered_map>
+#include "../../world/map_geo/resource_runtime.h"
+#include "../../world/map_geo/geometry_view.h"
 
 using namespace TrickCore;
 using namespace PhysicsMesh;
+namespace mg = n_vp_mapgeo;
 
 namespace
 {
@@ -22,6 +28,11 @@ namespace
 	constexpr ULONGLONG WALL_LIFE = 6000;       // ms without seeing it
 	constexpr int SAMPLES = 60;                 // traces of one try of a piece
 	constexpr double TEST_BUDGET_MS = 0.5;      // a command
+
+	// Props, pipes and beams are convex hulls (de_nuke: 5988 of them), not meshes: the trace's shape has no RnMesh_t, so their
+	// faces come from the map file the map geometry runtime decodes. Their walls carry this instead of a mesh address.
+	constexpr uintptr_t HULLS = ~uintptr_t(0);
+	constexpr float HULL_RECOLLECT = 128.f;
 
 	struct Wall
 	{
@@ -65,6 +76,18 @@ namespace
 
 	SRWLOCK LinesLock = SRWLOCK_INIT;
 	std::vector<Line> Drawn;
+
+	struct HullShape
+	{
+		float Min[3], Max[3];
+		double CentreX = 0.0, CentreY = 0.0;
+		uint32_t Shape = 0;
+	};
+
+	std::shared_ptr<const n_vp_mapgeo::Geometry> HullGeometry;   // kept alive while its shapes are indexed
+	std::vector<HullShape> HullShapes;
+	Vector3D HullAt;
+	bool HullsRead = false;
 
 	// how far the lines go (the slider)
 	float Distance()
@@ -132,6 +155,132 @@ namespace
 				return wall.Lips.size() < MAX_LIPS;
 			});
         head_continuation::stitch(wall.Lips);
+	}
+
+	void DropHullWalls()
+	{
+		if (std::erase_if(Walls, [](const Wall& wall) { return wall.Mesh == HULLS; }))
+			++WallsVersion;
+	}
+
+	// the solid hulls of the loaded map, boxed once a map. False: the map file is not decoded (yet).
+	bool IndexHulls()
+	{
+		const auto snapshot = mg::ResourceSnapshotNow();
+		const std::shared_ptr<const mg::Geometry> geometry = snapshot && snapshot->status == mg::RuntimeStatus::Ready && snapshot->prepared ? snapshot->prepared->geometry : nullptr;
+		if (geometry == HullGeometry)
+			return geometry != nullptr;
+
+		HullGeometry = geometry;
+		HullShapes.clear();
+		HullsRead = false;
+		DropHullWalls();
+		if (!geometry)
+			return false;
+
+		const mg::Geometry& g = *geometry;
+		for (uint32_t s = 0; s < g.shapes.size(); ++s)
+		{
+			const mg::Shape& shape = g.shapes[s];
+			if (shape.kind != mg::ShapeKind::Hull || !(shape.flags & (mg::Solid | mg::PlayerClip)) || !shape.triangleCount ||
+				static_cast<size_t>(shape.firstTriangle) + shape.triangleCount > g.triangles.size())
+				continue;
+
+			HullShape hull{ { FLT_MAX, FLT_MAX, FLT_MAX }, { -FLT_MAX, -FLT_MAX, -FLT_MAX } };
+			hull.Shape = s;
+			size_t points = 0;
+			for (uint32_t t = shape.firstTriangle; t < shape.firstTriangle + shape.triangleCount; ++t)
+			{
+				for (const uint32_t index : { g.triangles[t].a, g.triangles[t].b, g.triangles[t].c })
+				{
+					if (index >= g.vertices.size())
+						continue;
+					const mg::Vec3& p = g.vertices[index];
+					const float at[3] = { p.x, p.y, p.z };
+					for (int k = 0; k < 3; ++k)
+					{
+						hull.Min[k] = (std::min)(hull.Min[k], at[k]);
+						hull.Max[k] = (std::max)(hull.Max[k], at[k]);
+					}
+					hull.CentreX += p.x;
+					hull.CentreY += p.y;
+					++points;
+				}
+			}
+			if (!points)
+				continue;
+			hull.CentreX /= static_cast<double>(points);
+			hull.CentreY /= static_cast<double>(points);
+			HullShapes.push_back(hull);
+		}
+
+		MESSAGE_INFO("[headsurf] %zu solid hulls of the map (props, pipes, beams) read for lips", HullShapes.size());
+		return true;
+	}
+
+	// the hull faces around the player as walls, their level lower edges as lips, the nearest walls first
+	void CollectHulls(const Vector3D& origin)
+	{
+		if (!IndexHulls())
+			return;
+		if (HullsRead && std::fabs(origin.x - HullAt.x) < HULL_RECOLLECT && std::fabs(origin.y - HullAt.y) < HULL_RECOLLECT &&
+			std::fabs(origin.z - HullAt.z) < HULL_RECOLLECT)
+			return;
+
+		HullsRead = true;
+		HullAt = origin;
+		DropHullWalls();
+
+		const mg::Geometry& g = *HullGeometry;
+		const ULONGLONG now = GetTickCount64();
+		std::vector<Wall> found;
+		std::unordered_map<uint64_t, size_t> planes;   // de_nuke A site: ~1350 planes with lips in reach, mostly crate bottoms
+		for (const HullShape& hull : HullShapes)
+		{
+			if (hull.Min[0] > origin.x + COLLECT_FLAT || hull.Max[0] < origin.x - COLLECT_FLAT || hull.Min[1] > origin.y + COLLECT_FLAT ||
+				hull.Max[1] < origin.y - COLLECT_FLAT || hull.Min[2] > origin.z + COLLECT_UP || hull.Max[2] < origin.z - COLLECT_UP)
+				continue;
+
+			const mg::Shape& shape = g.shapes[hull.Shape];
+			for (uint32_t t = shape.firstTriangle; t < shape.firstTriangle + shape.triangleCount; ++t)
+			{
+				const mg::Triangle& triangle = g.triangles[t];
+				if (triangle.a >= g.vertices.size() || triangle.b >= g.vertices.size() || triangle.c >= g.vertices.size())
+					continue;
+
+				const mg::Vec3 &a = g.vertices[triangle.a], &b = g.vertices[triangle.b], &c = g.vertices[triangle.c];
+				Vector3D corners[3] = { Vector3D(a.x, a.y, a.z), Vector3D(b.x, b.y, b.z), Vector3D(c.x, c.y, c.z) };
+				head_hulls::Face face;
+				if (!head_hulls::Vertical(corners[0], corners[1], corners[2], hull.CentreX, hull.CentreY, face))
+					continue;
+
+				Wall piece;
+				piece.Mesh = HULLS;
+				piece.Normal = Vector3D(face.NormalX, face.NormalY, 0.f);
+				piece.Face = face.Plane;
+				piece.Centre = origin;
+				piece.Seen = now;
+				AddLips(piece, corners);
+				if (piece.Lips.empty())
+					continue;
+
+				// one wall a plane (faces 0.1 apart may land in two: both are found)
+				const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(std::lround(face.Plane * 10.0))) << 32) |
+					(static_cast<uint64_t>(std::lround(face.NormalX * 10000.f) + 20000) << 16) | static_cast<uint64_t>(std::lround(face.NormalY * 10000.f) + 20000);
+				const auto [it, fresh] = planes.try_emplace(key, found.size());
+				if (fresh)
+					found.push_back(std::move(piece));
+				else if (found[it->second].Lips.size() < MAX_LIPS)
+					found[it->second].Lips.insert(found[it->second].Lips.end(), std::make_move_iterator(piece.Lips.begin()), std::make_move_iterator(piece.Lips.end()));
+			}
+		}
+
+		for (Wall& wall : found)
+		{
+			head_continuation::stitch(wall.Lips);
+			Walls.push_back(std::move(wall));
+		}
+		++WallsVersion;
 	}
 
 	// ---- the tries ----
@@ -503,11 +652,11 @@ namespace
 			return;
 		}
 
-		if (Walls.size() >= MAX_WALLS)
+		if (std::count_if(Walls.begin(), Walls.end(), [](const Wall& wall) { return wall.Mesh != HULLS; }) >= static_cast<ptrdiff_t>(MAX_WALLS))
 		{
-			size_t oldest = 0;
-			for (size_t i = 1; i < Walls.size(); ++i)
-				if (Walls[i].Seen < Walls[oldest].Seen)
+			size_t oldest = Walls.size();
+			for (size_t i = 0; i < Walls.size(); ++i)
+				if (Walls[i].Mesh != HULLS && (oldest == Walls.size() || Walls[i].Seen < Walls[oldest].Seen))
 					oldest = i;
 			Walls.erase(Walls.begin() + oldest);
 		}
@@ -570,6 +719,7 @@ namespace HeadLips
 	void Reset()
 	{
 		Walls.clear();
+		HullsRead = false;
 		++WallsVersion;
 		HaveGround = false;
 		AcquireSRWLockExclusive(&LinesLock);
@@ -599,7 +749,7 @@ namespace HeadLips
 		const ULONGLONG now = GetTickCount64();
 		for (size_t i = 0; i < Walls.size();)
 		{
-			if (now - Walls[i].Seen > WALL_LIFE)
+			if (Walls[i].Mesh != HULLS && now - Walls[i].Seen > WALL_LIFE)
 			{
 				Walls.erase(Walls.begin() + i);
 				++WallsVersion;
@@ -624,6 +774,7 @@ namespace HeadLips
 		}
 		++ScanStep;
 
+		CollectHulls(origin);
 		TestLips(origin);
 
 		if (Variables::Misc::HeadSurfLines && (Building.Active || now - LinesTime > 100) && BuildLines(origin, top < 63.f))

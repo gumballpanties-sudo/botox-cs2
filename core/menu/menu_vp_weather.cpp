@@ -49,19 +49,3 @@ void menu_vp_weather_precip( )
 	default: break;
 	}
 }
-
-/* world page "weather" group, own row: foliage sway + wind rain tilt */
-void menu_vp_weather( )
-{
-	ImGui::Checkbox( "wind", &GET_VARIABLE( g_variables.m_vp_weather_wind, bool ) );
-	if ( !GET_VARIABLE( g_variables.m_vp_weather_wind, bool ) )
-		return;
-	ImGui::OptionPopup(
-		"wind settings##vp wind",
-		[ & ]( ) {
-			ImGui::SliderFloat( "strength##vp wind", &GET_VARIABLE( g_variables.m_vp_weather_wind_strength, float ), 0.f, 5.f, "%.1f" );
-			ImGui::SliderFloat( "direction##vp wind", &GET_VARIABLE( g_variables.m_vp_weather_wind_direction, float ), 0.f, 360.f, "%.0f" );
-			ImGui::SliderFloat( "turbulence##vp wind", &GET_VARIABLE( g_variables.m_vp_weather_wind_turbulence, float ), 0.f, 5.f, "%.1f" );
-		},
-		ImVec2( 220.f, -1.f ) );
-}

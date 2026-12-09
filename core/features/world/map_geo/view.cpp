@@ -2,6 +2,7 @@
 #include "resource_runtime.h"
 #include "geometry_view.h"
 #include "../world_internal.h"
+#include "../../movement/shared/move_vars.h"
 
 #include <algorithm>
 #include <cmath>
@@ -191,7 +192,8 @@ namespace n_vp_mapgeo
 		const bool enabled = GET_VARIABLE( g_variables.m_map_geo_collision, bool ) || GET_VARIABLE( g_variables.m_map_geo_clips, bool ) ||
 		                     GET_VARIABLE( g_variables.m_map_geo_seams, bool );
 		const bool in_game = Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( );
-		UpdateResourceRuntime( in_game ? g_level : std::string( ), enabled, enabled );
+		/* head surf reads the hull lips ( props, pipes, beams ) from the same decoded world_physics */
+		UpdateResourceRuntime( in_game ? g_level : std::string( ), enabled || Variables::Misc::HeadSurf, enabled );
 
 		const auto snapshot = ResourceSnapshotNow( );
 		if ( snapshot )

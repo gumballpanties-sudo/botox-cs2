@@ -270,8 +270,8 @@ var SpParkStock = function (owner) {
 	}
 };
 
-if (SpOwner)
-	SpBuild(SpOwner);
+/* never find the plate by id: on a re-run the old one is still alive ( DeleteAsync ) and would take the stock avatar down with it */
+var SpPlate = SpOwner ? SpBuild(SpOwner) : null;
 
 var SpGeneration = (typeof SpGeneration === 'undefined' ? 0 : SpGeneration) + 1;
 
@@ -292,9 +292,9 @@ var SpWatch = function () {
 	if (!owner)
 		return;
 
-	var plate = owner.FindChildTraverse('Spec');
+	var plate = SpPlate;
 	if (!plate || !plate.IsValid())
-		plate = SpBuild(owner);
+		plate = SpPlate = SpBuild(owner);
 
 	var watching = SpWatching(owner) || SpHudDiffers();
 	if (plate) {

@@ -42,6 +42,7 @@ namespace
 		std::string m_real, m_written;
 
 		bool m_assigned          = false;
+		bool m_unflagged         = false;
 		std::string m_bot_name   = { };
 		int m_stats[ fake_count ] = { };
 		fake_t m_fakes[ fake_count ];
@@ -353,6 +354,30 @@ namespace
 		return want != before;
 	}
 
+	/* clan getter ( client 0x18088a210 ) shows "#SFUI_scoreboard_lbl_bot" when controller m_fFlags has bit 8 ( cs2 FL_FAKECLIENT,
+	   not structs.h 1 << 9 ) = the "BOT" before bot names in scoreboard / killfeed. csgo cleared userinfo fakeplayer the same way */
+	constexpr std::uint32_t k_fake_client = 1u << 8;
+
+	bool fake_flag( slot_t& slot, bool on )
+	{
+		std::uint32_t* flags = field< std::uint32_t >( slot.m_controller, "C_BaseEntity", "m_fFlags" );
+		if ( !flags )
+			return false;
+		if ( on && ( *flags & k_fake_client ) ) {
+			*flags &= ~k_fake_client;
+			slot.m_unflagged = true;
+			return true;
+		}
+		if ( !on && slot.m_unflagged ) {
+			slot.m_unflagged = false;
+			if ( !( *flags & k_fake_client ) ) {
+				*flags |= k_fake_client;
+				return true;
+			}
+		}
+		return false;
+	}
+
 	char* name_field( CCSPlayerController* controller ) { return field< char >( controller, "CBasePlayerController", "m_iszPlayerName" ); }
 
 	/* controller name rebuild ( client 0x18089f020 ): m_iszPlayerName -> sanitize -> m_sSanitizedPlayerName ( what scoreboard,
@@ -419,6 +444,7 @@ namespace
 				write_name( slot.m_controller, name, slot.m_real );
 			for ( int f = 0; f < fake_count; f++ )
 				fake_int( field< int >( slot.m_controller, "CCSPlayerController", k_fake_fields[ f ] ), slot.m_fakes[ f ], false, 0 );
+			fake_flag( slot, false );
 			n_misc_impl::player_ui_refresh( index - 1 );
 		}
 		slot = { };
@@ -489,6 +515,7 @@ void n_misc_impl::names_frame( )
 	const bool want_ping    = bot_names && GET_VARIABLE( g_variables.m_bot_names_ping, bool );
 	const bool want_profile = bot_names && GET_VARIABLE( g_variables.m_bot_names_profile, bool );
 	const bool want_color   = bot_names && GET_VARIABLE( g_variables.m_bot_names_colors, bool );
+	const bool want_unbot   = bot_names && GET_VARIABLE( g_variables.m_bot_names_no_prefix, bool );
 
 	std::vector< menu_player_t > snapshot;
 	std::uint64_t snapshot_xuid[ 65 ]{ };
@@ -521,6 +548,7 @@ void n_misc_impl::names_frame( )
 			const bool on = slot.m_bot && ( f == fake_ping ? want_ping : want_profile );
 			ui_dirty[ i ] |= fake_int( field< int >( slot.m_controller, "CCSPlayerController", k_fake_fields[ f ] ), slot.m_fakes[ f ], on, slot.m_stats[ f ] );
 		}
+		ui_dirty[ i ] |= fake_flag( slot, slot.m_bot && want_unbot );
 
 		if ( slot.m_hltv )
 			continue;

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <utility>
 
 
 namespace
@@ -91,6 +92,10 @@ void n_hud::hit_on_hurt( C_BaseEntity* victim, const int damage, const int hitgr
 	if ( GET_VARIABLE( g_variables.m_hit_marker, bool ) )
 		++g_hit_serial;
 
+	static bool s_logged = false;
+	if ( !std::exchange( s_logged, true ) )
+		MESSAGE_INFO( "[f_hud] first own hit: hit sound %d type %d volume %.2f", GET_VARIABLE( g_variables.m_hit_sound, bool ),
+		              GET_VARIABLE( g_variables.m_hit_sound_type, int ), GET_VARIABLE( g_variables.m_hit_sound_volume, float ) );
 	if ( GET_VARIABLE( g_variables.m_hit_sound, bool ) )
 		Movement::PlayTrickSound( Movement::trick_sound_hit );
 

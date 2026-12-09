@@ -56,6 +56,7 @@ void MoveVars::Sync( )
 
 	LegSurfVars::DuckPose    = On( g_variables.m_mv_leg_surf_duck_pose );
 	LegSurfVars::Accel       = On( g_variables.m_mv_leg_surf_accel );
+	LegSurfVars::AccelLegit  = On( g_variables.m_mv_leg_surf_accel_legit );
 	LegSurfVars::AssistFov   = Flt( g_variables.m_mv_leg_surf_assist_fov, 0.f, 90.f );
 	LegSurfVars::AssistTicks = Int( g_variables.m_mv_leg_surf_assist_ticks, 0, 64 );
 

@@ -1,6 +1,7 @@
 #include "world_internal.h"
 #include "../materials/materials.h"
 #include "vp_surface.h"
+#include "../view/vp_removals.h"
 
 #include <algorithm>
 #include <array>
@@ -261,6 +262,13 @@ namespace
 	/* CAggregateSceneObjectDesc DrawArray: world / prop texture swap ( same prim layout ) + which group each aggregate is */
 	void* __fastcall hk_draw_aggregate_desc( void* a1, void* a2, void* data, int count, void* a5, void* a6, void* a7, void* a8 )
 	{
+		/* velocity remove world: world geometry + baked static props skipped whole ( every pass, so no depth / shadows left ) */
+		if ( n_vp_removals::world_removed( ) ) {
+			static std::atomic< bool > s_logged{ false };
+			if ( !s_logged.exchange( true ) )
+				MESSAGE_INFO( "[f_world] remove world live: aggregate draw skipped ( %d prims )", count );
+			return nullptr;
+		}
 		if ( !g_ctx.m_unloading && data && count > 0 && count <= ( 1 << 20 ) ) {
 			auto* prims = static_cast< n_materials::draw_primitive_t* >( data );
 			if ( g_cfg.m_mask & ( ( 1 << group_world ) | ( 1 << group_prop ) ) )

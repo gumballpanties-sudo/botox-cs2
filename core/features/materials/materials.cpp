@@ -193,7 +193,6 @@ namespace
 		/* weapon vtable[380] ( +0xbe0 ) = weapon type, the same call the original makes: 5 = sniper rifle */
 		return Utils::Memory::CallVMT< int >( weapon, 380 ) == 5;
 	}
-	managed_convar_t g_no_ragdolls{ "cl_disable_ragdolls" };
 
 	/* ---- game event listener ( CGameEventManager vtable[3] AddListener, [5] RemoveListener ) ---- */
 
@@ -755,7 +754,6 @@ void f_materials::on_frame_stage( const int stage )
 			unlisten( );
 			g_fullbright.apply( false, 0.0 );
 			g_force_crosshair = false;
-			g_no_ragdolls.apply( false, 0.0 );
 			smoke_frame( true );
 			n_materials::textures_frame( true );
 			n_materials::sheen_frame( true );
@@ -782,7 +780,6 @@ void f_materials::on_frame_stage( const int stage )
 		const bool scoped    = pawn && scoped_offset && *reinterpret_cast< bool* >( reinterpret_cast< std::uintptr_t >( pawn ) + scoped_offset );
 		g_force_crosshair = GET_VARIABLE( g_variables.m_force_crosshair, bool ) && pawn && pawn->IsEntityAlive( ) && !scoped;
 	}
-	g_no_ragdolls.apply( GET_VARIABLE( g_variables.m_remove_ragdolls, bool ), 1.0 );
 
 	smoke_frame( false );
 	footstep_frame( );

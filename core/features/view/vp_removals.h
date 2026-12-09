@@ -13,4 +13,6 @@ namespace n_vp_removals
 	void restore( );
 	/* game thread, n_world::camera_override_view before f_view aspect */
 	void override_fov( CViewSetup* setup, C_CSPlayerPawn* pawn );
+	/* any thread ( scene.cpp aggregate draw ): remove world on */
+	bool world_removed( );
 }

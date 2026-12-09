@@ -328,7 +328,11 @@ namespace
 			path = std::wstring(k_folder) + k_builtin[request.m_index < 5 ? request.m_index - 1 : request.m_index - 2];
 
 		if (const clip_t* clip = clip_for(path, request.m_volume))
+		{
 			play_clip(*clip, path, request.m_hit);
+			if (g_logged.size() < 256 && g_logged.insert(L"played|" + path).second)
+				MESSAGE_INFO("[mvfx] sound first play: %s ( %s )", narrow(path).c_str(), request.m_hit ? "hit slot" : "trick slot");
+		}
 	}
 
 	DWORD WINAPI worker(LPVOID)

@@ -4,7 +4,6 @@
 #include "websurf_math.h"
 
 void menu_vp_weather_precip( );
-void menu_vp_weather( );
 void menu_vp_removals( );
 void menu_vp_removals_viewmodel( );
 void menu_vp_removals_viewmodel_popup( );
@@ -74,24 +73,25 @@ void n_menu::impl_t::tab_visuals( )
 			ImGui::Checkbox( "fullbright", &GET_VARIABLE( g_variables.m_fullbright, bool ) );
 
 			{
-				// built ins ( index = e_skybox_type ), then sets found in csgo\materials\skybox ( rescanned on open )
-				static const char* const k_skyboxes[] = { "off",        "cloudy",     "night",     "night (blue)", "baggage",    "tibet",
-				                                          "vietnam",    "lunacy",     "embassy",   "italy",        "jungle",     "office",
-				                                          "daylight 1", "daylight 2", "daylight 3", "daylight 4",  "day 02_05",  "nuke blank",
-				                                          "dust blank", "venice",     "vertigo",   "vertigo blue", "dust",       "aztec" };
+				// built ins ( index = e_skybox_type ), nullptr = csgo sky cs2 does not ship ( textures.cpp k_skyboxes "" ), then sets found in
+				// csgo\materials\skybox ( rescanned on open )
+				static const char* const k_skyboxes[] = { "off",        "cloudy", "night",   nullptr,      nullptr, nullptr, nullptr,
+				                                          nullptr,      nullptr,  "italy",   "jungle",     "office", "daylight", nullptr,
+				                                          nullptr,      nullptr,  nullptr,   "nuke",       nullptr, nullptr, "vertigo",
+				                                          nullptr,      "dust",   "aztec" };
 				static_assert( IM_ARRAYSIZE( k_skyboxes ) == e_skybox_type::skybox_minecraft );
 
 				int& skybox         = GET_VARIABLE( g_variables.m_skybox, int );
 				std::string& custom = GET_VARIABLE( g_variables.m_skybox_custom, std::string );
 				const char* preview = skybox == e_skybox_type::skybox_custom ? custom.c_str( )
-				                      : skybox >= 0 && skybox < e_skybox_type::skybox_minecraft ? k_skyboxes[ skybox ]
-				                                                                                : "off";
+				                      : skybox >= 0 && skybox < e_skybox_type::skybox_minecraft && k_skyboxes[ skybox ] ? k_skyboxes[ skybox ]
+				                                                                                                          : "off";
 				if ( ImGui::BeginCombo( "skybox", preview ) ) {
 					if ( ImGui::IsWindowAppearing( ) )
 						g_edicts.scan_custom_skyboxes( );
 
 					for ( int i = 0; i < e_skybox_type::skybox_minecraft; i++ )
-						if ( ImGui::Selectable( k_skyboxes[ i ], skybox == i ) )
+						if ( k_skyboxes[ i ] && ImGui::Selectable( k_skyboxes[ i ], skybox == i ) )
 							skybox = i;
 
 					for ( const std::string& name : g_edicts.m_custom_skyboxes )
@@ -193,14 +193,6 @@ void n_menu::impl_t::tab_visuals( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "custom precipitation color", &GET_VARIABLE( g_variables.m_custom_precipitation, bool ) );
-			if ( GET_VARIABLE( g_variables.m_custom_precipitation, bool ) ) {
-				ImGui::SameLine( );
-				ImGui::ColorEdit4( "##custom precipitation color picker", &GET_VARIABLE( g_variables.m_custom_precipitation_color, c_color ),
-				                   color_picker_alpha_flags );
-			}
-
-			menu_vp_weather( );
 		}
 		menu_group_end( );
 

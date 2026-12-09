@@ -19,7 +19,8 @@ namespace MovementInternal
 		sw.Bounce = bounceBind && Variables::Misc::BounceLeg;
 		sw.HeadBounce = bounceBind && Variables::Misc::BounceHead;
 		sw.AirStuck = bounce && AirStuckVars::Enabled && AirStuckVars::Key.IsActive();
-		sw.Accel = LegSurfVars::Accel;
+		// the engine's boost flips its lean inside the tick: never legit
+		sw.Accel = LegSurfVars::Accel && !LegSurfVars::AccelLegit;
 		// a rising tick only searches bounces: the bounce bind's own duck pose / assist
 		if (sw.AnyBounce() && (pre.Velocity.z > LegSurf::RISE_VZ || (!leg && !head && !sw.AirStuck)))
 		{

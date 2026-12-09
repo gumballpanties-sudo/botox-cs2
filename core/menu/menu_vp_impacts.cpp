@@ -58,19 +58,4 @@ void menu_vp_impacts( )
 			},
 			ImVec2( 220.f, -1.f ) );
 	}
-
-	ImGui::Checkbox( "death sound##vpimp", &GET_VARIABLE( g_variables.m_vp_impacts_death_sound, bool ) );
-	if ( GET_VARIABLE( g_variables.m_vp_impacts_death_sound, bool ) ) {
-		ImGui::OptionPopup(
-			"death sound settings##vpimp",
-			[ ]( ) {
-				ImGui::Combo( "type##vpimpds", &GET_VARIABLE( g_variables.m_vp_impacts_death_sound_type, int ),
-				              "shop click\0home click\0bell\0killcard\0bullet casing\0coin pickup\0item drop\0popcan\0key press\0custom\0" );
-				ImGui::SliderFloat( "volume##vpimpds", &GET_VARIABLE( g_variables.m_vp_impacts_death_sound_volume, float ), 1.f, 100.f, "%.0f%%",
-				                    ImGuiSliderFlags_AlwaysClamp );
-				if ( GET_VARIABLE( g_variables.m_vp_impacts_death_sound_type, int ) == 9 )
-					sound_file_combo( "sound##vpimpds", GET_VARIABLE( g_variables.m_vp_impacts_death_sound_custom, std::string ) );
-			},
-			ImVec2( 220.f, -1.f ) );
-	}
 }

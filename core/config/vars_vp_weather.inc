@@ -23,7 +23,3 @@
 		ADD_VARIABLE( float, m_vp_weather_ash_gravity_y, 0.f );
 		ADD_VARIABLE( float, m_vp_weather_ash_gravity_z, -200.f );
 		ADD_VARIABLE( c_color, m_vp_weather_color, c_color( 117, 120, 142, 144 ) );
-		ADD_VARIABLE( bool, m_vp_weather_wind, false );
-		ADD_VARIABLE( float, m_vp_weather_wind_strength, 3.f );
-		ADD_VARIABLE( float, m_vp_weather_wind_direction, 0.f );
-		ADD_VARIABLE( float, m_vp_weather_wind_turbulence, 1.f );
