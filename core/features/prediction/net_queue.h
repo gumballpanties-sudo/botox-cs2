@@ -35,7 +35,34 @@ namespace net_queue
 		return executed < lastChecked || executed - lastChecked > 128 ? executed + 1 : lastChecked + 1;
 	}
 
-	// automatic queue length (0..2 ticks, the server's cap): up at once, down one step per quiet window; a step down that
+	// levels 0..2 = queue ticks (server min queue cap 2); 3..5 = extra cl_tickpacket_recvmargin_desired on top of queue 2. The
+	// client clock aims the earliest arrival at queue/64 + margin, the server trims only past cq_buffer_bloat_msecs_max (150 ms
+	// = 10 ticks, engine2 0x180004e60 / server 0x180ecc6e0): 31 + 5 + 60 ms leaves 3 ticks for bursts
+	constexpr int MAX_LEVEL = 5;
+	constexpr float BASE_MARGIN_MS = 5.f; // engine default
+
+	inline int QueueTicks(int level)
+	{
+		return level < 2 ? level : 2;
+	}
+
+	inline float MarginMs(int level)
+	{
+		constexpr float extra[MAX_LEVEL + 1] = { 0.f, 0.f, 0.f, 15.f, 35.f, 60.f };
+		return BASE_MARGIN_MS + extra[level < 0 ? 0 : level > MAX_LEVEL ? MAX_LEVEL : level];
+	}
+
+	// fewer cmds than server ticks (game minimized = 43/s, 13:56 log; low fps) starves the queue at any depth: not the network.
+	// judged per substituted cmd: ms between the cmd 8 before it and it being made, 0 = unknown. A span over 2 s = stale ring
+	// slot (reconnect restarts numbers), not a slow client: minimized still makes a cmd every ~23 ms
+	inline bool CmdPaceOk(unsigned long long madeMs, unsigned long long made8BeforeMs)
+	{
+		if (!madeMs || !made8BeforeMs || madeMs < made8BeforeMs || madeMs - made8BeforeMs > 2000)
+			return true;
+		return (madeMs - made8BeforeMs) * 56 <= 8 * 1000; // >= 56 cmds/s
+	}
+
+	// automatic level: up at once, down one step per quiet window; a step down that
 	// substitutes undo within the window doubles it (19:17-19:25 log: 2 -> 1 at ping 59 came back 3-34 s later, 3 times)
 	struct Auto
 	{
@@ -62,8 +89,8 @@ namespace net_queue
 			if (now - a.LastRaise >= 5.0 && a.Level + 1 > want)
 				want = a.Level + 1;
 		}
-		if (want > 2)
-			want = 2;
+		if (want > MAX_LEVEL)
+			want = MAX_LEVEL;
 		if (want > a.Level)
 		{
 			if (substituted && now - a.LastDrop < a.Quiet)

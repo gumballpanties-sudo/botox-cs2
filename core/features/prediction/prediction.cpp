@@ -326,13 +326,25 @@ namespace
 	// engine2 cl_tickpacket_desired_queuelength (float 0..5, default 0, not archived; cl_net_buffer_ticks writes it too). Every
 	// send (0x1800611a0 / 0x180062f90) turns max(it, sv_cq_min_queue) ticks + cl_tickpacket_recvmargin_desired (5 ms) into the
 	// cl_cq_min_queue userinfo and paces cmds to arrive that early; the server then keeps that many queued (server.dll 0x180b62520
-	// clamps 0..2). At 0 any cmd more than 5 ms late finds the queue empty and gets substituted.
-	struct NetState
+	// clamps 0..2). At 0 any cmd more than 5 ms late finds the queue empty and gets substituted. Past queue 2 the margin itself
+	// grows (net_queue.h MarginMs): the clock aims the earliest arrival at it, the server keeps up to 150 ms queued.
+	struct NetVar
 	{
-		CConVar* Queue = nullptr;
+		const char* Name;
+		CConVar* Var = nullptr;
 		bool Looked = false;
 		net_queue::Hold Held;
+	};
+
+	struct NetState
+	{
+		NetVar Queue{ "cl_tickpacket_desired_queuelength" };
+		NetVar Margin{ "cl_tickpacket_recvmargin_desired" };
 		net_queue::Auto Auto;
+		ULONGLONG RateStart = 0;
+		int RateCount = 0, CmdRate = 64; // cmds/s over the last window, log only
+		ULONGLONG MadeMs[256] = {};      // cmd & 0xff: when it was made
+		uint32_t LocalSubstituteCount = 0;
 		int LastChecked = 0;
 		uint32_t Current = 0;
 		uint64_t TrialsSeen = 0;
@@ -343,44 +355,61 @@ namespace
 		ULONGLONG LastLog = 0;
 	} netState;
 
-	void QueueRestore(const char* why)
+	CConVar* FindNetVar(NetVar& v)
 	{
-		if (!netState.Held.Applied || !netState.Queue)
-			return;
-		// the game sets the queue from cl_net_buffer_ticks (client 0x18105be80); a change to exactly our value is invisible to Take
-		static CConVar* const buffer = Interfaces::pConVar ? Interfaces::pConVar->GetConVar("cl_net_buffer_ticks") : nullptr;
-		if (buffer && buffer->nType == 3) // 3 = int32
-			netState.Held.User = static_cast<float>(buffer->value.i32);
-		netState.Queue->value.fl = net_queue::Release(netState.Held, netState.Queue->value.fl);
-		MESSAGE_INFO("[prediction] cmd queue back to %.0f (%s)", netState.Queue->value.fl, why);
-	}
-
-	CConVar* QueueVar()
-	{
-		if (!netState.Looked)
+		if (!v.Looked)
 		{
-			netState.Looked = true;
-			netState.Queue = Interfaces::pConVar ? Interfaces::pConVar->GetConVar("cl_tickpacket_desired_queuelength") : nullptr;
-			if (netState.Queue && netState.Queue->nType != 7) // 7 = float (lua_api e_cvar_type)
-				netState.Queue = nullptr;
-			if (!netState.Queue)
-				MESSAGE_ERROR("[prediction] cl_tickpacket_desired_queuelength missing or not a float: high ping buffer off");
+			v.Looked = true;
+			v.Var = Interfaces::pConVar ? Interfaces::pConVar->GetConVar(v.Name) : nullptr;
+			if (v.Var && v.Var->nType != 7) // 7 = float (lua_api e_cvar_type)
+				v.Var = nullptr;
+			if (!v.Var)
+				MESSAGE_ERROR("[prediction] %s missing or not a float: high ping buffer part off", v.Name);
 		}
-		return netState.Queue;
+		return v.Var;
 	}
 
-	void QueueApply(int ticks, int ping, bool substituted)
+	void Release(NetVar& v, const char* why)
 	{
-		if (!QueueVar())
+		if (!v.Held.Applied || !v.Var)
 			return;
+		if (&v == &netState.Queue)
+		{
+			// the game sets the queue from cl_net_buffer_ticks (client 0x18105be80); a change to exactly our value is invisible to Take
+			static CConVar* const buffer = Interfaces::pConVar ? Interfaces::pConVar->GetConVar("cl_net_buffer_ticks") : nullptr;
+			if (buffer && buffer->nType == 3) // 3 = int32
+				v.Held.User = static_cast<float>(buffer->value.i32);
+		}
+		v.Var->value.fl = net_queue::Release(v.Held, v.Var->value.fl);
+		MESSAGE_INFO("[prediction] %s back to %.0f (%s)", v.Name, v.Var->value.fl, why);
+	}
 
-		float& value = netState.Queue->value.fl;
-		const float want = net_queue::Take(netState.Held, value, static_cast<float>(ticks));
+	void Hold(NetVar& v, float target, int ping, bool substituted)
+	{
+		if (!FindNetVar(v))
+			return;
+		float& value = v.Var->value.fl;
+		const float want = net_queue::Take(v.Held, value, target);
 		if (value != want)
 		{
-			MESSAGE_INFO("[prediction] cmd queue %.0f -> %.0f ticks (ping %d ms%s)", value, want, ping, substituted ? ", the server substituted our cmds" : "");
+			MESSAGE_INFO("[prediction] %s %.0f -> %.0f (auto %d, ping %d ms%s)", v.Name, value, want, netState.Auto.Level, ping, substituted ? ", the server substituted our cmds" : "");
 			value = want;
 		}
+	}
+
+	void QueueRestore(const char* why)
+	{
+		Release(netState.Queue, why);
+		Release(netState.Margin, why);
+	}
+
+	void QueueApply(int level, int ping, bool substituted)
+	{
+		Hold(netState.Queue, static_cast<float>(net_queue::QueueTicks(level)), ping, substituted);
+		if (level > 2)
+			Hold(netState.Margin, net_queue::MarginMs(level), ping, substituted);
+		else
+			Release(netState.Margin, "auto: queue alone holds");
 	}
 }
 
@@ -394,9 +423,12 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 
 	// trials run before this in the same CreateMove pass: they belong to this cmd
 	const uint32_t command = pCmd->CommandNumber;
+	const ULONGLONG now = GetTickCount64();
 	if (command != netState.Current)
 	{
 		netState.Current = command;
+		++netState.RateCount;
+		netState.MadeMs[command & 0xff] = now;
 		netState.TrialCmd[command & 0xff] = 0;
 		netState.WorkMs[command & 0xff] = 0.f;
 	}
@@ -423,7 +455,10 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 				++netState.SubstituteCount;
 				netState.TrialSubstituteCount += netState.TrialCmd[number & 0xff];
 				netState.SlowSubstituteCount += netState.WorkMs[number & 0xff] > SLOW_CMD_MS;
-				substituted = true;
+				if (net_queue::CmdPaceOk(netState.MadeMs[number & 0xff], netState.MadeMs[(number - 8) & 0xff]))
+					substituted = true;
+				else
+					++netState.LocalSubstituteCount;
 			}
 		}
 		netState.LastChecked = executed;
@@ -435,7 +470,12 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 		ping = *reinterpret_cast<const int*>(reinterpret_cast<uintptr_t>(Globals::LocalPlayerController) + pingOffset);
 
 	// ping 0 = listen server, or the scoreboard not filled in yet: keep what holds
-	const ULONGLONG now = GetTickCount64();
+	if (now - netState.RateStart >= 1000)
+	{
+		netState.CmdRate = static_cast<int>(netState.RateCount * 1000ull / (now - netState.RateStart));
+		netState.RateCount = 0;
+		netState.RateStart = now;
+	}
 	if (g_ctx.m_unloading || !GET_VARIABLE(g_variables.m_mv_net_buffer, bool))
 	{
 		// auto level + quiet window kept: they describe the connection, not the switch (19:21:57 off/on restarted at 0)
@@ -453,11 +493,12 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 		return;
 	netState.LastLog = now;
 	static CConVar* const asked = Interfaces::pConVar ? Interfaces::pConVar->GetConVar("cl_cq_min_queue") : nullptr;
-	MESSAGE_INFO("[prediction] net: ping %d ms, cmd queue %.0f (auto %d, server told %d) | %u of %u acked cmds ran as server substitutes (%u had trials) | %u corrections (max %.3f u, %.2f u/s) | shoot pos %u calls, %u drawn eye fallbacks, max %.3f u off drawn | our cmd time max %.1f ms, %u cmds over %.0f ms (%u of the substitutes)",
-		ping, QueueVar() ? netState.Queue->value.fl : -1.f, netState.Auto.Level, asked ? asked->value.i32 : -1, netState.SubstituteCount, netState.Acked,
-		netState.TrialSubstituteCount, Corrections, MaxCorrection, MaxVelocityCorrection, ShootCalls, ShootMisses, MaxShootDiff,
+	MESSAGE_INFO("[prediction] net: ping %d ms, cmd queue %.0f, recv margin %.0f ms (auto %d, server told %d), %d cmds/s | %u of %u acked cmds ran as server substitutes (%u had trials, %u made too slow here: ignored) | %u corrections (max %.3f u, %.2f u/s) | shoot pos %u calls, %u drawn eye fallbacks, max %.3f u off drawn | our cmd time max %.1f ms, %u cmds over %.0f ms (%u of the substitutes)",
+		ping, FindNetVar(netState.Queue) ? netState.Queue.Var->value.fl : -1.f, FindNetVar(netState.Margin) ? netState.Margin.Var->value.fl : -1.f,
+		netState.Auto.Level, asked ? asked->value.i32 : -1, netState.CmdRate, netState.SubstituteCount, netState.Acked,
+		netState.TrialSubstituteCount, netState.LocalSubstituteCount, Corrections, MaxCorrection, MaxVelocityCorrection, ShootCalls, ShootMisses, MaxShootDiff,
 		netState.MaxWorkMs, netState.SlowCount, SLOW_CMD_MS, netState.SlowSubstituteCount);
-	netState.Acked = netState.SubstituteCount = netState.TrialSubstituteCount = netState.SlowCount = netState.SlowSubstituteCount = 0;
+	netState.Acked = netState.SubstituteCount = netState.TrialSubstituteCount = netState.LocalSubstituteCount = netState.SlowCount = netState.SlowSubstituteCount = 0;
 	netState.MaxWorkMs = 0.f;
 	Corrections = ShootCalls = ShootMisses = 0;
 	MaxCorrection = MaxVelocityCorrection = MaxShootDiff = 0.f;
