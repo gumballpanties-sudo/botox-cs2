@@ -140,12 +140,14 @@ namespace
 		bool Ok = false;
 		bool Catch = false;
 		Vector3D Origin, Velocity;
+		Vector3D Start, StartVelocity;  // the trial's start (this cmd's, from the game's command start)
 		int Fragile = -1;
 		char Steps[320] = {};
 		uint32_t DiffLogged = 0;
 	};
 	PlanCheck Planned;
 	ULONGLONG PlanLog = 0;
+	Vector3D SearchStart, SearchStartVelocity;  // the cmd being searched, for Planned
 
 	void StepSignature(CUserCmd* pCommand, char* out, size_t size)
 	{
@@ -194,6 +196,8 @@ namespace
 		Planned.Catch = caught;
 		Planned.Origin = Vector3D(head_audit::picked_origin[0], head_audit::picked_origin[1], head_audit::picked_origin[2]);
 		Planned.Velocity = Vector3D(head_audit::picked_velocity[0], head_audit::picked_velocity[1], head_audit::picked_velocity[2]);
+		Planned.Start = SearchStart;
+		Planned.StartVelocity = SearchStartVelocity;
 		StepSignature(pCommand, Planned.Steps, sizeof(Planned.Steps));
 	}
 
@@ -2957,7 +2961,21 @@ namespace MovementInternal
 					FragileText(Planned.Fragile, fragile), Ping(pController));
 			if (Planned.Catch && Planned.Fragile >= 0)
 				++FragileSeen[(off > 0.002f ? 2 : 0) + (Planned.Fragile ? 1 : 0)];
+
+			// A dropped catch at 0 corrections (12-09 nuke clip: 19 of 1937): the end-of-CreateMove run of the sent cmd (Prediction::Post,
+			// same start) against the trial tells a sent cmd unlike the trial from a start / run the game had otherwise.
+			if (Planned.Catch && off > 0.002f)
+			{
+				const bool post = Prediction::Post.Valid && Prediction::PostCommand == Planned.Command;
+				const Vector3D p = post ? Prediction::Post.Origin - Planned.Origin : Vector3D(NAN, NAN, NAN);
+				MESSAGE_INFO("[headsurf] catch dropped: trial start %.6f %.6f %.6f v %.4f %.4f %.4f -> end %.6f %.6f %.6f; our rerun of the sent cmd ends %.6f %.6f %.6f off (%s), the game's next start %.6f %.6f %.6f v %.4f %.4f %.4f",
+					Planned.Start.x, Planned.Start.y, Planned.Start.z, Planned.StartVelocity.x, Planned.StartVelocity.y, Planned.StartVelocity.z,
+					Planned.Origin.x, Planned.Origin.y, Planned.Origin.z, p.x, p.y, p.z, post ? "same cmd" : "no rerun of that cmd",
+					search.Origin.x, search.Origin.y, search.Origin.z, search.Velocity.x, search.Velocity.y, search.Velocity.z);
+			}
 		}
+		SearchStart = search.Origin;
+		SearchStartVelocity = search.Velocity;
 
 		State.StartForward = startForward;
 		State.StartLeft = startLeft;
