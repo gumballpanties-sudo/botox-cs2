@@ -38,6 +38,13 @@ namespace net_queue
 	// levels 0..2 = queue ticks (server min queue cap 2); 3..5 = extra cl_tickpacket_recvmargin_desired on top of queue 2. The
 	// client clock aims the earliest arrival at queue/64 + margin, the server trims only past cq_buffer_bloat_msecs_max (150 ms
 	// = 10 ticks, engine2 0x180004e60 / server 0x180ecc6e0): 31 + 5 + 60 ms leaves 3 ticks for bursts
+	// cvar types we read / write as a number (lua_api e_cvar_type: 3 int32, 4 uint32, 7 float, 8 double). 12-10 log:
+	// cl_tickpacket_recvmargin_desired is not a float, the float-only check left levels 3..5 writing nothing
+	inline bool NumberType(unsigned type)
+	{
+		return type == 3 || type == 4 || type == 7 || type == 8;
+	}
+
 	constexpr int MAX_LEVEL = 5;
 	constexpr float BASE_MARGIN_MS = 5.f; // engine default
 

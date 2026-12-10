@@ -19,6 +19,12 @@ bool ServerCopy(uintptr_t from, void* to, size_t size)
 	__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+bool ServerWrite(uintptr_t to, const void* from, size_t size)
+{
+	__try { std::memcpy(reinterpret_cast<void*>(to), from, size); return true; }
+	__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 // server.dll's own schema scope: its classes share names with client.dll's (CGameSceneNode, CCSPlayer_MovementServices) at
 // other offsets. className null = the first class declaring the field.
 uint32_t ServerField(CSchemaSystemTypeScope* scope, const char* className, const char* fieldName)
@@ -44,6 +50,7 @@ struct ServerOffsets
 	// server.dll CGameEntitySystem* global: the 91 call sites of server GetEntityByIndex (0x180c0d550, same code as client
 	// 0x1809f6210: identity chunks [es+0x10 + (i>>9)*8], 0x70 each, handle at +0x10) load it (0x182175e98, 1.42.0.1)
 	uintptr_t Global = 0;
+	CSchemaSystemTypeScope* Scope = nullptr;
 	uint32_t Body = 0, SceneNode = 0, AbsOrigin = 0, AbsVelocity = 0, BaseVelocity = 0, Flags = 0, Services = 0, Remainder = 0, DuckAmount = 0, LastCommand = 0;
 };
 
@@ -62,6 +69,7 @@ const ServerOffsets& Server()
 	CSchemaSystemTypeScope* scope = Interfaces::pSchemaSystem ? Interfaces::pSchemaSystem->FindTypeScopeForModule("server.dll") : nullptr;
 	if (!scope || !scope->pDeclaredClasses)
 		return o;
+	o.Scope = scope;
 	o.Global = reinterpret_cast<uintptr_t>(Utils::Memory::RelativeAddress(Utils::Memory::SignatureScan("server.dll", "48 8B 0D ? ? ? ? 8B D0 E8 ? ? ? ? 48 8B D8 4D 85 F6"), 3, 7));
 	o.Body = ServerField(scope, "CBaseEntity", "m_CBodyComponent");
 	o.SceneNode = ServerField(scope, nullptr, "m_pSceneNode");
@@ -193,6 +201,12 @@ static PredictedState Capture(C_CSPlayerPawn* pPawn)
 	return state;
 }
 
+namespace {
+uint32_t JumpErrorRows = 0, JumpErrorBehind = 0, JumpErrorSynced = 0, OriginSynced = 0;
+float JumpErrorMaxOff = 0.f, OriginMaxOff = 0.f, VelocityMaxOff = 0.f;
+
+}
+
 void Prediction::RestoreBeforeMove(CUserCmd* pCmd)
 {
 	void* pClient = NetworkGameClientWrapper::pNetworkGameClientWrapper;
@@ -308,24 +322,134 @@ static bool SehCalculateShootPosition(CalculateShootPosition_t calculate, Vector
 	}
 }
 
-bool Prediction::ServerPlayerOf(void* clientPawn, uint32_t& command, uint32_t (&words)[12])
+namespace {
+// the server entity with this client entity's index (indices are the same on both sides), its scene node and movement services
+bool ServerPawn(const ServerOffsets& o, void* clientPawn, uintptr_t& entity, uintptr_t& node, uintptr_t& services)
 {
-	const ServerOffsets& o = Server();
-	if (!o.Ok || !clientPawn)
-		return false;
-	// entity indices are the same on both sides
 	const int index = EntitySystem::GetEntityIndex(static_cast<C_BaseEntity*>(clientPawn));
 	if (index < 0 || index > 0x7ffe)
 		return false;
-	uintptr_t es = 0, chunk = 0, entity = 0, body = 0, node = 0, services = 0;
-	uint32_t handle = 0, before = 0, after = 0;
+	uintptr_t es = 0, chunk = 0, body = 0;
+	uint32_t handle = 0;
 	if (!ServerCopy(o.Global, &es, 8) || !es || !ServerCopy(es + 0x10 + static_cast<uintptr_t>(index >> 9) * 8, &chunk, 8) || !chunk)
 		return false;
 	const uintptr_t identity = chunk + static_cast<uintptr_t>(index & 0x1ff) * 0x70;
 	if (!ServerCopy(identity + 0x10, &handle, 4) || static_cast<int>(handle & 0x7fff) != index || !ServerCopy(identity, &entity, 8) || !entity)
 		return false;
-	if (!ServerCopy(entity + o.Body, &body, 8) || !body || !ServerCopy(body + o.SceneNode, &node, 8) || !node ||
-		!ServerCopy(entity + o.Services, &services, 8) || !services)
+	return ServerCopy(entity + o.Body, &body, 8) && body && ServerCopy(body + o.SceneNode, &node, 8) && node &&
+		ServerCopy(entity + o.Services, &services, 8) && services;
+}
+
+struct DiffField
+{
+	const char* Name;
+	uint32_t Client, Server, Size;
+	bool Pawn;
+};
+
+// fields one class declares on the server, sized by the next field's offset; 8-byte fields (pointers) skipped, structs past
+// 16 bytes compared after their first 8 (vtable)
+void AddDiffFields(std::vector<DiffField>& out, CSchemaSystemTypeScope* scope, const char* clientClass, const char* serverClass, bool pawn,
+	const std::vector<const char*>& only)
+{
+	for (int i = 0; i < scope->uNumDeclaredClasses; ++i)
+	{
+		CSchemaDeclaredClass* declared = scope->pDeclaredClasses[i].pDeclaredClass;
+		CSchemaClassBinding* binding = declared ? declared->pClass : nullptr;
+		if (!binding || !binding->szName || !binding->pFields || std::strcmp(binding->szName, serverClass))
+			continue;
+		for (int f = 0; f < binding->uNumFields; ++f)
+		{
+			const CSchemaField& field = binding->pFields[f];
+			if (!field.szName || (!only.empty() && std::none_of(only.begin(), only.end(), [&](const char* n) { return !std::strcmp(n, field.szName); })))
+				continue;
+			uint32_t end = binding->uSize;
+			for (int g = 0; g < binding->uNumFields; ++g)
+				if (binding->pFields[g].uOffset > field.uOffset && binding->pFields[g].uOffset < end)
+					end = binding->pFields[g].uOffset;
+			const uint32_t size = end > field.uOffset ? (std::min)(end - field.uOffset, 0x40u) : 0;
+			const uint32_t client = SchemaManager::FindOffsetIn(clientClass, field.szName);
+			if (size && size != 8 && client)
+				out.push_back({ field.szName, client, field.uOffset, size, pawn });
+		}
+		return;
+	}
+}
+}
+
+int Prediction::ServerDiff(void* clientPawn, uint32_t& serverCommand, char* out, size_t size)
+{
+	out[0] = 0;
+	const ServerOffsets& o = Server();
+	uintptr_t entity = 0, node = 0, services = 0;
+	if (!o.Ok || !clientPawn || !ServerPawn(o, clientPawn, entity, node, services) || !ServerCopy(services + o.LastCommand, &serverCommand, 4))
+		return -1;
+	static std::vector<DiffField> fields;
+	static CSchemaSystemTypeScope* built = nullptr;
+	if (built != o.Scope)
+	{
+		built = o.Scope;
+		fields.clear();
+		AddDiffFields(fields, o.Scope, "CCSPlayer_MovementServices", "CCSPlayer_MovementServices", false, {});
+		AddDiffFields(fields, o.Scope, "CPlayer_MovementServices_Humanoid", "CPlayer_MovementServices_Humanoid", false, {});
+		AddDiffFields(fields, o.Scope, "CPlayer_MovementServices", "CPlayer_MovementServices", false, {});
+		AddDiffFields(fields, o.Scope, "C_BaseEntity", "CBaseEntity", true,
+			{ "m_hGroundEntity", "m_MoveType", "m_nActualMoveType", "m_flGravityScale", "m_flWaterLevel", "m_fFlags", "m_flFriction", "m_vecBaseVelocity", "m_vecAbsVelocity" });
+		MESSAGE_INFO("[prediction] server diff: %d fields compared", static_cast<int>(fields.size()));
+	}
+	const uintptr_t clientServices = *reinterpret_cast<uintptr_t*>(reinterpret_cast<uintptr_t>(clientPawn) + SchemaManager::FindOffsetIn("C_BasePlayerPawn", "m_pMovementServices"));
+	if (!clientServices)
+		return -1;
+	int count = 0;
+	size_t used = 0;
+	for (const DiffField& field : fields)
+	{
+		uint8_t c[0x40], s[0x40];
+		const uintptr_t clientBase = field.Pawn ? reinterpret_cast<uintptr_t>(clientPawn) : clientServices;
+		const uintptr_t serverBase = field.Pawn ? entity : services;
+		if (!ServerCopy(clientBase + field.Client, c, field.Size) || !ServerCopy(serverBase + field.Server, s, field.Size))
+			continue;
+		const uint32_t skip = field.Size > 16 ? 8 : 0;
+		if (!std::memcmp(c + skip, s + skip, field.Size - skip))
+			continue;
+		++count;
+		if (used + 200 >= size)
+			continue;
+		int n = snprintf(out + used, size - used, " %s", field.Name);
+		if (n > 0) used += n;
+		if (field.Size == 4)
+		{
+			float cf, sf;
+			std::memcpy(&cf, c, 4);
+			std::memcpy(&sf, s, 4);
+			uint32_t ci, si;
+			std::memcpy(&ci, c, 4);
+			std::memcpy(&si, s, 4);
+			n = snprintf(out + used, size - used, " client %g/%d server %g/%d;", cf, static_cast<int>(ci), sf, static_cast<int>(si));
+		}
+		else
+		{
+			n = snprintf(out + used, size - used, " (%u bytes) client", field.Size);
+			if (n > 0) used += n;
+			for (uint32_t k = skip; k < field.Size && k < skip + 24 && used + 8 < size; ++k) { n = snprintf(out + used, size - used, "%02x", c[k]); if (n > 0) used += n; }
+			n = snprintf(out + used, size - used, " server");
+			if (n > 0) used += n;
+			for (uint32_t k = skip; k < field.Size && k < skip + 24 && used + 8 < size; ++k) { n = snprintf(out + used, size - used, "%02x", s[k]); if (n > 0) used += n; }
+			n = snprintf(out + used, size - used, ";");
+		}
+		if (n > 0) used += n;
+	}
+	return count;
+}
+
+bool Prediction::ServerPlayerOf(void* clientPawn, uint32_t& command, uint32_t (&words)[12])
+{
+	const ServerOffsets& o = Server();
+	if (!o.Ok || !clientPawn)
+		return false;
+	uintptr_t entity = 0, node = 0, services = 0;
+	uint32_t before = 0, after = 0;
+	if (!ServerPawn(o, clientPawn, entity, node, services))
 		return false;
 	// the server may run on another thread: a cmd run between the reads tears the row
 	if (!ServerCopy(services + o.LastCommand, &before, 4) ||
@@ -336,6 +460,73 @@ bool Prediction::ServerPlayerOf(void* clientPawn, uint32_t& command, uint32_t (&
 		return false;
 	command = before;
 	return true;
+}
+
+// Listen server: z is rounded to 1/64 with the rest in m_flAccumulatedJumpError, set at the jump (client 0x1808c4287 /
+// 0x1808e86b0: rest = z - round64(z)). 12-10 log8: client and server rest differ by a constant per air phase, origins equal,
+// so a catch on a rounding edge holds on one side and falls on the other. Writing the server's into the client lost:
+// CPrediction::Update restores the client's own copy before the engine predicts (log 12-10 09:10: trial == server, engine
+// prediction fell). The server keeps what it is given, so it takes the client's rest at the end of cmd - 1.
+void Prediction::SyncJumpError(const CUserCmd* pCmd)
+{
+	C_CSPlayerPawn* const pawn = Globals::LocalPlayerPawn;
+	const ServerOffsets& o = Server();
+	uint32_t command = 0, words[12];
+	uintptr_t entity = 0, node = 0, services = 0;
+	if (!pawn || !pCmd || !Prediction::ServerPlayerOf(pawn, command, words) || !ServerPawn(o, pawn, entity, node, services))
+		return;
+	++JumpErrorRows;
+	if (command + 1 != pCmd->CommandNumber)
+	{
+		++JumpErrorBehind;
+		return;
+	}
+	static const uint32_t servicesOffset = SchemaManager::FindOffsetIn("C_BasePlayerPawn", "m_pMovementServices");
+	static const uint32_t errorOffset = SchemaManager::FindOffsetIn("CCSPlayer_MovementServices", "m_flAccumulatedJumpError");
+	const uintptr_t clientServices = servicesOffset ? *reinterpret_cast<uintptr_t*>(reinterpret_cast<uintptr_t>(pawn) + servicesOffset) : 0;
+	if (!clientServices || !errorOffset)
+		return;
+	const float client = *reinterpret_cast<float*>(clientServices + errorOffset);
+	float server;
+	std::memcpy(&server, &words[9], 4);
+	const bool error = std::isfinite(client) && std::memcmp(&client, &server, 4) != 0 && ServerWrite(services + o.Remainder, &client, 4);
+
+	// 12-10 log16: a hold keeps x (vx 0), the client's x = the net-quantized origin, the server's exact one 2-30 ulps off across
+	// the wall; holds off that grid (gap 0.0272) fell on the server after 1-3 cmds. Rounding-size gaps only, never a correction.
+	static const uint32_t velocityOffset = SchemaManager::FindOffsetIn("C_BaseEntity", "m_vecAbsVelocity");
+	float origin[3], velocity[3], serverOrigin[3], serverVelocity[3];
+	float originOff = 0.f, velocityOff = 0.f;
+	bool finite = velocityOffset && RunCommandTrial::PredictedOrigin(pawn, origin);
+	if (finite)
+	{
+		std::memcpy(velocity, reinterpret_cast<const uint8_t*>(pawn) + velocityOffset, 12);
+		std::memcpy(serverOrigin, words, 12);
+		std::memcpy(serverVelocity, words + 3, 12);
+		for (int k = 0; k < 3; ++k)
+		{
+			finite = finite && std::isfinite(origin[k]) && std::isfinite(velocity[k]);
+			originOff = (std::max)(originOff, std::fabs(origin[k] - serverOrigin[k]));
+			velocityOff = (std::max)(velocityOff, std::fabs(velocity[k] - serverVelocity[k]));
+		}
+	}
+	const bool moved = finite && originOff <= 1.f / 256.f && velocityOff <= 0.01f &&
+		(std::memcmp(origin, serverOrigin, 12) || std::memcmp(velocity, serverVelocity, 12)) &&
+		ServerWrite(node + o.AbsOrigin, origin, 12) && ServerWrite(entity + o.AbsVelocity, velocity, 12);
+
+	uint32_t after = 0;
+	if (!ServerCopy(services + o.LastCommand, &after, 4) || after != command)
+		return;
+	if (error)
+	{
+		++JumpErrorSynced;
+		JumpErrorMaxOff = (std::max)(JumpErrorMaxOff, std::fabs(client - server));
+	}
+	if (moved)
+	{
+		++OriginSynced;
+		OriginMaxOff = (std::max)(OriginMaxOff, originOff);
+		VelocityMaxOff = (std::max)(VelocityMaxOff, velocityOff);
+	}
 }
 
 Vector3D Prediction::ShootPosition(CUserCmd* pCmd)
@@ -459,16 +650,45 @@ namespace
 		ULONGLONG LastLog = 0;
 	} netState;
 
+	float GetNumber(const CConVar* var)
+	{
+		switch (var->nType)
+		{
+		case 3: return static_cast<float>(var->value.i32);
+		case 4: return static_cast<float>(var->value.u32);
+		case 8: return static_cast<float>(var->value.db);
+		default: return var->value.fl;
+		}
+	}
+
+	void SetNumber(CConVar* var, float value)
+	{
+		switch (var->nType)
+		{
+		case 3: var->value.i32 = static_cast<int>(std::lround(value)); break;
+		case 4: var->value.u32 = static_cast<uint32_t>(std::lround((std::max)(value, 0.f))); break;
+		case 8: var->value.db = value; break;
+		default: var->value.fl = value; break;
+		}
+	}
+
 	CConVar* FindNetVar(NetVar& v)
 	{
 		if (!v.Looked)
 		{
 			v.Looked = true;
 			v.Var = Interfaces::pConVar ? Interfaces::pConVar->GetConVar(v.Name) : nullptr;
-			if (v.Var && v.Var->nType != 7) // 7 = float (lua_api e_cvar_type)
+			const uint32_t type = v.Var ? v.Var->nType : 0xffffffffu;
+			if (v.Var && !net_queue::NumberType(type))
 				v.Var = nullptr;
 			if (!v.Var)
-				MESSAGE_ERROR("[prediction] %s missing or not a float: high ping buffer part off", v.Name);
+			{
+				MESSAGE_ERROR("[prediction] %s missing or not a number (type %d): high ping buffer part off", v.Name, static_cast<int>(type));
+			}
+			else
+			{
+				MESSAGE_INFO("[prediction] %s found, type %u, value %.0f", v.Name, type, GetNumber(v.Var));
+			}
 		}
 		return v.Var;
 	}
@@ -484,20 +704,20 @@ namespace
 			if (buffer && buffer->nType == 3) // 3 = int32
 				v.Held.User = static_cast<float>(buffer->value.i32);
 		}
-		v.Var->value.fl = net_queue::Release(v.Held, v.Var->value.fl);
-		MESSAGE_INFO("[prediction] %s back to %.0f (%s)", v.Name, v.Var->value.fl, why);
+		SetNumber(v.Var, net_queue::Release(v.Held, GetNumber(v.Var)));
+		MESSAGE_INFO("[prediction] %s back to %.0f (%s)", v.Name, GetNumber(v.Var), why);
 	}
 
 	void Hold(NetVar& v, float target, int ping, bool substituted)
 	{
 		if (!FindNetVar(v))
 			return;
-		float& value = v.Var->value.fl;
+		const float value = GetNumber(v.Var);
 		const float want = net_queue::Take(v.Held, value, target);
 		if (value != want)
 		{
 			MESSAGE_INFO("[prediction] %s %.0f -> %.0f (auto %d, ping %d ms%s)", v.Name, value, want, netState.Auto.Level, ping, substituted ? ", the server substituted our cmds" : "");
-			value = want;
+			SetNumber(v.Var, want);
 		}
 	}
 
@@ -563,6 +783,10 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 					substituted = true;
 				else
 					++netState.LocalSubstituteCount;
+				if (number == static_cast<int>(HopCommand) || number == static_cast<int>(HopRepressCommand))
+					MESSAGE_INFO("[prediction] hop: cmd %d (%s) ran as a server substitute, its presses never happened there%s", number,
+						number == static_cast<int>(HopCommand) ? "the hop press" : "the press again", number == static_cast<int>(HopCommand) && HopRepressCommand == HopCommand + 1 ?
+						" -> the next cmd pressed again" : number == static_cast<int>(HopCommand) ? " -> NO press again (missed hop)" : "");
 			}
 		}
 		netState.LastChecked = executed;
@@ -597,14 +821,16 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 		return;
 	netState.LastLog = now;
 	static CConVar* const asked = Interfaces::pConVar ? Interfaces::pConVar->GetConVar("cl_cq_min_queue") : nullptr;
-	MESSAGE_INFO("[prediction] net: ping %d ms, cmd queue %.0f, recv margin %.0f ms (auto %d, server told %d), %d cmds/s | %u of %u acked cmds ran as server substitutes (%u had trials, %u made too slow here: ignored) | %u corrections of %u cmds checked (max %.3f u, %.2f u/s) | shoot pos %u calls, %u drawn eye fallbacks, max %.3f u off drawn | our cmd time max %.1f ms, %u cmds over %.0f ms (%u of the substitutes)",
-		ping, FindNetVar(netState.Queue) ? netState.Queue.Var->value.fl : -1.f, FindNetVar(netState.Margin) ? netState.Margin.Var->value.fl : -1.f,
+	MESSAGE_INFO("[prediction] net: ping %d ms, cmd queue %.0f, recv margin %.0f ms (auto %d, server told %d), %d cmds/s | %u of %u acked cmds ran as server substitutes (%u had trials, %u made too slow here: ignored) | %u corrections of %u cmds checked (max %.3f u, %.2f u/s) | jump error to the server %u of %u rows (%u behind), max off %.5f, origin/velocity %u, max off %.6f u %.5f u/s | shoot pos %u calls, %u drawn eye fallbacks, max %.3f u off drawn | our cmd time max %.1f ms, %u cmds over %.0f ms (%u of the substitutes)",
+		ping, FindNetVar(netState.Queue) ? GetNumber(netState.Queue.Var) : -1.f, FindNetVar(netState.Margin) ? GetNumber(netState.Margin.Var) : -1.f,
 		netState.Auto.Level, asked ? asked->value.i32 : -1, netState.CmdRate, netState.SubstituteCount, netState.Acked,
-		netState.TrialSubstituteCount, netState.LocalSubstituteCount, Corrections, Checked, MaxCorrection, MaxVelocityCorrection, ShootCalls, ShootMisses, MaxShootDiff,
+		netState.TrialSubstituteCount, netState.LocalSubstituteCount, Corrections, Checked, MaxCorrection, MaxVelocityCorrection, JumpErrorSynced, JumpErrorRows, JumpErrorBehind, JumpErrorMaxOff, OriginSynced, OriginMaxOff, VelocityMaxOff, ShootCalls, ShootMisses, MaxShootDiff,
 		netState.MaxWorkMs, netState.SlowCount, SLOW_CMD_MS, netState.SlowSubstituteCount);
 	netState.Acked = netState.SubstituteCount = netState.TrialSubstituteCount = netState.LocalSubstituteCount = netState.SlowCount = netState.SlowSubstituteCount = 0;
 	netState.MaxWorkMs = 0.f;
 	Corrections = Checked = ShootCalls = ShootMisses = 0;
+	JumpErrorRows = JumpErrorBehind = JumpErrorSynced = OriginSynced = 0;
+	JumpErrorMaxOff = OriginMaxOff = VelocityMaxOff = 0.f;
 	MaxCorrection = MaxVelocityCorrection = MaxShootDiff = 0.f;
 }
 

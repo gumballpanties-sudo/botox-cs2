@@ -30,7 +30,6 @@ var HaBox = {
 	hpTextX: 36,
 	armorTextX: 38,
 	textY: 3,
-	armorBarX: 109,
 	fontSize: 42,
 	textMarginLeft: 5,
 	color: '#ffffff',
@@ -39,17 +38,21 @@ var HaBox = {
 	criticalAt: 25,
 	criticalFill: '#ff0000',
 
-	barWidth: 82,
-	barHeight: 9,
-	barX: 109,
-	barY: 29,
-	barTrack: '#03030399',
-	barBorder: '1px solid #dddddd22',
-	barOpacity: '0.70',
-	barThreeDigitX: 109,
+	/* moi habarborder.png ( 1px grey frame on ~70% black, 84x15 round a 13px fill ) in css, scaled to our 55px plate */
+	barWidth: 84,
+	barHeight: 14,
+	barY: 27,
+	barTrack: '#000000B3',
+	barBorder: '1px solid #373734AD',
+	barGlow: '-1px -1px 0px 2px #cccccc0A',
+	barOpacity: '0.90',
+	barThreeDigitX: 108,
+	armorBarX: 108,
 	healthDigitShift: 5,
 	armorDigitShift: 19,
 	armorMax: 100,
+	hurtFill: '#ff0000',
+	hurtMs: 1000,
 };
 
 var HaFailures = {};
@@ -230,7 +233,8 @@ if (HaOwner) {
 		HaSet(bar, 'border', HaBox.barBorder);
 		HaSet(bar, 'borderRadius', '0px');
 		HaSet(bar, 'backgroundColor', HaBox.barTrack);
-		HaSet(bar, 'opacity', HaBox.barOpacity);
+		HaSet(bar, 'boxShadow', HaBox.barGlow);
+		HaSet(bar, 'padding', '1px');
 		HaSet(bar, 'overflow', 'noclip');
 
 		var fill = $.CreatePanel('Panel', bar, id + 'Fill');
@@ -239,6 +243,10 @@ if (HaOwner) {
 		HaSet(fill, 'width', '100%');
 		HaSet(fill, 'horizontalAlign', 'left');
 		HaSet(fill, 'verticalAlign', 'top');
+		HaSet(fill, 'opacity', HaBox.barOpacity);
+		HaSet(fill, 'transitionProperty', 'width');
+		HaSet(fill, 'transitionDuration', '0.15s');
+		HaSet(fill, 'transitionTimingFunction', 'ease-out');
 		HaSet(fill, 'backgroundColor', HaTint());
 
 		return {group: group, icon: icon, label: label, bar: bar, fill: fill,
@@ -295,9 +303,14 @@ var HaShow = function (parts, value, max, critical) {
 	HaPositionBar(parts.bar, shown, parts.digitShift, parts.barHome);
 	if (critical !== undefined) {
 		var lit = shown <= HaBox.criticalAt;
+		var now = Date.now();
+		if (typeof parts.label.HaLast === 'number' && shown < parts.label.HaLast && shown > 0)
+			parts.label.HaHurtUntil = now + HaBox.hurtMs;
+		parts.label.HaLast = shown;
+		var hurt = now < (parts.label.HaHurtUntil || 0);
 		parts.label.Critical = lit;
 		HaSet(parts.label, 'textShadow', lit ? HaBox.criticalShadow : HaBox.textShadow);
-		HaSet(parts.fill, 'backgroundColor', lit ? HaBox.criticalFill : HaTint());
+		HaSet(parts.fill, 'backgroundColor', lit ? HaBox.criticalFill : (hurt ? HaBox.hurtFill : HaTint()));
 		if (parts.group) {
 			parts.group.SetHasClass('ha-critical', lit);
 			PaintArt(parts.group, lit ? 'hpredplate' : parts.token, {

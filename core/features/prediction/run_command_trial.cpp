@@ -1400,7 +1400,10 @@ namespace RunCommandTrial
 		if (pController && pCommand && !InTrial && pCommand->CommandNumber != syncedCommand)
 		{
 			syncedCommand = pCommand->CommandNumber;
-			++nSync[static_cast<int>(SyncPrediction(pController, pCommand))];
+			const Sync sync = SyncPrediction(pController, pCommand);
+			++nSync[static_cast<int>(sync)];
+			if (sync == Sync::Ok)
+				Prediction::SyncJumpError(pCommand);
 		}
 		const auto report = [&]()
 			{

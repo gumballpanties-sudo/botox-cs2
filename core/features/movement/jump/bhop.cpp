@@ -1,5 +1,6 @@
 // CALL SITE: movement.cpp Movement::Run after JumpBug -> Bhop(pCommand, Pre);
 #include "jump_common.h"
+#include "../../prediction/prediction.h"
 
 namespace
 {
@@ -224,6 +225,34 @@ namespace
 				tick.AfterSpeed, maxSpeed, vz, stamina);
 		return true;
 	}
+
+	// A cmd late to the server runs there as a copy of the last one without its presses (prediction.cpp NetClient): the hop
+	// pressed in it never happens, we fly on predicted until the correction lands us a few ticks late. A press counts up to a
+	// tick after the landing, so the next cmd presses again at its start. Here (and on the server when the hop ran) we are
+	// rising then: an air press, nothing happens. Not NoteJumpPress: long / mini jump would duck on it
+	void RepressHop(CUserCmd* pCommand, const PreState& pre)
+	{
+		const uint32_t command = pCommand->CommandNumber;
+		const uint32_t hop = command - 1;
+		if ((BunnyHopCommand != hop && JumpBugCommand != hop) || Prediction::HopRepressCommand == command)
+			return;
+		// vz over 140: the game cannot put us on the ground this tick, so the press stays an air press here
+		if (!(pre.Buttons & IN_JUMP) || pre.OnGround || pre.Velocity.z <= 140.f || MoveTypeNow() != MovementInternal::MOVETYPE_WALK || JumpPressCommand == command)
+			return;
+
+		TakeOver(pCommand, IN_JUMP, false);
+		if (!ReserveSteps(pCommand, 2, 0.f))
+			return;
+		const float when = GetWhen(pCommand, 0.f);
+		if (!AddJumpStep(pCommand, false, when) || !AddJumpStep(pCommand, true, when))
+			return;
+		Prediction::HopRepressCommand = command;
+
+		static ULONGLONG lastLog = 0;
+		if (LogEvery(lastLog, 1000))
+			MESSAGE_INFO("[jump] hop press again: cmd %u at %.4f after the %s of cmd %u (vz %.1f here: air press; on the server a lost hop still jumps)", command, when,
+				BunnyHopCommand == hop ? "bhop" : "jumpbug", hop, pre.Velocity.z);
+	}
 }
 
 namespace MovementInternal
@@ -235,6 +264,7 @@ namespace MovementInternal
 	// the game's jump steps go, the held jump stays held
 	void Bhop(CUserCmd* pCommand, const PreState& pre)
 	{
+		RepressHop(pCommand, pre);
 		if (!GET_VARIABLE(g_variables.m_mv_bhop, bool))
 			return;
 
@@ -322,6 +352,7 @@ namespace MovementInternal
 			return;
 
 		BunnyHopCommand = command;
+		Prediction::HopCommand = command;
 		Hop.PressCommand = command;
 		Hop.PressWhen = when;
 		BhopPressCommand = command;

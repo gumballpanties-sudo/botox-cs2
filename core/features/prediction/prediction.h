@@ -28,6 +28,9 @@ public:
 	static void NetTick(CUserCmd* pCmd, double workMs);
 	// level shutdown / eject: the queue length the user had
 	static void NetRestore();
+	// movement: the last cmd with a hop press of ours (bhop / jumpbug) and the cmd that pressed again for it; NetTick logs
+	// when the server ran either as a substitute
+	static inline uint32_t HopCommand = 0, HopRepressCommand = 0;
 
 	// bullet origin the server computes for this cmd's shot (game shoot position history at the cmd's player time); falls back
 	// to the drawn eye. Game thread, after oCreateMove.
@@ -37,6 +40,12 @@ public:
 	// [origin xyz, velocity xyz, base velocity xyz, m_flAccumulatedJumpError, m_flDuckAmount, m_fFlags]; command = the last
 	// cmd it ran, so the words are that cmd's end
 	static bool ServerPlayerOf(void* clientPawn, uint32_t& command, uint32_t (&words)[12]);
+	// listen server: the server pawn's m_flAccumulatedJumpError = the client's at the end of the cmd before pCmd (the client
+	// copy is restored by CPrediction::Update, the server's is not). Call after a SyncPrediction that returned Ok.
+	static void SyncJumpError(const CUserCmd* pCmd);
+	// listen server: every movement services field (and a few pawn ones) whose bytes differ, server vs this client entity, as
+	// text; serverCommand = the last cmd the server ran. -1 = no server.
+	static int ServerDiff(void* clientPawn, uint32_t& serverCommand, char* out, size_t size);
 
 private:
 	static inline bool PostNodeValid = false;

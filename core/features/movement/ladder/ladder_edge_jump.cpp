@@ -26,6 +26,7 @@ namespace MovementInternal
 	{
 		// climb exit vz 150..290 comes back to feet height 24..46 ticks later (24 sent every top past 150 u/s to the side push)
 		constexpr uint32_t TOP_WAIT = 64;
+		constexpr uint32_t TOP_LATE = 3;
 		static uint32_t jumpCommand = 0;
 		static uint32_t topCommand = 0;
 		const bool onLadder = MoveTypeNow() == MOVETYPE_LADDER;
@@ -97,9 +98,10 @@ namespace MovementInternal
 				topCommand = 0;
 				return false;
 			}
-			if (command > topCommand + TOP_WAIT)
+			// 12-10 user: the landing jump 24-48 cmds after the exit = "jumps after you already left the ladder": too late is no jump
+			if (command > topCommand + TOP_LATE)
 			{
-				MESSAGE_INFO("[ladder] edge jump: top jump from cmd %u gave up at cmd %u: %u air cmds without a landing, %u cmds not seen (key let go or another trick had them)",
+				MESSAGE_INFO("[ladder] edge jump: top jump from cmd %u dropped at cmd %u: no ground in reach of the exit (%u air cmds, %u not seen)",
 					topCommand, command, topAir, topGaps);
 				topCommand = 0;
 				return false;
@@ -144,18 +146,92 @@ namespace MovementInternal
 		const bool fell = rising && TrialFall(pCommand, duck, duck, TOP_WAIT, landed, landZ);
 		if (rising && (!fell || (landed && landZ > pre.Origin.z - 8.f)))
 		{
-			// climb speed alone passes TrialJumpAt (vz > 50): the jump has to add to the no-jump tick
+			// 12-10 log: a jump on a ladder tick before this one = ladder push-off (vz 0, away), W regrabs = jitter. Only this,
+			// the last ladder tick: first moment a real jump runs (climb speed alone passes TrialJumpAt, the jump has to add 50).
+			// 12-10 log 2: exit vz > 140 = airborne, no jump all tick (landing 23-40 cmds late); exit vz 131 jumped at 0.5.
+			// So the climb is slowed on this tick until the exit is low enough for the jump to run in it.
 			TrialPlayer jumped;
-			if (TrialJumpAt(pCommand, 0.f, jumped) && jumped.Velocity.z > after.Velocity.z + 50.f)
+			float bestVz = -FLT_MAX;
+			const auto scan = [&](float noJumpVz) -> float
+				{
+					for (int k = 0; k < 16; k++)
+					{
+						const float when = static_cast<float>(k) / 16.f;
+						const bool ran = TrialJumpAt(pCommand, when, jumped);
+						if (jumped.Ok && jumped.Velocity.z > bestVz)
+							bestVz = jumped.Velocity.z;
+						if (ran && jumped.MoveType != MOVETYPE_LADDER && jumped.Velocity.z > noJumpVz + 50.f)
+							return when;
+					}
+					return -1.f;
+				};
+
+			// 12-10 11:52 log: move x0.8..x0.3 all exited at vz 291: climb speed comes from the keys, not the move amount. With no
+			// view change the key set is the only lever (a side key adds / takes climb when you do not face the ladder straight).
+			// A set that stays on the ladder under 135 is kept: the next tick exits slow and is jumpable.
+			float realAt = scan(after.Velocity.z);
+			const uint64_t keys = pCommand->ButtonState.Value & MOVE_KEYS;
+			uint64_t usedKeys = keys;
+			float exitVz = after.Velocity.z;
+			char tries[256] = {};
+			int used = 0;
+			const auto keyName = [](uint64_t k, char* out)
+				{
+					snprintf(out, 8, "%s%s%s%s", (k & IN_FORWARD) ? "W" : "", (k & IN_BACK) ? "S" : "", (k & IN_MOVELEFT) ? "A" : "", (k & IN_MOVERIGHT) ? "D" : "");
+					return out;
+				};
+			char nameBuf[8];
+			if (realAt < 0.f)
 			{
-				tap(0.f);
-				MESSAGE_INFO("[ladder] edge jump: cmd %u over the top, the ladder ends in this tick on ground: jump at 0, keys kept (vz after %.1f)", command, jumped.Velocity.z);
+				const uint64_t ahead = keys & (IN_FORWARD | IN_BACK);
+				uint64_t approach = 0;
+				for (const uint64_t set : { ahead | IN_MOVELEFT, ahead | IN_MOVERIGHT, ahead, static_cast<uint64_t>(IN_MOVELEFT), static_cast<uint64_t>(IN_MOVERIGHT) })
+				{
+					if (!set || set == keys)
+						continue;
+					KeepMoveKeys(pCommand, pre, set);
+					HoldRecorded(pCommand, set & ~keys, false);
+					TrialPlayer setStart, setAfter;
+					if (!TrialTick(pCommand, setStart, setAfter))
+						continue;
+					const bool exits = setAfter.MoveType != MOVETYPE_LADDER;
+					if (used < static_cast<int>(sizeof(tries)) - 32)
+						used += snprintf(tries + used, sizeof(tries) - used, " %s:%s vz %.0f", keyName(set, nameBuf), exits ? "off" : "on", setAfter.Velocity.z);
+					if (exits && (realAt = scan(setAfter.Velocity.z)) >= 0.f)
+					{
+						usedKeys = set;
+						exitVz = setAfter.Velocity.z;
+						break;
+					}
+					if (!exits && !approach && setAfter.Velocity.z > 30.f && setAfter.Velocity.z <= 135.f)
+						approach = set;
+				}
+				if (realAt < 0.f)
+				{
+					usedKeys = approach ? approach : keys;
+					KeepMoveKeys(pCommand, pre, usedKeys);
+					HoldRecorded(pCommand, usedKeys & keys, false);
+					HoldRecorded(pCommand, usedKeys & ~keys, true);
+				}
+				else
+					HoldRecorded(pCommand, usedKeys & ~keys, true);
+				if (realAt < 0.f && approach)
+				{
+					MESSAGE_INFO("[ladder] edge jump: cmd %u top in reach, climb slowed with keys %s (full exit vz %.1f, tries%s)", command, keyName(approach, nameBuf), after.Velocity.z, tries);
+					return true;
+				}
+			}
+			if (realAt >= 0.f)
+			{
+				tap(realAt);
+				MESSAGE_INFO("[ladder] edge jump: cmd %u over the top, last ladder tick: keys %s (exit vz %.1f, full %.1f), jump at %.4f -> vz %.1f", command, keyName(usedKeys, nameBuf),
+					exitVz, after.Velocity.z, realAt, jumped.Velocity.z);
 				return true;
 			}
 
 			topCommand = command;
-			MESSAGE_INFO("[ladder] edge jump: cmd %u climbs over the top (vz after %.1f, normal %.2f %.2f, lands z %.1f from %.1f%s): keys kept, jump at the landing on it", command,
-				after.Velocity.z, normal.x, normal.y, landZ, pre.Origin.z, fell ? "" : ", no fall trial");
+			MESSAGE_INFO("[ladder] edge jump: cmd %u climbs over the top (vz after %.1f, best jump vz %.1f in 16 moments, tries%s, normal %.2f %.2f, lands z %.1f from %.1f%s): no jump at the exit, only one on ground in %u cmds", command,
+				after.Velocity.z, bestVz, tries, normal.x, normal.y, landZ, pre.Origin.z, fell ? "" : ", no fall trial", TOP_LATE);
 			return false;
 		}
 		if (rising)

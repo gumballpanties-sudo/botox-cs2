@@ -794,6 +794,7 @@ namespace HeadLips
 				++i;
 		}
 
+		const double began = Milliseconds();
 		// 32 directions, at the middle, the head and where a jump brings it: overhanging walls begin there
 		const Vector3D boxMin(-2.f, -2.f, -2.f), boxMax(2.f, 2.f, 2.f);
 		const float heights[4] = { 40.f, 80.f, 112.f, 150.f };
@@ -810,11 +811,24 @@ namespace HeadLips
 		}
 		++ScanStep;
 
+		const double traced = Milliseconds();
+		const bool recollect = !HullsRead || std::fabs(origin.x - HullAt.x) >= HULL_RECOLLECT || std::fabs(origin.y - HullAt.y) >= HULL_RECOLLECT ||
+			std::fabs(origin.z - HullAt.z) >= HULL_RECOLLECT;
 		CollectHulls(origin);
+		const double collected = Milliseconds();
 		TestLips(origin);
+		const double tested = Milliseconds();
 
 		if (Variables::Misc::HeadSurfLines && (Building.Active || now - LinesTime > 100) && BuildLines(origin, top < 63.f))
 			LinesTime = now;
+		const double done = Milliseconds();
+		static ULONGLONG told = 0;
+		if (done - began > 1.5 && now - told > 250)
+		{
+			told = now;
+			MESSAGE_INFO("[headsurf] lip scan %.2f ms: traces %.2f, hulls %.2f%s, tests %.2f, lines %.2f, %zu walls", done - began, traced - began,
+				collected - traced, recollect ? " (read again)" : "", tested - collected, done - tested, Walls.size());
+		}
 	}
 
 	void Find(float normalX, float normalY, double face, const Vector3D& origin, float top, std::vector<Rail>& rails)

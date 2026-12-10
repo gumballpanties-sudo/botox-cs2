@@ -79,6 +79,8 @@ namespace EdgePolicy
 		double HoldCeil = 0.0;               // > 0 (head surf): a hold / catch ending farther off the wall than this costs, and is pulled back
 		EvaluateAtFn EvaluateAt = nullptr;   // set (head surf): a catch is run again from starts 1 ulp off, one that drops there costs
 		bool Head = false;                   // head surf: catches / holds nearer the face than head_policy::GAP_FLOOR lose
+		EvaluateAtFn NextAt = nullptr;       // set (head surf): the next command's move from another start; a level edge the next
+		                                     // command passes is approached at a gap from which that command catches
 		std::vector<Rail> Rails;            // those that go up the Along way, by Inside
 	};
 
@@ -109,6 +111,12 @@ namespace EdgePolicy
 		int Fragile = 0;        // catches that dropped from a start 1 ulp off
 		int Robust = 0;         // catches checked that held from all of them
 		int FragileMask = -1;   // the picked catch: bit 0/1 origin -/+, 2/3 velocity -/+, 4/5 remainder -/+ dropped (-1: not checked)
+		int Next = 0;           // the next command passes a level edge: 1 its catch known from this move, 2 the move aimed at another gap
+		                        // for it, -1 none found (the move kept), 0 not looked at
+		double NextGap = 0.0;   // the gap the next command starts at
+		int NextTries = 0;
+		EdgePolicy::Move NextMove; // Next 1 / 2: the next command's catch and where it ends
+		Outcome NextEnd;
 	};
 
 	Output Decide(const Input& in, EvaluateFn evaluate, void* pContext);

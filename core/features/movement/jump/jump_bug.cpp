@@ -1,5 +1,6 @@
 // CALL SITE: movement.cpp Movement::Run after EdgeStop, before Bhop -> JumpBug(pCommand, Pre);
 #include "jump_common.h"
+#include "../../prediction/prediction.h"
 
 namespace
 {
@@ -213,6 +214,7 @@ namespace MovementInternal
 
 		JumpBugActive = true;
 		JumpBugCommand = pCommand->CommandNumber;
+		Prediction::HopCommand = pCommand->CommandNumber;
 		resultCommand = pCommand->CommandNumber + 1;
 		fallSpeed = pre.Velocity.z;
 

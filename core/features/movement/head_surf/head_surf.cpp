@@ -199,6 +199,13 @@ namespace
 		uint32_t Words[12] = {};
 	};
 	BoundaryRow ClientStarts[16], ServerEnds[16];
+	struct DiffRow
+	{
+		uint32_t Command = 0, Server = 0;
+		int Count = -1;
+		char Text[1800] = {};
+	};
+	DiffRow Diffs[16]; // every movement field, at the start of Command (after the jump error sync) against the server's end of Server
 	uint32_t BoundaryPending = 0, ServerLatest = 0;
 	constexpr const char* BOUNDARY_NAMES[12] = { "origin x", "origin y", "origin z", "velocity x", "velocity y", "velocity z", "base velocity x",
 		"base velocity y", "base velocity z", "jump error", "duck amount", "flags" };
@@ -227,6 +234,9 @@ namespace
 				: snprintf(text + used, sizeof(text) - used, " %s client %.7f (%08x) server %.7f (%08x);", BOUNDARY_NAMES[i], c, client.Words[i], s, server.Words[i]);
 		}
 		MESSAGE_INFO("[headsurf] server check end of cmd %u%s:%s", k, tag, text[0] ? text : " server == client, every bit");
+		const DiffRow& diff = Diffs[(k + 1) % 16];
+		if (diff.Command == k + 1 && diff.Server == k && diff.Count >= 0)
+			MESSAGE_INFO("[headsurf] server fields end of cmd %u: %d differ:%s", k, diff.Count, diff.Count ? diff.Text : " none");
 	}
 
 	// every pass-1 search: the server's row; a pending drop prints once the server ran it (or 4 cmds later)
@@ -344,6 +354,18 @@ namespace
 	ULONGLONG RailTimeLog = 0;
 	ULONGLONG EntryLog = 0;
 	ULONGLONG FaceLog = 0;
+	ULONGLONG NextGapLog = 0;
+	// 12-10 diag: what the cmd before (EdgePolicy PlanNext) said this cmd's catch is
+	struct NextPredicted
+	{
+		bool Have = false;
+		uint32_t Command = 0;
+		EdgePolicy::Outcome Start;  // the cmd before's end
+		EdgePolicy::Move Move;
+		EdgePolicy::Outcome End;
+		double Gap = 0.0;
+		int Next = 0;
+	} NextPredict;
 	ULONGLONG PhaseLog = 0;
 	uint32_t ScannedCommand = 0;
 	int64_t RootCommand = -1;        // cmd whose plan was made on its first pass (pawn at the tick start)
@@ -1377,6 +1399,24 @@ namespace
 		return true;
 	}
 
+	// the next command's move from where this one ends (the probe's call, all put back after)
+	bool EvaluateRailNext(void* pContext, const EdgePolicy::Move& move, const EdgePolicy::Outcome& start, EdgePolicy::Outcome& out)
+	{
+		RailSearch& rail = *static_cast<RailSearch*>(pContext);
+		Search& search = *rail.pSearch;
+		if (!rail.pCall || (HeadSearchDeadline<1e29&&AirModel::Clock()>=HeadSearchDeadline) || ElapsedMs(search) >= (std::min)(rail.Until,HeadSearchLimit))
+			return false;
+		const HeadPlan plan = RailPlan(search, move);
+		const float origin[3] = { start.Origin.x, start.Origin.y, start.Origin.z };
+		const float velocity[3] = { start.Velocity.x, start.Velocity.y, start.Velocity.z };
+		AirProbe::Result result;
+		rail.pCall->RunFrom(origin, velocity, static_cast<float>(start.Remainder), plan.Yaw, plan.Left, result);
+		out.Origin = EdgePolicy::Vec{ result.Origin[0], result.Origin[1], result.Origin[2] };
+		out.Velocity = EdgePolicy::Vec{ result.Velocity[0], result.Velocity[1], result.Velocity[2] };
+		out.Remainder = result.Remainder;
+		return true;
+	}
+
 	EdgePolicy::Met TraceRail(void* pContext, const EdgePolicy::Vec& start, const EdgePolicy::Vec& end, EdgePolicy::Vec& normal, float& fraction)
 	{
 		RailSearch& rail = *static_cast<RailSearch*>(pContext);
@@ -2069,6 +2109,7 @@ namespace
 		in.Seed = search.Command->CommandNumber;
 		in.MaxTries = RAIL_TRIES;
 		in.Trace = TraceRail;
+		in.NextAt = EvaluateRailNext;
 		in.KeepSpeed = 0.6;
         in.PreserveProgress=true;in.AllowEndBrake=Variables::Misc::HeadSurfReverseBrake;
 		in.HoldCeil = head_policy::HOLD_CEIL;
@@ -2145,6 +2186,26 @@ namespace
 
         if(rail.Output.EndpointStop){why="Endpoint intervention disabled";return false;}
 		out.Ms = ElapsedMs(search) - started;
+		if (rail.Output.Next != 0 && rail.Output.Next != 1 && Every(NextGapLog, 250))
+			MESSAGE_INFO("[headsurf] approach for the next command's catch: %s, gap %.5f -> %.5f, inside %.4f, vz %.1f, %d next tries",
+				rail.Output.Next == 2 ? "aimed at another gap" : "no gap found, kept", out.Gap, rail.Output.NextGap,
+				in.Rails.empty() ? 0.0 : in.Rails[0].Inside, search.Velocity.z, rail.Output.NextTries);
+		if (NextPredict.Have && NextPredict.Command == search.Command->CommandNumber)
+		{
+			NextPredict.Have = false;
+			const EdgePolicy::Outcome& p = NextPredict.Start;
+			const TrialResult again = RunTrial(search, RailPlan(search, NextPredict.Move), 0.f);
+			const bool holds = again.Ok && !again.Landed && again.Velocity.z > -2.f * search.HalfFall;
+			MESSAGE_INFO("[headsurf] next check (%s): start off %.5f %.5f %.5f v %.3f %.3f %.3f rem %+.6f, gap %.5f predicted %.5f, inside %.4f; this search %s (%d tries); the predicted catch from here %s (vz %.2f, predicted %.2f, end off %.4f %.4f %.4f)",
+				NextPredict.Next == 2 ? "aimed" : "kept", search.Origin.x - p.Origin.x, search.Origin.y - p.Origin.y, search.Origin.z - p.Origin.z,
+				search.Velocity.x - p.Velocity.x, search.Velocity.y - p.Velocity.y, search.Velocity.z - p.Velocity.z, in.Remainder - p.Remainder,
+				out.Gap, NextPredict.Gap, in.Rails.empty() ? 0.0 : in.Rails[0].Inside,
+				rail.Output.What == EdgePolicy::Kind::Catch ? "caught" : "did not catch", rail.Output.Tries, holds ? "holds" : "falls",
+				again.Velocity.z, NextPredict.End.Velocity.z, again.Origin.x - NextPredict.End.Origin.x, again.Origin.y - NextPredict.End.Origin.y,
+				again.Origin.z - NextPredict.End.Origin.z);
+		}
+		if ((rail.Output.Next == 1 || rail.Output.Next == 2) && rail.Output.What != EdgePolicy::Kind::None)
+			NextPredict = { true, search.Command->CommandNumber + 1, rail.Output.Result, rail.Output.NextMove, rail.Output.NextEnd, rail.Output.NextGap, rail.Output.Next };
 		if (rail.Output.What == EdgePolicy::Kind::None || !out.Result.Ok || out.Result.Landed)
 		{
 			const bool late = rail.Output.What == EdgePolicy::Kind::None && rail.TimedOut;
@@ -2153,8 +2214,10 @@ namespace
 			{
 				search.BudgetCut = true;
 				if (Surf.Active && Every(RailTimeLog, 250))
-					MESSAGE_INFO("[headsurf] rail out of time: %.2f ms in (rail until %.2f, head allowance %.2f), %d tries, inside %.4f, gap %.5f, vz %.1f",
-						ElapsedMs(search), rail.Until, HeadSearchLimit < 1e29 ? HeadSearchLimit : -1.0, rail.Output.Tries, in.Rails.empty() ? 0.0 : in.Rails[0].Inside, out.Gap, search.Velocity.z);
+					MESSAGE_INFO("[headsurf] rail out of time: %.2f ms in (rail until %.2f, head allowance %.2f, %.2f ms gone before this search), %d tries, inside %.4f, gap %.5f, vz %.1f",
+						ElapsedMs(search), rail.Until, HeadSearchLimit < 1e29 ? HeadSearchLimit : -1.0,
+						HeadSearchDeadline < 1e29 ? AirModel::Clock() - (HeadSearchDeadline - HeadSearchLimit) - ElapsedMs(search) : 0.0,
+						rail.Output.Tries, in.Rails.empty() ? 0.0 : in.Rails[0].Inside, out.Gap, search.Velocity.z);
 			}
 			return false;
 		}
@@ -3027,6 +3090,9 @@ namespace MovementInternal
 					Read<float>(search.Services, Field("CCSPlayer_MovementServices", "m_flDuckAmount"), 0.f) };
 				std::memcpy(row.Words, values, sizeof(values));
 				row.Words[11] = startFlags;
+				DiffRow& diff = Diffs[pCommand->CommandNumber % 16];
+				diff.Command = pCommand->CommandNumber;
+				diff.Count = Prediction::ServerDiff(pPawn, diff.Server, diff.Text, sizeof(diff.Text));
 			});
 		NoteServer(pPawn, pCommand->CommandNumber);
 
@@ -3050,6 +3116,12 @@ namespace MovementInternal
 					FragileText(Planned.Fragile, fragile), Ping(pController));
 			if (Planned.Catch && Planned.Fragile >= 0)
 				++FragileSeen[(off > 0.002f ? 2 : 0) + (Planned.Fragile ? 1 : 0)];
+			// 12-10 log11: same place, fall speed (vz -18.7 for the trial's -6.25): the drop shows one cmd later
+			if (Planned.Catch && off <= 0.002f && std::fabs(dv.x) + std::fabs(dv.y) + std::fabs(dv.z) > 0.05f)
+			{
+				MESSAGE_INFO("[headsurf] catch kept its place, not its speed: velocity off %.4f %.4f %.4f", dv.x, dv.y, dv.z);
+				BoundaryPending = Planned.Command;
+			}
 
 			// A dropped catch at 0 corrections (12-09 nuke clip: 19 of 1937): the game's run of the pass-1 cmd (Prediction::TrialEndOf,
 			// same start) against the trial tells a sent cmd unlike the trial from a start / run the game had otherwise.
@@ -3324,6 +3396,10 @@ namespace MovementInternal
 		const auto searchHead = [&](double allowance)
 		{
 			headSearched = true;
+			// the look around first: HeadSurfSearch starts its own clock after it, the allowance did not (12-10 log: rides ended
+			// "rail out of time ... 0 tries" with 2.5..5 ms of it gone before the search)
+			if (Variables::Misc::HeadSurf)
+				ScanLips(pCommand);
 			const double began = AirModel::Clock();
 			stage_head();
 			HeadSearchLimit = allowance;

@@ -1092,6 +1092,131 @@ namespace
 
 		return false;
 	}
+
+	// ---- the command before a level edge's crossing (12-10 lab, de_nuke A clip, falls at -480): whether the crossing catches hangs
+	// on the gap it starts at (0.028 / 0.0305 / 0.024 / 0.001 work for other falls, 0.004..0.016 and > 1/32 hardly ever) ----
+	constexpr int NEXT_TRIES = 48;
+	// every 1/500 of the window: which of them the crossing catches from is all but random per fall (lab: 4 targets 117 -> 121 of 139
+	// first arrivals held, these 128)
+	constexpr double NEXT_GAPS[] = { 0.0305, 0.0285, 0.0265, 0.0245, 0.0225, 0.0205, 0.0185, 0.0165, 0.0145, 0.0125, 0.0105, 0.0085, 0.0065, 0.0045, 0.0025, 0.0015 };
+
+	struct NextStart
+	{
+		const Input* In;
+		const Outcome* Start;
+		void* Context;
+		int Left;
+		bool Ran;
+	};
+
+	bool EvaluateNext(void* pContext, const Move& move, Outcome& out)
+	{
+		NextStart& next = *static_cast<NextStart*>(pContext);
+		if (next.Left <= 0 || !next.In->NextAt(next.Context, move, *next.Start, out))
+			return false;
+		--next.Left;
+		next.Ran = true;
+		return true;
+	}
+
+	// the fall of this command and of the next one on a level edge (rail.Out 0 0 -1)
+	double FallOf(const Input& in, const Rail& rail, double extraHalves)
+	{
+		return Dot(Moving(in, Move{}), rail.Out) * TICK + extraHalves * in.HalfFall * TICK;
+	}
+
+	// 1: the command after this move catches the edge, 0: no try of it did, -1: nothing ran
+	int NextCatches(const Input& in, const Rail& rail, const Outcome& end, void* pContext, int& tries, Move* catchMove = nullptr, Outcome* catchEnd = nullptr)
+	{
+		Input next = in;
+		next.Origin = end.Origin;
+		next.Velocity = end.Velocity;
+		next.Remainder = end.Remainder;
+		next.Gap = GapOf(in, end.Origin);
+		if (next.Gap < 0.0004 || next.Gap >= WINDOW)
+			return 0;
+		next.Trace = nullptr;
+		next.EvaluateAt = nullptr;
+		next.NextAt = nullptr;
+		next.MaxTries = NEXT_TRIES;
+		next.Seed = in.Seed + 1;
+
+		const Vec moved{ end.Origin.x - in.Origin.x, end.Origin.y - in.Origin.y, end.Origin.z - in.Origin.z };
+		Rail shifted = rail;
+		shifted.Inside = rail.Inside - Dot(moved, rail.Out);
+		shifted.Position = rail.Position + Dot(moved, rail.Dir);
+		if (shifted.Inside <= 0.0 || FallOf(next, shifted, 0.0) <= shifted.Inside)
+			return 0;
+		next.Rails.assign(1, shifted);
+
+		NextStart start{ &in, &end, pContext, NEXT_TRIES, false };
+		Output out;
+		OnEdge(next, next.Rails[0], EvaluateNext, &start, out);
+		tries += NEXT_TRIES - start.Left;
+		if (!start.Ran)
+			return -1;
+		if (out.What != Kind::Catch)
+			return 0;
+		if (catchMove)
+			*catchMove = out.Move;
+		if (catchEnd)
+			*catchEnd = out.Result;
+		return 1;
+	}
+
+	// this command does not pass the level edge and the next one does: a move whose end the next one catches from
+	void PlanNext(const Input& in, const Rail& rail, EvaluateFn evaluate, void* pContext, Output& out)
+	{
+		// falls onto it only: on a ride (vz -6 / -19) the next command's own search does it, this one costs it time
+		if (!in.NextAt || out.What == Kind::Catch || std::fabs(rail.Dir.z) >= LEVEL || rail.Inside <= 0.0 || in.Velocity.z > -8.0 * in.HalfFall)
+			return;
+		const double now = FallOf(in, rail, 0.0);
+		if (now >= rail.Inside || rail.Inside - now >= FallOf(in, rail, 2.0))
+			return;
+
+		if (out.What != Kind::None)
+		{
+			const int known = NextCatches(in, rail, out.Result, pContext, out.NextTries, &out.NextMove, &out.NextEnd);
+			if (known < 0)
+				return;
+			out.NextGap = GapOf(in, out.Result.Origin);
+			if (known > 0)
+			{
+				out.Next = 1;
+				return;
+			}
+		}
+
+		out.Next = -1;
+		const double closing = Closing(in, in.Velocity);
+		double side = LevelSide(in, rail);
+		if (side == 0.0)
+			side = 1.0;
+		for (double gap : NEXT_GAPS)
+		{
+			Move move;
+			if (!MoveFor(in, side, (in.Gap - gap) * 64.0 - closing, move))
+				continue;
+
+			Outcome outcome;
+			if (!evaluate(pContext, move, outcome))
+				return;
+
+			const double reached = GapOf(in, outcome.Origin);
+			if (in.PreserveProgress && !head_policy::progress(Along(in, in.Velocity), Along(in, outcome.Velocity)))
+				continue;
+			if (NextCatches(in, rail, outcome, pContext, out.NextTries, &out.NextMove, &out.NextEnd) <= 0)
+				continue;
+
+			out.Next = 2;
+			out.NextGap = reached;
+			out.What = Kind::Creep;
+			out.Move = move;
+			out.Result = outcome;
+			out.InsideAfter = InsideAfter(in, rail, outcome.Origin);
+			return;
+		}
+	}
 }
 
 namespace EdgePolicy
@@ -1138,7 +1263,7 @@ namespace EdgePolicy
 		return false;
 	}
 
-	Output Decide(const Input& in, EvaluateFn evaluate, void* pContext)
+	static Output DecideNow(const Input& in, EvaluateFn evaluate, void* pContext)
 	{
 		Output out;
 
@@ -1199,6 +1324,14 @@ namespace EdgePolicy
 			Glide(in, rail, evaluate, pContext, out);
 		}
 
+		return out;
+	}
+
+	Output Decide(const Input& in, EvaluateFn evaluate, void* pContext)
+	{
+		Output out = DecideNow(in, evaluate, pContext);
+		if (out.Rail >= 0 && out.Rail < static_cast<int>(in.Rails.size()) && !out.EndpointStop)
+			PlanNext(in, in.Rails[out.Rail], evaluate, pContext, out);
 		return out;
 	}
 }

@@ -149,6 +149,8 @@ namespace
 		float SkipX = 0.f;      // NextFace: the face that ended, not taken again
 		float SkipY = 0.f;
 		Vector3D SkipPoint;
+		float AheadX = 0.f;     // NextFace: the face is measured this far ahead, where the hull crosses the ledge's height
+		float AheadY = 0.f;
 
 		// the traces
 		int Used = 0;
@@ -1027,13 +1029,13 @@ namespace
 		edge.WallY = ny;
 
 		// where the hull is nearest to it: a corner, or the middle of a side
-		const float cx = std::fabs(nx) > 0.001f ? (nx > 0.f ? -16.f : 16.f) : 0.f;
-		const float cy = std::fabs(ny) > 0.001f ? (ny > 0.f ? -16.f : 16.f) : 0.f;
+		const float cx = (std::fabs(nx) > 0.001f ? (nx > 0.f ? -16.f : 16.f) : 0.f) + search.AheadX;
+		const float cy = (std::fabs(ny) > 0.001f ? (ny > 0.f ? -16.f : 16.f) : 0.f) + search.AheadY;
 		const float out = 2.f + box + (std::max)(-search.Gap, 0.f);
 		const float in = search.Gap + 2.f;
 
 		// (a side of the hull: its middle, else its ends - the ledge may begin or end there)
-		const bool flat = cx == 0.f || cy == 0.f;
+		const bool flat = std::fabs(nx) <= 0.001f || std::fabs(ny) <= 0.001f;
 		const int places = flat ? 3 : 1;
 		float sx = cx, sy = cy;
 		const auto findFace = [&](float lift) -> bool
@@ -1042,8 +1044,8 @@ namespace
 				{
 					const float down = i < places ? 0.75f : 0.3f;
 					const float shift = i % places == 0 ? 0.f : i % places == 1 ? 14.f : -14.f;
-					sx = cx + (cx == 0.f ? shift : 0.f);
-					sy = cy + (cy == 0.f ? shift : 0.f);
+					sx = cx + (std::fabs(nx) <= 0.001f ? shift : 0.f);
+					sy = cy + (std::fabs(ny) <= 0.001f ? shift : 0.f);
 					const Vector3D start(search.Origin.x + sx + nx * out, search.Origin.y + sy + ny * out, search.LedgeZ + search.GradX * sx + search.GradY * sy - down + lift);
 					const Vector3D end(search.Origin.x + sx - nx * in, search.Origin.y + sy - ny * in, start.z);
 					CGameTrace trace{};
@@ -2147,12 +2149,74 @@ namespace
 		return true;
 	}
 
+	// A polygon ledge (nuke faces 11.4 degrees apart, turning away): the hull crosses the ledge's height over the face it moves onto,
+	// not over the one beside it now. Out of that face's plane = out of the whole ledge, so the approach aims at it from here on.
+	constexpr float AHEAD_S = 0.15f;
+	bool Ahead(Search& search, Rim& probe)
+	{
+		const float g = Read<float>(reinterpret_cast<uintptr_t>(search.Pawn), Field("C_BaseEntity", "m_flGravityScale"), 1.f) * Gravity();
+		const float over = search.Origin.z - search.LedgeZ, vz = search.Velocity.z, root = vz * vz + 2.f * g * over;
+		if (!Finite(g) || g < 1.f || root < 0.f || search.GradX != 0.f || search.GradY != 0.f)
+			return false;
+		const float t = (vz + std::sqrt(root)) / g;
+		if (!(t > 0.f && t <= AHEAD_S))
+			return false;
+		search.AheadX = search.Velocity.x * t;
+		search.AheadY = search.Velocity.y * t;
+		if (Measure(search, probe))
+			return true;
+
+		const float oldX = search.NormalX, oldY = search.NormalY, oldZ = search.LedgeZ, oldGap = search.Gap, oldScore = search.Score;
+		const Vector3D oldPoint = search.Point, origin = search.Origin;
+		search.Found = false;
+		search.Score = 10000.f;
+		search.NoLock = true;
+		search.SkipX = oldX;
+		search.SkipY = oldY;
+		search.SkipPoint = oldPoint;
+		search.Origin.x += search.AheadX;
+		search.Origin.y += search.AheadY;
+		const float aheadX = search.AheadX, aheadY = search.AheadY;
+		search.AheadX = search.AheadY = 0.f;
+		FindLedge(search);
+		search.Origin = origin;
+		search.NoLock = false;
+		search.SkipX = search.SkipY = 0.f;
+		search.AheadX = aheadX;
+		search.AheadY = aheadY;
+		if (search.Found && search.GradX == 0.f && search.GradY == 0.f && search.NormalX * oldX + search.NormalY * oldY >= 0.7f && std::fabs(search.LedgeZ - oldZ) <= 2.f && Measure(search, probe))
+		{
+			search.Gap = search.GapOf(search.Origin, search.NormalX, search.NormalY, search.Point);
+			static ULONGLONG nextLog = 0;
+			if (Every(nextLog, 250))
+				MESSAGE_INFO("[ps] crosses the ledge over its next face: %.1f degrees off, %.1f u ahead (gap %.4f -> %.4f)", std::acos((std::min)(search.NormalX * oldX + search.NormalY * oldY, 1.f)) * 57.295776f,
+					std::sqrt(aheadX * aheadX + aheadY * aheadY), oldGap, search.Gap);
+			return true;
+		}
+		search.Found = true;
+		search.Score = oldScore;
+		search.NormalX = oldX;
+		search.NormalY = oldY;
+		search.LedgeZ = oldZ;
+		search.Gap = oldGap;
+		search.Point = oldPoint;
+		search.GradX = search.GradY = 0.f;
+		search.AheadX = search.AheadY = 0.f;
+		return false;
+	}
+
 	// The face the ledge was found by is not under the hull's near corner any more (a wall turning away at a joint, a polygon ledge): the
 	// lock kept it, its plane stays near, Measure failed every cmd and the hull drifted onto the top. The next face of the same ledge.
 	void NextFace(Search& search)
 	{
 		Rim probe;
-		if (!search.Found || Measure(search, probe))
+		if (!search.Found)
+			return;
+		const bool here = Measure(search, probe);
+		// (a ramp: its top slopes away along the side, measured ahead it is somewhere else)
+		if (here && (probe.GradX != 0.f || probe.GradY != 0.f))
+			return;
+		if (Ahead(search, probe) || here)
 			return;
 		const float oldX = search.NormalX, oldY = search.NormalY, oldZ = search.LedgeZ, oldGap = search.Gap, oldScore = search.Score, oldGx = search.GradX, oldGy = search.GradY;
 		const Vector3D oldPoint = search.Point;
