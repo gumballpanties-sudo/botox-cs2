@@ -17,6 +17,7 @@
 #include "../../../valve/structs/c_user_cmd.h"
 #include "../movement/movement.h"
 #include "../movement/edgebug/eb_logic.h"
+#include "jump_stamina_core.h"
 #include "../movement/shared/move_vars.h"
 #include "../view/view.h"
 
@@ -55,8 +56,36 @@ namespace
 	{
 		static std::uint32_t off = 0;
 		static bool logged       = false;
-		const float* v           = field< float >( pawn->GetMovementServices( ), "CCSPlayer_MovementServices", "m_flStamina", off, logged );
-		return v ? *v : 0.f;
+		void* const services     = pawn->GetMovementServices( );
+		const float* v           = field< float >( services, "CCSPlayer_MovementServices", "m_flStamina", off, logged );
+		const float stamina      = v ? *v : 0.f;
+
+		static CConVar* legacy = nullptr;
+		if ( !legacy && Interfaces::pConVar )
+			legacy = Interfaces::pConVar->FindVar( "sv_legacy_jump" );
+		const CGlobalVars* const globals = Interfaces::GlobalVars( );
+		if ( !services || !globals || !legacy || legacy->value.i1 )
+			return stamina;
+
+		static std::uint32_t jump = 0, tick = 0, frac = 0, vz = 0;
+		static bool jump_logged = false;
+		if ( !jump ) {
+			jump = SchemaManager::GetOffset( "CCSPlayer_MovementServices", "m_ModernJump" );
+			tick = SchemaManager::GetOffset( "CCSPlayerModernJump", "m_nLastLandedTick" );
+			frac = SchemaManager::GetOffset( "CCSPlayerModernJump", "m_flLastLandedFrac" );
+			vz   = SchemaManager::GetOffset( "CCSPlayerModernJump", "m_flLastLandedVelocityZ" );
+		}
+		if ( !jump_logged ) {
+			jump_logged = true;
+			MESSAGE_INFO( "[f_indicators] modern jump +0x%x land tick +0x%x frac +0x%x vz +0x%x", jump, tick, frac, vz );
+		}
+		if ( !jump || !tick || !frac || !vz )
+			return stamina;
+
+		const std::uintptr_t mj = reinterpret_cast< std::uintptr_t >( services ) + jump;
+		/* ponytail: now frac = 0 ( max 0.6 tick = 0.9 stamina off ); game adds render frac */
+		const float since = ( static_cast< float >( globals->TickCount - *reinterpret_cast< const int* >( mj + tick ) + 1 ) - *reinterpret_cast< const float* >( mj + frac ) ) * TICK_INTERVAL;
+		return n_jump_stamina::as_stamina( n_jump_stamina::impulse_mul( *reinterpret_cast< const float* >( mj + vz ), since, stamina ) );
 	}
 
 	float velocity_modifier_of( C_CSPlayerPawn* pawn )
@@ -339,8 +368,8 @@ namespace
 		int m_tb_off = INT_MAX, m_as_off = INT_MAX, m_ps_off = INT_MAX, m_bounce_off = INT_MAX;
 
 		bool m_ps_now = false, m_tb_now = false, m_as_now = false, m_ladder_now = false;
-		float m_eb_at = -1.f, m_wc_at = -1.f, m_bounce_at = -1.f;
-		int m_fired_eb = 0, m_fired_ps = 0, m_fired_jb = 0, m_fired_tb = 0, m_fired_as = 0, m_fired_wc = 0, m_fired_fr = 0, m_fired_bounce = 0;
+		float m_eb_at = -1.f, m_bounce_at = -1.f;
+		int m_fired_eb = 0, m_fired_ps = 0, m_fired_jb = 0, m_fired_tb = 0, m_fired_as = 0, m_fired_fr = 0, m_fired_bounce = 0;
 		bool m_eb_plan = false, m_ps_plan = false, m_jb_plan = false, m_hs_plan = false, m_es_plan = false;
 		int m_surf_tick = -1000, m_eb_plan_tick = -1000; /* last cmd hs / ps / tb, eb owned the move */
 		int m_ls_ps_tick = -1000, m_ls_tb_tick = -1000; /* last cmd the leg surf engine owned for the ps / tb bind */
@@ -388,43 +417,6 @@ namespace
 			if ( trace( Vector3D( origin.x + c[ 0 ], origin.y + c[ 1 ], origin.z + 20.f ), Vector3D( origin.x + c[ 0 ], origin.y + c[ 1 ], origin.z ), pawn,
 			            tr ) &&
 			     tr.Normal.z > 0.999f && tr.Position.z - origin.z > 1.f )
-				return true;
-		}
-		return false;
-	}
-
-	/* csgo hull probes ( 0.05 sideways, 2 down ) as line traces: a wall at the hull side, no floor 1u away from it */
-	bool wall_held_landing( const Vector3D& origin, C_CSPlayerPawn* pawn )
-	{
-		constexpr float k_in = k_hull - 0.1f;
-		for ( int k = 0; k < 4; k++ ) {
-			const float a  = static_cast< float >( k ) * 1.5707963f;
-			const float dx = std::cos( a ), dy = std::sin( a );
-			CGameTrace wall{ };
-			bool hit = false;
-			for ( const float side : { -k_in, 0.f, k_in } ) {
-				const Vector3D from( origin.x - dy * side, origin.y + dx * side, origin.z + 2.f );
-				if ( trace( from, Vector3D( from.x + dx * ( k_hull + 0.05f ), from.y + dy * ( k_hull + 0.05f ), from.z ), pawn, wall ) &&
-				     std::fabs( wall.Normal.z ) < 0.7f ) {
-					hit = true;
-					break;
-				}
-			}
-			if ( !hit )
-				continue;
-
-			const Vector3D off( origin.x + wall.Normal.x, origin.y + wall.Normal.y, origin.z );
-			const float corners[ 5 ][ 2 ] = { { 0.f, 0.f }, { k_in, k_in }, { -k_in, k_in }, { k_in, -k_in }, { -k_in, -k_in } };
-			bool floor = false;
-			for ( const auto& c : corners ) {
-				CGameTrace tr{ };
-				if ( trace( Vector3D( off.x + c[ 0 ], off.y + c[ 1 ], off.z + 1.f ), Vector3D( off.x + c[ 0 ], off.y + c[ 1 ], off.z - 2.f ), pawn, tr ) &&
-				     tr.Normal.z >= 0.7f ) {
-					floor = true;
-					break;
-				}
-			}
-			if ( !floor )
 				return true;
 		}
 		return false;
@@ -678,15 +670,6 @@ namespace
 				MESSAGE_INFO( "[mvfx] ps xy=%.1f vz=%.4f sound=%d tick=%d", speed, vz, GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ), tick );
 		}
 
-		const bool landed = prev_ok && ground && move == MOVETYPE_WALK;
-		if ( landed && wall_held_landing( origin, pawn ) ) {
-			d.m_fired_wc++;
-			d.m_wc_at = now;
-			print_detection( detect_wc, "wallclimbed", pick_prefix( ) );
-			if ( mvfx_due( 4 ) )
-				MESSAGE_INFO( "[mvfx] wc prev_vz=%.2f z=%.3f tick=%d", d.m_prev_vz, origin.z, tick );
-		}
-
 		if ( prev_ok && d.m_prev_vz < 0.f && air && vz > 250.f )
 			d.m_fired_jb++;
 		if ( prev_ok && d.m_prev_vz < -15.f && move == MOVETYPE_LADDER )
@@ -863,7 +846,6 @@ void f_indicators::on_paint( )
 	snap.m_success[ label_tb ]    = d.m_tb_now;
 	snap.m_success[ label_esurf ] = d.m_tb_now;
 	snap.m_success[ label_air ]   = d.m_as_now;
-	snap.m_success[ label_wc ]    = pulse( d.m_wc_at );
 	snap.m_success[ label_bounce ] = pulse( d.m_bounce_at );
 	snap.m_success[ label_fr ]    = d.m_ladder_now;
 
@@ -876,7 +858,6 @@ void f_indicators::on_paint( )
 	snap.m_fired[ label_jb ]   = d.m_fired_jb;
 	snap.m_fired[ label_tb ]   = d.m_fired_tb;
 	snap.m_fired[ label_air ]  = d.m_fired_as;
-	snap.m_fired[ label_wc ]   = d.m_fired_wc;
 	snap.m_fired[ label_fr ]   = d.m_fired_fr;
 	snap.m_fired[ label_bounce ] = d.m_fired_bounce;
 

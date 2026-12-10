@@ -1974,7 +1974,8 @@ namespace MovementInternal
 		// log 12-05: 55 / 144 ebs had no search line near them: key off or something else, this says which
 		if ( key != eb.key_on ) {
 			eb.key_on = key;
-			MESSAGE_INFO( "[eb] key %s", key ? "on" : "off" );
+			MESSAGE_INFO( "[eb] key %s spoof=%d stretch=%d aspect=%d", key ? "on" : "off", GET_VARIABLE( g_variables.m_resolution_spoof, bool ) ? 1 : 0,
+			              GET_VARIABLE( g_variables.m_resolution_spoof_stretch, bool ) ? 1 : 0, GET_VARIABLE( g_variables.m_aspect_ratio_enable, bool ) ? 1 : 0 );
 		}
 		auto* base         = pCommand->CSGOUserCmd.BaseUserCmd;
 		const float camera = base->ViewAngles ? base->ViewAngles->Angle.y : pre.ViewAngles.y;

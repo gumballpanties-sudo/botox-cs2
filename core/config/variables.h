@@ -109,7 +109,6 @@ enum e_detection_types {
 	detect_tb,
 	detect_as,
 	detect_ps,
-	detect_wc,
 	detect_es,
 	detect_hs,
 	detect_rb,
