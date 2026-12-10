@@ -1,8 +1,10 @@
 #include "../shared/air_model.h"
 #include "../leg_surf/knobs.h"
 #include "../leg_surf/leg_surf_internal.h"
+#include "../../prediction/prediction.h"
 
 #include <algorithm>
+#include <cstring>
 
 // ---- pixelsurf ----
 //
@@ -2418,6 +2420,40 @@ namespace MovementInternal
 
 		if (!search.Save.Save(pCommand, pre.ViewAngles.y))
 			return Reset("no command");
+
+		// diag 12-10 (hull props: client trials say every cmd falls, the client is corrected while surfing them): the server's end of
+		// the last cmd it ran next to the client's start of that cmd and of the one after. Listen server only, rides + 3 cmds after
+		{
+			struct Start { uint32_t Command = 0; Vector3D Origin, Velocity; };
+			static Start starts[64];
+			static uint32_t lastRide = 0;
+			const uint32_t command = pCommand->CommandNumber;
+			starts[command & 63] = { command, search.Origin, search.Velocity };
+			if (State.Held > 0)
+				lastRide = command;
+			uint32_t serverCommand = 0, words[12] = {};
+			if (lastRide && command - lastRide <= 3 && Prediction::ServerPlayerOf(pPawn, serverCommand, words))
+			{
+				float w[12];
+				memcpy(w, words, sizeof(w));
+				const Start& k = starts[serverCommand & 63];
+				const Start& next = starts[(serverCommand + 1) & 63];
+				char after[160] = "not seen yet";
+				if (next.Command == serverCommand + 1)
+					std::snprintf(after, sizeof(after), "z %.4f vz %.2f at %.4f %.4f, minus server end %.4f %.4f %.4f", next.Origin.z, next.Velocity.z, next.Origin.x, next.Origin.y,
+						next.Origin.x - w[0], next.Origin.y - w[1], next.Origin.z - w[2]);
+				if (k.Command == serverCommand)
+				{
+					MESSAGE_INFO("[ps] server ran cmd %u (now %u, ride cmd %d): client start z %.4f vz %.2f at %.4f %.4f -> server end z %.4f vz %.2f at %.4f %.4f%s (dz %.4f); client start of %u: %s",
+						serverCommand, command, State.Held, k.Origin.z, k.Velocity.z, k.Origin.x, k.Origin.y, w[2], w[5], w[0], w[1], (words[11] & FL_ONGROUND) ? " ON GROUND" : "",
+						w[2] - k.Origin.z, serverCommand + 1, after);
+				}
+				else
+				{
+					MESSAGE_INFO("[ps] server ran cmd %u (now %u): its client start is not kept", serverCommand, command);
+				}
+			}
+		}
 
 		// ---- the plan ----
 
