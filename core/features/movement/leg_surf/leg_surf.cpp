@@ -73,6 +73,12 @@ namespace LegSurf
 			bool On = false;
 			int Cmds = 0, Held = 0, Solved = 0, Commits = 0, Bounces = 0, Assists = 0, Loose = 0, Heads = 0;
 			float Z0 = 0.f, Z1 = 0.f, S0 = 0.f, S1 = 0.f, Low = 0.f;
+			// commit cmds: why the solve found no catch, the wall and leg lines it saw
+			int Count = 0, Walls = 0, Meshes = 0, Lines = 0;
+			const char* Reason[6] = {};
+			int Times[6] = {};
+			bool HasNear = false;
+			float Near = 0.f;
 		} ride;
 
 		// the kept cmds from the first kept type 5 on, while the ride lasts
@@ -112,6 +118,17 @@ namespace LegSurf
 					hang.Commits, hang.Surfs, hang.Held, hang.Stopped, hang.Z0, hang.Z1, hang.S0, hang.S1, why);
 			}
 			hang = Hang{};
+			if (ride.On && ride.Commits > 0)
+			{
+				std::string reasons;
+				for (int i = 0; i < ride.Count; ++i)
+					reasons += (i ? "; " : "") + std::string(ride.Reason[i]) + " x" + std::to_string(ride.Times[i]);
+				char nearText[32] = "none";
+				if (ride.HasNear)
+					std::snprintf(nearText, sizeof(nearText), "%+.3f", ride.Near);
+				MESSAGE_INFO("%s ride misses: %d commit cmds, solve said: %s | wall %d (mesh %d), leg line %d, nearest feet - line %s", Tag, ride.Commits, reasons.c_str(),
+					ride.Walls, ride.Meshes, ride.Lines, nearText);
+			}
 			if (ride.On)
 			{
 				MESSAGE_INFO("%s ride over: %d cmds (%d held z, %d solved, %d commit, %d bounce, %d assist, %d kept on tolerance%s), z %.3f -> %.3f, %.1f -> %.1f u/s (lowest %.1f): %s",
@@ -120,7 +137,7 @@ namespace LegSurf
 			ride = Ride{};
 		}
 
-		void RideAdd(const Result& r, const Body& body, const After& a, bool exact, double ms)
+		void RideAdd(const Result& r, const Body& body, const After& a, bool exact, double ms, const char* why)
 		{
 			const float speed = hypotf(a.Velocity.x, a.Velocity.y);
 			if (!ride.On)
@@ -128,14 +145,37 @@ namespace LegSurf
 				ride.On = true;
 				ride.Z0 = body.P.Origin.z;
 				ride.S0 = ride.Low = hypotf(body.P.Velocity.x, body.P.Velocity.y);
-				MESSAGE_INFO("%s ride start: type %d%s (%s), z %.3f, %.1f u/s, vz %.2f, gap %.5f, wall %.3f %.3f, %d cands %d lookaheads %d queued, score %.3f, ref %.1f, work %d, %.2f ms",
-					Tag, static_cast<int>(r.Type), r.Head ? " head" : "", r.Why, body.P.Origin.z, ride.S0, body.P.Velocity.z, r.Gap, r.Nx, r.Ny, LastSolve.Cands, LastSolve.Evals, LastSolve.Queued, LastSolve.Score,
+				MESSAGE_INFO("%s ride start: type %d%s (%s), at %.2f %.2f, z %.3f, %.1f u/s, vz %.2f, gap %.5f, wall %.3f %.3f, %d cands %d lookaheads %d queued, score %.3f, ref %.1f, work %d, %.2f ms",
+					Tag, static_cast<int>(r.Type), r.Head ? " head" : "", r.Why, body.P.Origin.x, body.P.Origin.y, body.P.Origin.z, ride.S0, body.P.Velocity.z, r.Gap, r.Nx, r.Ny, LastSolve.Cands, LastSolve.Evals, LastSolve.Queued, LastSolve.Score,
 					LastSolve.RefSpeed, r.Work, ms);
 			}
 			++ride.Cmds;
 			ride.Held += a.Origin.z == body.P.Origin.z;
 			ride.Solved += r.Type == Kind::Surf && std::strcmp(r.Why, "commit") != 0;
-			ride.Commits += r.Type == Kind::Surf && std::strcmp(r.Why, "commit") == 0;
+			const bool commit = r.Type == Kind::Surf && std::strcmp(r.Why, "commit") == 0;
+			ride.Commits += commit;
+			if (commit)
+			{
+				const char* k = why && *why ? why : "commit only";
+				int at = 0;
+				while (at < ride.Count && std::strcmp(ride.Reason[at], k) != 0)
+					++at;
+				if (at < ride.Count)
+					++ride.Times[at];
+				else if (ride.Count < 6)
+				{
+					ride.Reason[ride.Count] = k;
+					ride.Times[ride.Count++] = 1;
+				}
+				ride.Walls += LastLine.Wall;
+				ride.Meshes += LastLine.Mesh;
+				ride.Lines += LastLine.HasLeg;
+				if (LastLine.HasLeg && (!ride.HasNear || std::fabs(LastLine.LegDz) < std::fabs(ride.Near)))
+				{
+					ride.HasNear = true;
+					ride.Near = LastLine.LegDz;
+				}
+			}
 			ride.Bounces += r.Type == Kind::Bounce;
 			ride.Assists += r.Type == Kind::Assist;
 			ride.Loose += !exact;
@@ -509,7 +549,7 @@ namespace LegSurf
 		}
 
 		// top 2: bit-exact, else still in the air, same duck and (hold types) z / vz near the prediction
-		const char* KeepRule(const Result& r, const After& a, bool& exact)
+		const char* KeepRule(const Result& r, const After& a, bool& exact, bool poseDuck)
 		{
 			const TickRec& q = r.Pred;
 			const bool airWalk = !a.Ground && a.Walk;
@@ -519,8 +559,9 @@ namespace LegSurf
 				return nullptr;
 			if (!airWalk)
 				return "kept check: landed";
-			// approach holds nothing: duck held while the game still ducks in (sim hull is instant) is fine
-			if (a.Ducked != r.Duck && r.Type != Kind::Approach)
+			// approach holds nothing: duck held while the game still ducks in (sim hull is instant) is fine. Other types: the held
+			// button alone (game mid duck, pose the sim ran unducked) is no mismatch, z / vz below judge the hull
+			if (a.Ducked != r.Duck && a.Ducked != poseDuck && r.Type != Kind::Approach)
 				return "kept check: duck differs";
 			const bool holdType = r.Type == Kind::Surf || r.Type == Kind::Bounce || r.Type == Kind::AirStuck;
 			if (holdType && !(std::fabs(a.Velocity.z - q.Vz) < 1.f && std::fabs(a.Origin.z - q.Origin.z) < 0.02f))
@@ -573,7 +614,7 @@ namespace LegSurf
 			else if (!Trial(live.Cmd, a))
 				why = "no trial";
 			else
-				why = KeepRule(q, a, exact);
+				why = KeepRule(q, a, exact, r.Duck);
 			save.Restore(live.Cmd);
 			Record = record;
 			++live.Checked;
@@ -725,6 +766,7 @@ namespace MovementInternal
 		r.Duck = body.P.Ducked;
 		const char* why = nullptr;
 		LastSolve = SolveStats{};
+		LastLine = SolveLine{};
 		const int runs0 = CandRuns;
 		const char* asWhy = nullptr;
 		bool asLate = false;
@@ -818,6 +860,7 @@ namespace MovementInternal
 				r = steer;
 			assistMs = assistClock.Ms();
 		}
+		const bool poseDuck = r.Duck;
 		r.Duck = r.Duck || inDuck;
 
 		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
@@ -884,7 +927,7 @@ namespace MovementInternal
 		else if (a.Ground)
 			reject = "kept check: plan lands (jumpbug / bhop get the cmd)"; // owning it skips jb + bhop in Movement::Run
 		else
-			reject = KeepRule(r, a, exact);
+			reject = KeepRule(r, a, exact, poseDuck);
 
 		if (hung)
 		{
@@ -923,6 +966,9 @@ namespace MovementInternal
 		Last.Command = command;
 		// the pre-lip brake is no hit (indicators / detections read LegSurfHitType)
 		Last.Type = r.Type == Kind::AirStuck && !r.Parked ? Kind::None : r.Type;
+		// a hit = the game held z or reset vz this cmd; a commit / steer cmd just falls one gravity tick (-12.5), at the apex too
+		if (Last.Type == Kind::Surf && !(a.Origin.z == body.P.Origin.z || a.Velocity.z > body.P.Velocity.z - 9.5f))
+			Last.Type = Kind::None;
 		Last.Head = r.Head;
 		Last.P = plan;
 		Last.Forward = body.FwdNow;
@@ -930,7 +976,7 @@ namespace MovementInternal
 		Last.ViewYaw = viewYaw;
 		Last.Pred = r.Pred;
 		Last.Forced = r.Type == Kind::Surf && sw.AirStuck && !(r.Head ? sw.Head : sw.Leg);
-		RideAdd(r, body, a, exact, ms);
+		RideAdd(r, body, a, exact, ms, why);
 		const bool hangStart = hung && !hang.On;
 		HangAdd(r, body, a, ms);
 

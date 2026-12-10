@@ -8,6 +8,7 @@
 namespace LegSurf
 {
 	SolveStats LastSolve;
+	SolveLine LastLine;
 	AirStuckStats LastAirStuck;
 
 	namespace
@@ -483,6 +484,14 @@ namespace LegSurf
 			{
 				out.Why = "no wall";
 				return false;
+			}
+			if (!probe)
+			{
+				LastLine.Wall = true;
+				LastLine.Mesh = ctx.MeshPlane;
+				LastLine.HasLeg = ctx.HasLeg;
+				LastLine.Legs = ctx.LegCount;
+				LastLine.LegDz = prim.P.Origin.z - ctx.LegZ;
 			}
 
 			bool go = Flags(ctx, sw.Leg, sw.Head);

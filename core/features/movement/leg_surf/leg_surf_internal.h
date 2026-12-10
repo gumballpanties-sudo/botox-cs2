@@ -210,6 +210,14 @@ namespace LegSurf
 		float Speed = 0.f, RefSpeed = 0.f;
 	};
 	extern SolveStats LastSolve;
+	// the cmd's non-probe solve: its wall and leg lines (ride log only)
+	struct SolveLine
+	{
+		bool Wall = false, Mesh = false, HasLeg = false;
+		int Legs = 0;
+		float LegDz = 0.f;
+	};
+	extern SolveLine LastLine;
 
 	// bounce.cpp (49d440 + a2980 / a3da0 / a4b00 / a3d20)
 	bool Bounce(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out);
