@@ -40,4 +40,7 @@ namespace n_misc_impl
 	void discord_rpc_start( );
 	void discord_rpc_stop( );
 	void discord_rpc_frame( const std::string& map );
+
+	/* render thread, imgui window */
+	void team_damage_render( );
 }

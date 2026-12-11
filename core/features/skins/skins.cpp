@@ -317,6 +317,223 @@ namespace
 		s_subclass( weapon );
 	}
 
+	// ---- knife anim skeleton ----
+	// subclass picks the clips, but the knife track is sampled on the skeleton the hud knife's CModel lists ( knife_<x>.vnmskel ):
+	// another knife's track never reaches the model. CModel +0x440 count / +0x448 entries 0x50 ( client 0x181775e10 ):
+	// +0 CNmSkeleton handle, +0x08 vec model bone -> skel bone ( pose apply 0x180ab8840 ), +0x20 vec skel -> model ( push 0x1810c8a70 ),
+	// +0x38 float channel maps. patch the entry to the anim knife skeleton, maps by bone name, rebuild arms graph skeleton list ( 0x1809335a0 )
+	using rebind_fn = void( __fastcall* )( void* );
+	rebind_fn s_rebind = nullptr;
+
+	struct int_vec_t {
+		std::int32_t m_size;
+		std::int32_t m_pad;
+		std::int32_t* m_mem;
+		std::int32_t m_alloc;
+		std::int32_t m_grow;
+	};
+
+	struct skel_patch_t {
+		std::uint8_t* m_entry = nullptr;
+		void* m_handle        = nullptr;
+		std::vector< std::int32_t > m_model_map{ };
+		int_vec_t m_skel_map{ };
+		std::int32_t m_channels = 0;
+		std::int32_t* m_ours    = nullptr;
+	} g_skel_patch{ };
+
+	void* g_skel_model           = nullptr;
+	const char* g_skel_anim      = nullptr;
+
+	void* deref( void* p ) { return valid_ptr( p ) && valid_ptr( *static_cast< void** >( p ) ) ? *static_cast< void** >( p ) : nullptr; }
+
+	// CNmSkeleton: +0 id, +0x8 bone count, +0x10 bone name symbols ( probe 12-11 )
+	int skel_bones( void* skel, const char* const*& names )
+	{
+		names       = nullptr;
+		const int n = valid_ptr( skel ) ? field< std::int32_t >( skel, 0x8 ) : 0;
+		if ( n < 1 || n > 128 )
+			return 0;
+		names = field< const char* const* >( skel, 0x10 );
+		return valid_ptr( names ) ? n : 0;
+	}
+
+	const char* skel_id( void* skel ) { return valid_ptr( skel ) && valid_ptr( field< const char* >( skel, 0 ) ) ? field< const char* >( skel, 0 ) : ""; }
+
+	// game path ( client 0x18093f570 / 0x18021c320 ): scene node vt[14] = skeleton instance, +0x400 controller, +0x1e0 model handle
+	std::uint8_t* skeleton_instance_of( void* entity )
+	{
+		auto* node = valid_ptr( entity ) ? field< std::uint8_t* >( entity, o.scene_node ) : nullptr;
+		if ( !valid_ptr( node ) )
+			return nullptr;
+		auto* skel = ( *reinterpret_cast< std::uint8_t* ( __fastcall*** )( void* ) >( node ) )[ 14 ]( node );
+		return valid_ptr( skel ) ? skel : nullptr;
+	}
+
+	std::uint8_t* controller_of( void* entity )
+	{
+		auto* skel = skeleton_instance_of( entity );
+		auto* ctrl = skel ? field< std::uint8_t* >( skel, 0x400 ) : nullptr;
+		return valid_ptr( ctrl ) ? ctrl : nullptr;
+	}
+
+	std::uint8_t* cmodel_of( void* entity )
+	{
+		auto* skel = skeleton_instance_of( entity );
+		return skel ? static_cast< std::uint8_t* >( deref( field< void* >( skel, 0x1E0 ) ) ) : nullptr;
+	}
+
+	// "weapons/models/knife/knife_karambit/weapon_knife_karambit.vmdl" -> "/knife_karambit.vnmskel"
+	std::string skel_suffix( const char* model )
+	{
+		const char* start = model ? std::strstr( model, "knife/" ) : nullptr;
+		const char* end   = start ? std::strchr( start + 6, '/' ) : nullptr;
+		return end ? "/" + std::string( start + 6, end ) + ".vnmskel" : std::string{ };
+	}
+
+	// arms graph def lists every weapon skeleton it can drive ( m_supportedSecondarySkeletons +0x10 count / +0x18 handles )
+	void* find_skeleton_handle( std::uint8_t* arms, const std::string& suffix )
+	{
+		static const std::uint32_t def_off = SchemaManager::FindOffsetIn( "CBaseAnimGraphController", "m_hGraphDefinitionAG2" );
+		auto* ctrl = controller_of( arms );
+		void* def  = ctrl && def_off ? deref( field< void* >( ctrl, def_off ) ) : nullptr;
+		if ( !def )
+			return nullptr;
+		const int n    = field< std::int32_t >( def, 0x10 );
+		auto* handles  = field< void** >( def, 0x18 );
+		for ( int i = 0; i < n && i < 256 && valid_ptr( handles ); i++ ) {
+			const char* id = skel_id( deref( handles[ i ] ) );
+			const std::size_t len = std::strlen( id );
+			if ( len >= suffix.size( ) && std::strcmp( id + len - suffix.size( ), suffix.c_str( ) ) == 0 )
+				return handles[ i ];
+		}
+		return nullptr;
+	}
+
+	void restore_skel_patch( )
+	{
+		auto& p = g_skel_patch;
+		if ( !p.m_entry )
+			return;
+		seh( [ & ] {
+			auto& model_map = field< int_vec_t >( p.m_entry, 0x08 );
+			for ( std::size_t m = 0; m < p.m_model_map.size( ) && m < static_cast< std::size_t >( model_map.m_size ); m++ )
+				model_map.m_mem[ m ] = p.m_model_map[ m ];
+			field< int_vec_t >( p.m_entry, 0x20 ) = p.m_skel_map;
+			field< std::int32_t >( p.m_entry, 0x38 ) = p.m_channels;
+			field< void* >( p.m_entry, 0 ) = p.m_handle;
+		} );
+		if ( p.m_ours )
+			s_free( p.m_ours );
+		MESSAGE_INFO( "[knife_anim] skeleton restored ( entry %p )", p.m_entry );
+		p = { };
+	}
+
+	bool apply_skel_patch( std::uint8_t* model, void* anim_handle )
+	{
+		const int count = field< std::int32_t >( model, 0x440 );
+		auto* entries   = field< std::uint8_t* >( model, 0x448 );
+		if ( count < 1 || count > 8 || !valid_ptr( entries ) ) {
+			MESSAGE_INFO( "[knife_anim] model %p skeleton entries %d, not patched", model, count );
+			return false;
+		}
+
+		std::uint8_t* entry = nullptr;
+		for ( int i = 0; i < count && !entry; i++ )
+			if ( std::strstr( skel_id( deref( field< void* >( entries + i * 0x50, 0 ) ) ), "skeletons/weapons/knife" ) )
+				entry = entries + i * 0x50;
+
+		if ( !entry ) {
+			MESSAGE_INFO( "[knife_anim] model %p has no knife skeleton entry ( %d entries ), not patched", model, count );
+			return false;
+		}
+
+		void* old_skel = deref( field< void* >( entry, 0 ) );
+		void* new_skel = deref( anim_handle );
+		if ( old_skel == new_skel )
+			return false;
+
+		const char* const* old_names;
+		const char* const* new_names;
+		const int old_n = skel_bones( old_skel, old_names );
+		const int new_n = skel_bones( new_skel, new_names );
+		auto& model_map = field< int_vec_t >( entry, 0x08 );
+		auto& skel_map  = field< int_vec_t >( entry, 0x20 );
+		if ( !old_n || !new_n || skel_map.m_size != old_n || !valid_ptr( skel_map.m_mem ) || model_map.m_size < 1 || model_map.m_size > 256 ||
+		     !valid_ptr( model_map.m_mem ) ) {
+			MESSAGE_INFO( "[knife_anim] model %p entry %p unexpected layout ( skel %d/%d bones, maps %d/%d ), not patched", model, entry, old_n, new_n,
+			              model_map.m_size, skel_map.m_size );
+			return false;
+		}
+
+		const auto index_in = []( const char* name, const char* const* names, int n ) {
+			for ( int i = 0; i < n; i++ )
+				if ( valid_ptr( names[ i ] ) && valid_ptr( name ) && std::strcmp( names[ i ], name ) == 0 )
+					return i;
+			return -1;
+		};
+
+		auto* ours = static_cast< std::int32_t* >( s_alloc( sizeof( std::int32_t ) * new_n ) );
+		if ( !ours )
+			return false;
+		for ( int j = 0; j < new_n; j++ ) {
+			const int i = index_in( new_names[ j ], old_names, old_n );
+			ours[ j ]   = i >= 0 ? skel_map.m_mem[ i ] : -1;
+		}
+
+		auto& p     = g_skel_patch;
+		p.m_entry   = entry;
+		p.m_handle  = field< void* >( entry, 0 );
+		p.m_model_map.assign( model_map.m_mem, model_map.m_mem + model_map.m_size );
+		p.m_skel_map = skel_map;
+		p.m_channels = field< std::int32_t >( entry, 0x38 );
+		p.m_ours     = ours;
+
+		int mapped = 0;
+		for ( int m = 0; m < model_map.m_size; m++ ) {
+			const int v       = model_map.m_mem[ m ];
+			model_map.m_mem[ m ] = v >= 0 && v < old_n ? index_in( old_names[ v ], new_names, new_n ) : -1;
+			mapped += model_map.m_mem[ m ] >= 0;
+		}
+		skel_map.m_mem   = ours;
+		skel_map.m_size  = new_n;
+		skel_map.m_alloc = new_n;
+		field< std::int32_t >( entry, 0x38 ) = 0;
+		field< void* >( entry, 0 )           = anim_handle;
+
+		MESSAGE_INFO( "[knife_anim] model %p '%s' ( %d bones ) -> '%s' ( %d bones ), model bones %d, mapped %d, float channel sets %d off", model,
+		              skel_id( old_skel ), old_n, skel_id( new_skel ), new_n, model_map.m_size, mapped, p.m_channels );
+		return true;
+	}
+
+	// per frame while the knife is out: keep the hud knife's CModel on the anim knife skeleton, rebuild the arms graph list on any change
+	void sync_knife_skeleton( std::uint8_t* pawn, std::uint8_t* hud, const char* anim_model )
+	{
+		auto* model = hud ? cmodel_of( hud ) : nullptr;
+		if ( !model && anim_model )
+			return;
+		if ( model == g_skel_model && anim_model == g_skel_anim )
+			return;
+
+		auto* arms = hud_arms_of( pawn );
+		seh( [ & ] {
+			restore_skel_patch( );
+			if ( model && anim_model ) {
+				const std::string suffix = skel_suffix( anim_model );
+				void* handle             = arms ? find_skeleton_handle( arms, suffix ) : nullptr;
+				if ( handle ) {
+					apply_skel_patch( model, handle );
+				} else {
+					MESSAGE_INFO( "[knife_anim] arms graph has no skeleton '%s'", suffix.c_str( ) );
+				}
+			}
+			if ( auto* ctrl = arms ? controller_of( arms ) : nullptr; ctrl && s_rebind )
+				s_rebind( ctrl );
+		} );
+		g_skel_model = model;
+		g_skel_anim  = anim_model;
+	}
+
 	// ---- precache ----
 	std::unordered_set< std::string > g_precached{ };
 
@@ -346,6 +563,8 @@ namespace
 		bool m_on            = false;
 		bool m_knife         = false;
 		std::uint16_t m_def  = 0;
+		std::uint16_t m_anim_def = 0;
+		const char* m_anim_model = nullptr;
 		const char* m_model  = nullptr;
 		int m_kit            = 0;
 		float m_wear         = 0.f;
@@ -453,8 +672,16 @@ namespace
 	want_t want_knife( )
 	{
 		want_t w{ };
-		if ( !GET_VARIABLE( WV( m_knife_enable ), bool ) )
+		const int anim = GET_VARIABLE( WV( m_knife_anims_model ), int );
+		if ( GET_VARIABLE( WV( m_knife_anims_enable ), bool ) && anim > 0 && anim < k_knife_count ) {
+			w.m_anim_def   = k_knives[ anim ].m_def;
+			w.m_anim_model = k_knives[ anim ].m_model;
+		}
+
+		if ( !GET_VARIABLE( WV( m_knife_enable ), bool ) ) {
+			w.m_knife = w.m_on = w.m_anim_def != 0;
 			return w;
+		}
 
 		const int model = GET_VARIABLE( WV( m_knife_model ), int );
 		if ( model > 0 && model < k_knife_count ) {
@@ -478,7 +705,7 @@ namespace
 			w.m_colors[ 3 ]  = pack_color( GET_VARIABLE( WV( m_knife_color_4 ), c_color ) );
 		}
 
-		w.m_on = w.m_def || w.m_kit > 0 || w.m_stattrak >= 0 || w.m_name[ 0 ];
+		w.m_on = w.m_def || w.m_anim_def || w.m_kit > 0 || w.m_stattrak >= 0 || w.m_name[ 0 ];
 		return w;
 	}
 
@@ -790,8 +1017,9 @@ namespace
 			if ( w.m_kit > 0 || w.m_model )
 				set_mesh_mask( weapon, st.m_mesh );
 
-			if ( w.m_knife && w.m_def )
-				set_subclass( weapon, w.m_def );
+			// hud arms graph picks knife clips from vdata anim class ( ReflectWeaponState 0x180912740: vdata+0x868, else m_szName ), model stays
+			if ( w.m_knife && ( w.m_anim_def || w.m_def ) )
+				set_subclass( weapon, w.m_anim_def ? w.m_anim_def : w.m_def );
 
 			with_soc( item, [ & ] {
 				regen( weapon, nullptr );
@@ -850,7 +1078,7 @@ namespace
 			if ( hud )
 				set_mesh_mask( hud, b.m_mesh_mask );
 
-			if ( st.m_applied.m_knife && st.m_applied.m_def ) {
+			if ( st.m_applied.m_knife && ( st.m_applied.m_def || st.m_applied.m_anim_def ) ) {
 				field< std::uint32_t >( weapon, o.subclass ) = b.m_subclass;
 				s_subclass( weapon );
 			}
@@ -1088,6 +1316,9 @@ namespace
 
 	void restore_all( std::uint8_t* pawn )
 	{
+		if ( pawn )
+			sync_knife_skeleton( pawn, nullptr, nullptr );
+		restore_skel_patch( );
 		restore_items( pawn );
 
 		if ( pawn ) {
@@ -1133,6 +1364,9 @@ namespace
 			const std::uint16_t def = tracked ? found->second.m_backup.m_def : field< std::uint16_t >( item, o.def_index );
 			const bool knife        = is_knife_def( def );
 			const want_t want       = knife ? want_knife( ) : want_weapon( def );
+
+			if ( knife )
+				sync_knife_skeleton( pawn, hud_weapon_of( pawn, handle ), want.m_anim_model );
 
 			if ( !want.m_on ) {
 				if ( tracked ) {
@@ -1291,9 +1525,15 @@ namespace
 		run_gloves( pawn, force || agent_changed );
 	}
 
-	void reset_level( )
+	// shutdown: models still loaded, undo the skeleton patch. init: old models may be gone, only forget it
+	void reset_level( bool shutdown )
 	{
 		// entities and their attribute arrays die with the level ( game frees ours too )
+		if ( shutdown )
+			seh( [ ] { restore_skel_patch( ); } );
+		g_skel_patch = { };
+		g_skel_model = nullptr;
+		g_skel_anim  = nullptr;
 		g_items.clear( );
 		g_glove = { };
 		g_agent = { };
@@ -1325,6 +1565,8 @@ void f_skins::setup( )
 		scan( "ItemHasCustomVisuals", "client.dll",
 	          "40 53 48 83 EC 20 48 8B D9 48 85 C9 75 08 32 C0 48 83 C4 20 5B C3 48 8D 0D ? ? ? ? FF 15 ? ? ? ? 48 83 38 00" ) );
 	s_subclass  = reinterpret_cast< subclass_fn >( scan( "UpdateSubClass", "client.dll", "4C 8B DC 53 48 81 EC ? ? ? ? 48 8B 41" ) );
+	s_rebind    = reinterpret_cast< rebind_fn >(
+		scan( "RebuildSecondarySkeletons", "client.dll", "48 89 4C 24 08 55 53 48 8B EC 48 83 EC 78 48 83 B9 50 04 00 00 00 48 8B D9 0F 84 ? ? ? ? 48 89 7C 24 70" ) );
 	s_mesh_mask = reinterpret_cast< mesh_mask_fn >(
 		scan( "SetMeshGroupMask", "client.dll", "48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC ? 48 8D 99 ? ? ? ? 48 8B 71" ) );
 	s_body_group = reinterpret_cast< body_group_fn >( scan( "SetBodyGroup", "client.dll",
@@ -1369,5 +1611,5 @@ void f_skins::on_paint( ) { }
 void f_skins::on_render( ImDrawList* ) { }
 void f_skins::on_create_move( CUserCmd* ) { }
 void f_skins::on_event( void*, const char* ) { }
-void f_skins::on_level_init( const char* ) { reset_level( ); }
-void f_skins::on_level_shutdown( ) { reset_level( ); }
+void f_skins::on_level_init( const char* ) { reset_level( false ); }
+void f_skins::on_level_shutdown( ) { reset_level( true ); }

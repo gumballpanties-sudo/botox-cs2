@@ -15,7 +15,6 @@ namespace MovementInternal
 		const bool edgeKey = GET_VARIABLE(g_variables.m_mv_edge_jump, bool) && BindActive(g_variables.m_mv_edge_jump_key);
 		const bool longKey = GET_VARIABLE(g_variables.m_mv_long_jump, bool) && GET_VARIABLE(g_variables.m_mv_long_jump_edge_jump, bool) && BindActive(g_variables.m_mv_long_jump_key);
 		const bool miniKey = GET_VARIABLE(g_variables.m_mv_mini_jump, bool) && GET_VARIABLE(g_variables.m_mv_mini_jump_edge_jump, bool) && BindActive(g_variables.m_mv_mini_jump_key);
-		// before the key gate: a top jump armed at the ladder exit lands 24-48 cmds later, often after the key is let go
 		const bool ladders = (edgeKey && GET_VARIABLE(g_variables.m_mv_edge_jump_ladder, bool)) || (longKey && GET_VARIABLE(g_variables.m_mv_long_jump_edge_jump_ladder, bool));
 		if (LadderEdgeJump(pCommand, pre, ladders))
 			return;
@@ -32,21 +31,10 @@ namespace MovementInternal
 
 		float when = 0.f;
 		const char* how = "game";
-		bool onto = false;
 		TrialPlayer start, after;
 		if (TrialTick(pCommand, start, after))
 		{
-			// off the top of a ladder (user 12-05): walking off the edge onto the ladder below is ground -> ladder, a "not on
-			// ground after" check jumps there too; a ladder walked into from its floor climbs (vz > 0) or keeps the ground; off its top you hang on it going down
-			onto = ladders && after.MoveType == MOVETYPE_LADDER && after.Velocity.z <= 1.f && !(after.Flags & FL_ONGROUND);
-			if (ladders && after.MoveType == MOVETYPE_LADDER && !onto)
-			{
-				static ULONGLONG lastLadder = 0;
-				if (LogEvery(lastLadder, 1000))
-					MESSAGE_INFO("[jump] edge jump: cmd %u walks onto a ladder, not off its top (vz after %.1f, ground after %d): no jump", pCommand->CommandNumber,
-						after.Velocity.z, (after.Flags & FL_ONGROUND) ? 1 : 0);
-			}
-			if (!(start.Flags & FL_ONGROUND) || (after.Flags & FL_ONGROUND) || (after.MoveType != MOVETYPE_WALK && !onto))
+			if (!(start.Flags & FL_ONGROUND) || (after.Flags & FL_ONGROUND) || after.MoveType != MOVETYPE_WALK)
 				return;
 
 			TrialPlayer probe;
@@ -112,7 +100,7 @@ namespace MovementInternal
 
 		static ULONGLONG lastLog = 0;
 		if (LogEvery(lastLog, 300))
-			MESSAGE_INFO("[jump] edge jump: cmd %u leaves the ground this tick (%s), jump tapped at %.4f (speed %.1f)%s%s%s", command, how, when, Speed2D(pre.Velocity),
-				longKey ? ", long jump key" : "", miniKey ? ", mini jump key" : "", onto ? ", onto the ladder below (top of it)" : "");
+			MESSAGE_INFO("[jump] edge jump: cmd %u leaves the ground this tick (%s), jump tapped at %.4f (speed %.1f)%s%s", command, how, when, Speed2D(pre.Velocity),
+				longKey ? ", long jump key" : "", miniKey ? ", mini jump key" : "");
 	}
 }

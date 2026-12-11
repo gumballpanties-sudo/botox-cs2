@@ -1,6 +1,7 @@
 #include "../../menu/menu_deps.h"
 #include "../features.h"
 #include "misc.h"
+#include "team_damage.h"
 
 #include <algorithm>
 #include <cstring>
@@ -322,9 +323,15 @@ void f_misc::on_paint( )
 	n_misc_impl::names_frame( );
 	n_misc_impl::server_browser_frame( );
 	n_misc_impl::discord_rpc_frame( in_game ? s_map : std::string( ) );
+	if ( GET_VARIABLE( g_variables.m_team_damage_popup, bool ) )
+		n_misc_impl::team_damage::on_paint( );
 }
 
-void f_misc::on_render( ImDrawList* ) { }
+void f_misc::on_render( ImDrawList* )
+{
+	if ( !g_ctx.m_unloading )
+		n_misc_impl::team_damage_render( );
+}
 
 void f_misc::on_create_move( CUserCmd* )
 {
@@ -332,10 +339,12 @@ void f_misc::on_create_move( CUserCmd* )
 	auto_revive( );
 }
 
-void f_misc::on_event( void*, const char* name )
+void f_misc::on_event( void* event, const char* name )
 {
 	if ( name && !std::strcmp( name, "round_prestart" ) )
 		s_auto_buy_tries = 0;
+	if ( !g_ctx.m_unloading )
+		n_misc_impl::team_damage::on_event( event, name );
 }
 
 void f_misc::on_level_init( const char* map )
@@ -346,6 +355,7 @@ void f_misc::on_level_init( const char* map )
 	if ( const auto dot = name.rfind( '.' ); dot != std::string::npos )
 		name.erase( dot );
 	s_map = name;
+	n_misc_impl::team_damage::reset( );
 }
 
 void f_misc::on_level_shutdown( ) { s_map.clear( ); }

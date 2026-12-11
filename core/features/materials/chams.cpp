@@ -123,6 +123,7 @@ namespace
 
 		/* esp internal glow: ( pawn index + 1 ) << 9 | visible << 8 | fade alpha, packed, 0 = end */
 		std::atomic< bool > m_inner_on{ false };
+		std::atomic< bool > m_inner_model{ true };
 		std::atomic< int > m_inner[ 64 ]{ };
 		std::atomic< std::uint32_t > m_inner_rgba[ 2 ]{ }; // [ visible ]
 		std::atomic< float > m_inner_intensity{ 1.f };
@@ -1351,7 +1352,7 @@ namespace
 				}
 			}
 		}
-		if ( visible < 0 )
+		if ( visible < 0 || ( !live && g_chams.m_inner_model.load( std::memory_order_relaxed ) ) )
 			return false;
 		/* live players: csgo look through the d3d11 mask ( n_inner_glow ), one invisible marker pass. menu preview / no hook: core mat */
 		if ( live && n_inner_glow::marker_ok( visible == 0 ) ) {
@@ -1464,6 +1465,7 @@ void n_materials::chams_frame( const bool restore )
 	g_chams.m_inner_rgba[ 1 ].store( pack_rgba( GET_VARIABLE( g_variables.m_inner_glow_vis_color, c_color ) ), std::memory_order_relaxed );
 	g_chams.m_inner_intensity.store( GET_VARIABLE( g_variables.m_inner_glow_intensity, float ), std::memory_order_relaxed );
 	g_chams.m_inner_on.store( GET_VARIABLE( g_variables.m_inner_glow, bool ), std::memory_order_relaxed );
+	g_chams.m_inner_model.store( GET_VARIABLE( g_variables.m_inner_glow_model, bool ), std::memory_order_relaxed );
 
 	sync_group( g_chams.m_enemy_vis, GET_VARIABLE( g_variables.m_chams_visible_layers, std::vector< int > ),
 	            GET_VARIABLE( g_variables.m_chams_visible_colors, std::vector< c_color > ) );

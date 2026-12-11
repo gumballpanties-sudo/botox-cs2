@@ -1,5 +1,6 @@
 #include "air_probe.h"
 #include "run_command_trial.h"
+#include "prediction.h"
 
 #include "../features.h"
 #include "../../menu/menu_deps.h"
@@ -189,6 +190,7 @@ namespace AirProbe
 		if (g_ctx.m_unloading)
 			return oAirMove(pServices, pMove);
 
+		Prediction::TickCompareAirMove(pServices, pMove, false);
 		if (Handler && !Called && !InHandler && RunCommandTrial::Running() && RunCommandTrial::CommandIndex() == 1 && Skip-- == 0)
 		{
 			Called = true;
@@ -201,5 +203,6 @@ namespace AirProbe
 		}
 
 		oAirMove(pServices, pMove);
+		Prediction::TickCompareAirMove(pServices, pMove, true);
 	}
 }

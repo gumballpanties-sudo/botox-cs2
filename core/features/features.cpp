@@ -1,5 +1,6 @@
 #include "features.h"
 #include "../menu/menu_deps.h"
+#include "../utils/perf.h"
 
 #define BOTOX_MODULE_LIST( X, call ) \
 	X( f_world, call )               \
@@ -19,7 +20,11 @@
 	X( f_view, call )                \
 	X( f_extras, call )
 
-#define BOTOX_CALL( module, call ) module::call;
+#define BOTOX_CALL( module, call )                \
+	{                                             \
+		PERF_SCOPE( #module "::" #call );          \
+		module::call;                             \
+	}
 #define BOTOX_EJECT_STEP( module, call )                         \
 	MESSAGE_INFO( "[eject] %s::%s ...", #module, #call );        \
 	module::call;                                                \

@@ -629,6 +629,17 @@ void n_menu::impl_t::tab_inventory( )
 				}
 			}
 
+			ImGui::Checkbox( "knife anims", &GET_VARIABLE( TV( m_knife_anims_enable ), bool ) );
+			if ( GET_VARIABLE( TV( m_knife_anims_enable ), bool ) ) {
+				auto& anim_model = GET_VARIABLE( TV( m_knife_anims_model ), int );
+				int anim_menu_index = anim_model == 17 ? 0 : anim_model > 17 ? anim_model - 1 : anim_model;
+				if ( ImGui::Combo( "anim knife", &anim_menu_index,
+				              "default\0bayonet\0m9 bayonet\0karambit\0bowie\0butterfly\0falchion\0flip\0gut\0huntsman\0shadow "
+				              "daggers\0navaja\0stiletto\0talon\0ursus\0default ct\0default t\0css "
+				              "knife\0outdoor\0canis\0cord\0skeleton\0kukri\0" ) )
+					anim_model = anim_menu_index >= 17 ? anim_menu_index + 1 : anim_menu_index;
+			}
+
 			update_button( );
 		}
 		menu_group_end( );
@@ -1445,6 +1456,9 @@ void n_menu::impl_t::tab_aimbot( )
 				ImVec2( 220.f, -1.f ) );
 		}
 		ImGui::Checkbox( "target teammates", &GET_VARIABLE( g_variables.m_aimbot_teammates, bool ) );
+		ImGui::Checkbox( "target switch delay", &GET_VARIABLE( g_variables.m_aimbot_no_switch, bool ) );
+		if ( GET_VARIABLE( g_variables.m_aimbot_no_switch, bool ) )
+			ImGui::SliderFloat( "switch delay##aimbot", &GET_VARIABLE( g_variables.m_aimbot_switch_delay, float ), 0.f, 1.f, "%.2f s" );
 		ImGui::Checkbox( "draw fov", &GET_VARIABLE( g_variables.m_aimbot_draw_fov, bool ) );
 		if ( GET_VARIABLE( g_variables.m_aimbot_draw_fov, bool ) ) {
 			ImGui::SameLine( );
@@ -2474,6 +2488,14 @@ void n_menu::impl_t::tab_misc( )
 					ImGui::MultiCombo( "extras##autobuy", GET_VARIABLE( g_variables.m_auto_buy_extras, std::vector< bool > ),
 					                   { "defuser", "zeus" }, GET_VARIABLE( g_variables.m_auto_buy_extras, std::vector< bool > ).size( ) );
 				},
+				ImVec2( 220.f, -1.f ) );
+		}
+
+		ImGui::Checkbox( "team damage", &GET_VARIABLE( g_variables.m_team_damage_popup, bool ) );
+		if ( GET_VARIABLE( g_variables.m_team_damage_popup, bool ) ) {
+			ImGui::OptionPopup(
+				"team damage settings",
+				[]( ) { ImGui::Checkbox( "kick warning##teamdamage", &GET_VARIABLE( g_variables.m_team_damage_warning, bool ) ); },
 				ImVec2( 220.f, -1.f ) );
 		}
 

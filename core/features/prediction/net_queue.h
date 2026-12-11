@@ -45,7 +45,9 @@ namespace net_queue
 		return type == 3 || type == 4 || type == 7 || type == 8;
 	}
 
-	constexpr int MAX_LEVEL = 5;
+	// 12-11 log (ping 58, margin found at last): level 3 = 0.17 % substitutes, 40 / 65 ms = 1.25 % with the client clock hunting
+	// (57..70 cmds/s, 147 of 248 there) and its own substitutes kept it at 5. Cap 3 until a deeper margin shows a gain
+	constexpr int MAX_LEVEL = 3;
 	constexpr float BASE_MARGIN_MS = 5.f; // engine default
 
 	inline int QueueTicks(int level)
@@ -55,7 +57,7 @@ namespace net_queue
 
 	inline float MarginMs(int level)
 	{
-		constexpr float extra[MAX_LEVEL + 1] = { 0.f, 0.f, 0.f, 15.f, 35.f, 60.f };
+		constexpr float extra[MAX_LEVEL + 1] = { 0.f, 0.f, 0.f, 15.f };
 		return BASE_MARGIN_MS + extra[level < 0 ? 0 : level > MAX_LEVEL ? MAX_LEVEL : level];
 	}
 

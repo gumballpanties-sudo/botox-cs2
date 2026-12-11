@@ -1,7 +1,38 @@
 #include "convars.h"
+#include <excpt.h>
+
+// tier0 index walk (vt[12] 0x18006c950 / vt[13]) and FindConVar vt[11] skip FCVAR_DEVELOPMENTONLY (filter 0x18020fa30), so
+// Setup's map never has dev vars ( cl_tickpacket_recvmargin_desired ). Raw list: head u16 this+0x58, entries this+0x50 stride 0x10,
+// var at +0, next u16 at +0xA ( GetConvarByIndex 0x18006c680 ). Offsets per build: on a miss the filtered walk still runs
+static CConVar* FindUnfiltered(const void* cvar, const char* name)
+{
+	__try
+	{
+		const auto base = static_cast<const uint8_t*>(cvar);
+		const uint8_t* const list = *reinterpret_cast<const uint8_t* const*>(base + 0x50);
+		uint16_t index = *reinterpret_cast<const uint16_t*>(base + 0x58);
+		for (int n = 0; list && index != 0xFFFF && n < 0x10000; ++n)
+		{
+			const uint8_t* const entry = list + static_cast<size_t>(index) * 0x10;
+			CConVar* const var = *reinterpret_cast<CConVar* const*>(entry);
+			if (var && var->szName && strcmp(var->szName, name) == 0)
+				return var;
+			index = *reinterpret_cast<const uint16_t*>(entry + 0xA);
+		}
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {}
+	return nullptr;
+}
 
 CConVar* IEngineCvar::FindVar(const char* convarName)
 {
+	// map filled once in Setup ( read only after ): the walk below is thousands of convars, only for ones registered later
+	if (CConVar* const hit = GetConVar(convarName); hit && hit->szName && strcmp(hit->szName, convarName) == 0)
+		return hit;
+
+	if (CConVar* const hit = FindUnfiltered(this, convarName))
+		return hit;
+
 	uint64_t index = 0;
 	IEngineCvar::GetFirstConvarIndex(index);
 

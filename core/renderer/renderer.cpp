@@ -4,6 +4,7 @@
 #include "../menu/menu_deps.h"
 #include "../lua/lua.h"
 #include "../features/extras/web/web.h"
+#include "../utils/perf.h"
 
 bool Renderer::Setup( IDXGISwapChain* pSwapChain )
 {
@@ -107,14 +108,22 @@ void Renderer::Render( )
 
 	pContext->OMSetRenderTargets( 1, &pRenderTargetView, nullptr );
 
+	PERF_SCOPE( "render: imgui frame incl. everything below" );
 	g_render.on_present(
 		hWnd, pDevice, pContext,
 		[ ]( ) {
-			RenderStackSystem::RenderDrawData( ImGui::GetBackgroundDrawList( ) );
+			{
+				PERF_SCOPE( "render: RenderStackSystem draw" );
+				RenderStackSystem::RenderDrawData( ImGui::GetBackgroundDrawList( ) );
+			}
 			Features::OnRender( ImGui::GetBackgroundDrawList( ) );
+			PERF_SCOPE( "lua on_render" );
 			g_lua.on_render( ImGui::GetBackgroundDrawList( ) );
 		},
-		[ ]( ) { UI::Setup( ); } );
+		[ ]( ) {
+			PERF_SCOPE( "render: menu / UI::Setup" );
+			UI::Setup( );
+		} );
 
 	/* only once the imgui context exists: OnClientOutput ( game thread ) reads ImGui::GetFont( ) behind this flag */
 	m_bInitialized = g_render.m_initialised;

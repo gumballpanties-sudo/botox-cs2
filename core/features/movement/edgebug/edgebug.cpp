@@ -410,7 +410,7 @@ namespace
 	{
 		int mode = 0;
 		bool to_edge = true, steer = true, keep_stance = false, dont_unduck = false, cur_stance = false;
-		bool duck_timing = true, full_window = true, lip_refine = true, path_bend = true, shapes = true;
+		bool duck_timing = true, full_window = true, lip_refine = true, lip_exit = true, path_bend = true, shapes = true;
 		bool type_duck = true, type_stand = true;
 		int paths = 3, refine_steps = 7;
 		float predict_time = 0.35f, max_angle = 180.f, effort = 1.f;
@@ -439,6 +439,7 @@ namespace
 		s.duck_timing   = GET_VARIABLE( g_variables.m_mv_edge_bug_duck_timing, bool );
 		s.full_window   = GET_VARIABLE( g_variables.m_mv_edge_bug_full_window, bool );
 		s.lip_refine    = GET_VARIABLE( g_variables.m_mv_edge_bug_lip_refine, bool );
+		s.lip_exit      = GET_VARIABLE( g_variables.m_mv_edge_bug_lip_exit, bool );
 		s.refine_steps  = std::clamp( GET_VARIABLE( g_variables.m_mv_edge_bug_refine_steps, int ), 1, 12 );
 		s.path_bend     = GET_VARIABLE( g_variables.m_mv_edge_bug_path_bend, bool );
 		s.shapes        = GET_VARIABLE( g_variables.m_mv_edge_bug_ebanat_shapes, bool );
@@ -497,6 +498,22 @@ namespace
 		int n_vz = 0, n_air = 0, n_run = 0, n_hit = 0;
 		ULONGLONG next_report = 0;
 	} eb;
+
+	// what a tick's tape is made of ( make_tape ): equal keys from an equal state = equal sim
+	struct RunKey
+	{
+		int fwd = 0, left = 0;
+		bool duck = false;
+		std::uint32_t duty = 0, yaw = 0;
+		bool operator==( const RunKey& ) const = default;
+	};
+
+	RunKey key_of( const SimCmd& c )
+	{
+		return { c.fwd, c.left, c.duck, std::bit_cast< std::uint32_t >( c.duty ), std::bit_cast< std::uint32_t >( c.move_yaw ) };
+	}
+
+	RunMemo< RunKey, State > memo;
 
 	// ---- edge skip state ----
 
@@ -869,7 +886,8 @@ namespace
 				allow_duck  = eb.last_bug_duck == 1;
 				allow_stand = !allow_duck;
 			}
-			int stance_rej = 0, fake_rej = 0, contact_tick = -1;
+			int stance_rej = 0, fake_rej = 0, contact_tick = -1, dup_runs = 0, dup_ticks = 0;
+			memo.clear( );
 			float contact_z = 0.f;
 			int fam_now     = 0;
 			const int probe_every = 2;
@@ -877,6 +895,9 @@ namespace
 			constexpr float k_eb_turn = 4.f;
 			const float eb_cap        = std::clamp( set.max_angle, 15.f, 180.f );
 			const bool user_move_dead = user_fwd == 0 && user_left == 0 && std::fabs( delta ) < 0.01f;
+			// lip exit shape the next runs carry ( 0 = none ): kind 1 late / 2 hook, amt, contact tick, out side ( + right )
+			int exit_kind    = 0;
+			float exit_amt   = 0.f, exit_n = 0.f, exit_side = 1.f;
 
 			// trial publishes mark the cmd as rebuilt: put the mark back with the input ( FixTickStart must still run on a no-find cmd )
 			const std::uint32_t rebuilt = MovementInternal::MoveRebuiltCommand;
@@ -891,23 +912,32 @@ namespace
 			auto run_variant = [ & ]( const int v, const int duck_at, const int undo_at = -1, const float bend = 0.f ) {
 				const double run_started = budget.used_us( );
 				run_cut                  = false;
-				eb.strafe_side     = 1.f;
-				eb.strafe_last_yaw = orig_view;
-				Vector3D search_vel_backup = root.velocity;
+				Vector3D search_vel_backup;
 				SimCmd c;
-				c.view = c.move_yaw = orig_view;
-				c.fwd  = user_fwd;
-				c.left = user_left;
-				c.duck = user_duck;
 				float current = orig_view;
-				contact_tick  = -1;
 				int pending   = -1;
 				Vector3D pending_pos;
 				float pending_vz  = 0.f;
 				float pending_before_vz = 0.f;
 				bool pending_duck = false;
 				bool fell         = false;
-				State cur         = root;
+				State cur;
+				const auto reset = [ & ] {
+					eb.strafe_side     = 1.f;
+					eb.strafe_last_yaw = orig_view;
+					search_vel_backup  = root.velocity;
+					c                  = SimCmd{ };
+					c.view = c.move_yaw = orig_view;
+					c.fwd              = user_fwd;
+					c.left             = user_left;
+					c.duck             = user_duck;
+					current            = orig_view;
+					contact_tick       = -1;
+					pending            = -1;
+					fell               = false;
+					cur                = root;
+				};
+				reset( );
 
 				const auto latch = [ & ]( const int tick_index, const Vector3D& end_pos, const float end_vz, const bool duck ) {
 					if ( lock_stance && eb.run_cmds[ 0 ].duck != held_duck )
@@ -992,18 +1022,8 @@ namespace
 					commit( std::remainder( orig_view + off, 360.f ) );
 				};
 
-				// loop top of tick i ( state before it = cur ): false = the run ends before tick i
-				const auto top = [ & ]( const int i ) -> bool {
-					if ( !( i < run_ticks || ( pending >= 0 && i < max_ticks ) ) || i >= k_max_ticks )
-						return false;
-					if ( const bool grounded = ( cur.flags & k_on_ground ) != 0; run_over( grounded, cur.velocity.z, fell ) ) {
-						if ( grounded ) {
-							contact_tick = i;
-							contact_z    = cur.origin.z;
-						}
-						pending = -1;
-						return false;
-					}
+				// tick i's keys from cur ( state before it ) + this run's strafe / turn carry
+				const auto input = [ & ]( const int i ) {
 					if ( v < 0 ) {
 						// verify: the held plan's own cmds, its last one kept for the confirm tick
 						const int at = eb.replay_hits + i;
@@ -1067,6 +1087,15 @@ namespace
 							commit( std::atan2( cur.velocity.y, cur.velocity.x ) * k_rad2deg + ( bend > 0.f ? -90.f : 90.f ) );
 						}
 					}
+					if ( exit_kind ) {
+						const float push = exit_push( exit_kind, exit_amt, exit_n, i );
+						if ( push != 0.f && TrickCore::Length2D( cur.velocity ) > 1.f ) {
+							c.fwd  = 1;
+							c.left = 0;
+							c.duty = std::fabs( push );
+							commit( std::atan2( cur.velocity.y, cur.velocity.x ) * k_rad2deg + ( ( push > 0.f ) == ( exit_side > 0.f ) ? -90.f : 90.f ) );
+						}
+					}
 					if ( duck_at >= 0 )
 						c.duck = i >= duck_at;
 					if ( undo_at >= 0 && i >= undo_at )
@@ -1077,6 +1106,22 @@ namespace
 						c.duck = eb.run_cmds[ pending ].duck || user_duck;
 					c.origin         = cur.origin;
 					eb.run_cmds[ i ] = c;
+				};
+
+				// loop top of tick i ( state before it = cur ): false = the run ends before tick i
+				const auto top = [ & ]( const int i ) -> bool {
+					if ( !( i < run_ticks || ( pending >= 0 && i < max_ticks ) ) || i >= k_max_ticks )
+						return false;
+					if ( const bool grounded = ( cur.flags & k_on_ground ) != 0; run_over( grounded, cur.velocity.z, fell ) ) {
+						if ( grounded ) {
+							contact_tick = i;
+							contact_z    = cur.origin.z;
+						}
+						pending = -1;
+						return false;
+					}
+					input( i );
+					memo.key( key_of( c ), pending );
 					if ( total_predictions >= MAX_PREDICTIONS || budget.expired( ) ) {
 						run_cut = true;
 						return false;
@@ -1136,8 +1181,30 @@ namespace
 					return false;
 				};
 
+				// keys that follow a finished run of this search to its end = that run again: its outcome, no trial
+				if ( v >= 0 && !memo.runs.empty( ) ) {
+					memo.replay( );
+					for ( int i = 0;; i++ ) {
+						if ( const auto* r = memo.ended( i ) ) {
+							contact_tick = r->contact;
+							contact_z    = r->contact_z;
+							dup_runs++;
+							dup_ticks += r->len;
+							return;
+						}
+						if ( i )
+							cur = memo.before( i );
+						pending = memo.pending_at( i );
+						input( i );
+						if ( !memo.follow( i, key_of( c ) ) )
+							break;
+					}
+					reset( );
+				}
+
+				memo.start( );
+				bool faulted = false;
 				if ( top( 0 ) ) {
-					bool faulted = false;
 					RunCommandTrial::Run( host.controller, host.pawn, cmd, host.before, k_max_ticks, [ & ]( int tick ) -> bool {
 						State s;
 						if ( !read_state( s ) ) {
@@ -1145,11 +1212,13 @@ namespace
 							pending = -1;
 							return true;
 						}
+						memo.state( s );
 						return after( tick - 1, s ) || !top( tick );
 					} );
 					if ( faulted )
 						MESSAGE_INFO( "[eb] trial state unreadable" );
 				}
+				memo.finish( !run_cut && !faulted, contact_tick, contact_z );
 				worst_run_us = std::max( worst_run_us, budget.used_us( ) - run_started );
 			};
 
@@ -1231,59 +1300,123 @@ namespace
 			// PASS 0b: LIP REFINE: zero move pushed square to the path for b ticks, grid +-2 +-6 +-12, then bisect between a b that
 			// lands on the lip and one that misses it
 			int refine_runs = 0;
-			if ( set.lip_refine && autostrafe && near_geometry && eb.plan_count == 0 ) {
-				constexpr float k_grid[] = { 2.f, -2.f, 6.f, -6.f, 12.f, -12.f };
-				fam_now                  = 5;
-				for ( int v = 0; v < 2 && eb.plan_count == 0 && !out_of_budget( ); v++ ) {
-					if ( !base_ran[ v ] || ( v == 0 && !allow_stand ) )
-						continue;
-					float val[ 7 ], cz[ 7 ];
-					int con[ 7 ], n = 0;
-					val[ n ] = 0.f;
-					con[ n ] = base_contact[ v ];
-					cz[ n++ ] = base_contact_z[ v ];
-					for ( const float g : k_grid ) {
-						if ( eb.plan_count || out_of_budget( ) || std::fabs( g ) >= static_cast< float >( run_ticks ) )
-							break;
-						run_variant( v, -1, -1, g );
-						refine_runs++;
-						val[ n ] = g;
-						con[ n ] = contact_tick;
-						cz[ n++ ] = contact_z;
-					}
-					int idx[ 7 ], order[ 6 ], no = 0;
-					for ( int j = 0; j < n; j++ )
-						idx[ j ] = j;
-					std::sort( idx, idx + n, [ & ]( const int a, const int b ) { return val[ a ] < val[ b ]; } );
-					for ( int j = 0; j + 1 < n; j++ )
-						order[ no++ ] = j;
-					std::sort( order, order + no, [ & ]( const int a, const int b ) {
-						return std::fabs( val[ idx[ a ] ] + val[ idx[ a + 1 ] ] ) < std::fabs( val[ idx[ b ] ] + val[ idx[ b + 1 ] ] );
-					} );
-					int near_land = -1;
-					for ( int j = 0; j < n; j++ )
-						if ( con[ j ] >= 0 && ( near_land < 0 || std::fabs( val[ j ] ) < std::fabs( val[ near_land ] ) ) )
-							near_land = j;
-					const float lip   = near_land >= 0 ? cz[ near_land ] : 0.f;
-					const auto on_lip = [ & ]( const int j ) { return con[ j ] >= 0 && std::fabs( cz[ j ] - lip ) < 1.f; };
-					for ( int q = 0; q < no && near_land >= 0 && eb.plan_count == 0 && !out_of_budget( ); q++ ) {
-						const int ja = idx[ order[ q ] ], jb = idx[ order[ q ] + 1 ];
-						const bool la = on_lip( ja ), lb = on_lip( jb );
-						if ( la == lb )
+			const auto refine_pass = [ & ] {
+				if ( set.lip_refine && autostrafe && near_geometry && eb.plan_count == 0 ) {
+					constexpr float k_grid[] = { 2.f, -2.f, 6.f, -6.f, 12.f, -12.f };
+					fam_now                  = 5;
+					for ( int v = 0; v < 2 && eb.plan_count == 0 && !out_of_budget( ); v++ ) {
+						if ( !base_ran[ v ] || ( v == 0 && !allow_stand ) )
 							continue;
-						float land = la ? val[ ja ] : val[ jb ], miss = la ? val[ jb ] : val[ ja ];
-						for ( int st = 0; st < set.refine_steps && eb.plan_count == 0 && !out_of_budget( ); st++ ) {
-							const float mid = 0.5f * ( land + miss );
-							run_variant( v, -1, -1, mid );
+						float val[ 7 ], cz[ 7 ];
+						int con[ 7 ], n = 0;
+						val[ n ] = 0.f;
+						con[ n ] = base_contact[ v ];
+						cz[ n++ ] = base_contact_z[ v ];
+						for ( const float g : k_grid ) {
+							if ( eb.plan_count || out_of_budget( ) || std::fabs( g ) >= static_cast< float >( run_ticks ) )
+								break;
+							run_variant( v, -1, -1, g );
 							refine_runs++;
-							if ( contact_tick >= 0 && std::fabs( contact_z - lip ) < 1.f )
-								land = mid;
-							else
-								miss = mid;
+							val[ n ] = g;
+							con[ n ] = contact_tick;
+							cz[ n++ ] = contact_z;
+						}
+						int idx[ 7 ], order[ 6 ], no = 0;
+						for ( int j = 0; j < n; j++ )
+							idx[ j ] = j;
+						std::sort( idx, idx + n, [ & ]( const int a, const int b ) { return val[ a ] < val[ b ]; } );
+						for ( int j = 0; j + 1 < n; j++ )
+							order[ no++ ] = j;
+						std::sort( order, order + no, [ & ]( const int a, const int b ) {
+							return std::fabs( val[ idx[ a ] ] + val[ idx[ a + 1 ] ] ) < std::fabs( val[ idx[ b ] ] + val[ idx[ b + 1 ] ] );
+						} );
+						int near_land = -1;
+						for ( int j = 0; j < n; j++ )
+							if ( con[ j ] >= 0 && ( near_land < 0 || std::fabs( val[ j ] ) < std::fabs( val[ near_land ] ) ) )
+								near_land = j;
+						const float lip   = near_land >= 0 ? cz[ near_land ] : 0.f;
+						const auto on_lip = [ & ]( const int j ) { return con[ j ] >= 0 && std::fabs( cz[ j ] - lip ) < 1.f; };
+						for ( int q = 0; q < no && near_land >= 0 && eb.plan_count == 0 && !out_of_budget( ); q++ ) {
+							const int ja = idx[ order[ q ] ], jb = idx[ order[ q ] + 1 ];
+							const bool la = on_lip( ja ), lb = on_lip( jb );
+							if ( la == lb )
+								continue;
+							float land = la ? val[ ja ] : val[ jb ], miss = la ? val[ jb ] : val[ ja ];
+							for ( int st = 0; st < set.refine_steps && eb.plan_count == 0 && !out_of_budget( ); st++ ) {
+								const float mid = 0.5f * ( land + miss );
+								run_variant( v, -1, -1, mid );
+								refine_runs++;
+								if ( contact_tick >= 0 && std::fabs( contact_z - lip ) < 1.f )
+									land = mid;
+								else
+									miss = mid;
+							}
 						}
 					}
 				}
-			}
+			};
+
+			// PASS 0c: LIP EXIT ( exit_push ): base lands = late push out ( fam 8 ), base misses = hook in then out ( fam 9 ). Grid on
+			// the amount until a run lands / misses unlike the first, then bisect the two. Amount 0 = off the lip for both ( late 0
+			// = base on it, hook 0 = out from tick 0 )
+			int exit_runs = 0;
+			const auto exit_pass = [ & ] {
+				if ( !set.lip_exit || !autostrafe || !near_geometry || eb.plan_count )
+					return;
+				float target_off = 0.f;
+				if ( const float sp = TrickCore::Length2D( root.velocity ); eb.edge_target_valid && sp > 1.f )
+					target_off = ( ( eb.edge_target.x - root.origin.x ) * root.velocity.y - ( eb.edge_target.y - root.origin.y ) * root.velocity.x ) / sp;
+				constexpr float k_late[] = { 2.f, 4.f, 7.f, 11.f };
+				constexpr float k_hook[] = { 0.15f, 0.25f, 0.35f, 0.45f };
+				for ( int v = 0; v < 2 && !eb.plan_count && !out_of_budget( ); v++ ) {
+					if ( !base_ran[ v ] || ( v == 0 && !allow_stand ) )
+						continue;
+					const bool inside = base_contact[ v ] >= 0;
+					const float n     = static_cast< float >( inside ? base_contact[ v ] : reach_tick + 1 );
+					const float known = exit_out_side( target_off, inside );
+					for ( int sd = 0; sd < ( known != 0.f ? 1 : 2 ) && n >= 2.f && !eb.plan_count && !out_of_budget( ); sd++ ) {
+						exit_kind     = inside ? 1 : 2;
+						exit_side     = known != 0.f ? known : ( sd ? -1.f : 1.f );
+						exit_n        = n;
+						fam_now       = inside ? 8 : 9;
+						bool have_lip = inside;
+						float lip     = inside ? base_contact_z[ v ] : 0.f;
+						const auto on_lip = [ & ] { return contact_tick >= 0 && have_lip && std::fabs( contact_z - lip ) < 1.f; };
+						float lo = 0.f, hi = -1.f;
+						for ( int g = 0; g < 4 && !eb.plan_count && !out_of_budget( ); g++ ) {
+							const float amt = inside ? k_late[ g ] : std::max( 0.5f, k_hook[ g ] * n );
+							if ( amt > n )
+								break;
+							exit_amt = amt;
+							run_variant( v, -1 );
+							exit_runs++;
+							if ( !have_lip && contact_tick >= 0 ) { // base fell past everything: the first landing is the lip
+								have_lip = true;
+								lip      = contact_z;
+							}
+							if ( on_lip( ) != inside ) {
+								hi = amt;
+								break;
+							}
+							lo = amt;
+						}
+						for ( int st = 0; hi > 0.f && st < set.refine_steps && !eb.plan_count && !out_of_budget( ); st++ ) {
+							exit_amt = 0.5f * ( lo + hi );
+							run_variant( v, -1 );
+							exit_runs++;
+							( on_lip( ) == inside ? lo : hi ) = exit_amt;
+						}
+					}
+				}
+				exit_kind = 0;
+			};
+			// which of 0b / 0c spends the budget first flips every cmd ( exit is new, unscored: the log's fam 5 vs 8 / 9 finds say who wins )
+			const bool exit_first = set.lip_exit && ( cmd->CommandNumber & 1 ) != 0;
+			if ( exit_first )
+				exit_pass( );
+			refine_pass( );
+			if ( !exit_first )
+				exit_pass( );
 
 			int sweep_first[ 8 ]{ }, sweep_last[ 8 ]{ };
 			int wide_runs = 0, bend_runs = 0, eb_runs = 0;
@@ -1456,16 +1589,18 @@ namespace
 			}
 			// ver = held plan re-run natively ( 1 still an eb, re-aligned ), skip / jobs = carried / new later-pass jobs
 			// win = slider window, run = trimmed window, reach = first hull contact, edge = lip found, sims = spent / ceiling,
-			// us = spent / share, fam = picked plan's family ( 0 base 1 press 2 release 3 bend 4 ebanat 5 refine 6 / 7 wide )
+			// us = spent / share, fam = picked plan's family ( 0 base 1 press 2 release 3 bend 4 ebanat 5 refine 6 / 7 wide
+			// 8 / 9 lip exit late / hook ), lx = lip exit runs, xf = lip exit ran before refine this cmd
 			eb.search_end = Clock::now( );
-			// cu = cmd came back to back with the last search ( base 0.3 tick cap, not the effort one )
+			// cu = cmd came back to back with the last search ( base 0.3 tick cap, not the effort one ), dup = runs / ticks a finished run
+			// answered ( no trial )
 			MESSAGE_INFO( "[eb] ver=%d skip=%d jobs=%d mode=%d win=%d run=%d reach=%d edge=%d vars=%d base=%d sw=%d rel=%d sims=%d/%d cut=%d us=%.0f/%.0f con=%d vz=%.2f found=%d "
-			              "var=%d at=%d pth=%d/%d bd=%d bnd=%.2f ebv=%d rf=%d wd=%d fam=%d st=%d srej=%d bst=%d rs=%d frej=%d rot=%d cu=%d esh=%d",
+			              "var=%d at=%d pth=%d/%d bd=%d bnd=%.2f ebv=%d rf=%d wd=%d fam=%d st=%d srej=%d bst=%d rs=%d frej=%d rot=%d cu=%d esh=%d dup=%d/%d lx=%d xf=%d",
 			              verify ? ( verified ? 1 : 0 ) : -1, skip_jobs, jobs_run, mode, max_ticks, run_ticks, reach_tick, eb.edge_target_valid ? 1 : 0, search_count, base_runs, sweep_runs, release_runs,
 			              total_predictions, MAX_PREDICTIONS, tail_cut_ticks, budget.used_us( ), budget.limit_us, best_contact, root.velocity.z,
 			              eb.found ? 1 : 0, eb.last_variant, eb.found ? eb.prediction_ticks : -1, eb.plan_count, want_paths, bend_runs, eb.last_bend, eb_runs,
 			              refine_runs, wide_runs, eb.last_fam, ( allow_duck ? 1 : 0 ) | ( allow_stand ? 2 : 0 ), stance_rej,
-			              eb.found ? eb.last_bug_duck : -1, reach_solid ? 1 : 0, fake_rej, base_rot, catch_up ? 1 : 0, es_wants_clock ? 1 : 0 );
+			              eb.found ? eb.last_bug_duck : -1, reach_solid ? 1 : 0, fake_rej, base_rot, catch_up ? 1 : 0, es_wants_clock ? 1 : 0, dup_runs, dup_ticks, exit_runs, exit_first ? 1 : 0 );
 		} while ( false );
 
 		// the held ( checked above ) or new plan's cmd for this tick

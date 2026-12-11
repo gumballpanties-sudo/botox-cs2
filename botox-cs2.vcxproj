@@ -145,6 +145,8 @@
     <ClCompile Include="core\features\misc\misc.cpp" />
     <ClCompile Include="core\features\misc\names.cpp" />
     <ClCompile Include="core\features\misc\server_browser.cpp" />
+    <ClCompile Include="core\features\misc\team_damage.cpp" />
+    <ClCompile Include="core\features\misc\team_damage_popup.cpp" />
     <ClCompile Include="core\features\movement\air_stuck\air_stuck.cpp" />
     <ClCompile Include="core\features\movement\air_stuck\air_stuck_rise.cpp" />
     <ClCompile Include="core\features\movement\edgebug\edgebug.cpp" />

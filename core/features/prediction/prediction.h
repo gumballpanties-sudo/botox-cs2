@@ -47,6 +47,17 @@ public:
 	// text; serverCommand = the last cmd the server ran. -1 = no server.
 	static int ServerDiff(void* clientPawn, uint32_t& serverCommand, char* out, size_t size);
 
+	// diag 12-10 (ps on hull props: our trials fall where the real tick holds). WatchTick: ps names a ride cmd (pass-1 search).
+	// TickCompareSent (end of every CreateMove pass): on the cmd's first pass its exact cmd is trialed (run command path twice,
+	// the game's PlayerRunCommand path once), the game's air move pieces recorded, real ones too until the next cmd's first Run
+	// logs `[ps] trial vs real`. TickCompareAirMove: the AirMove hook, before and after the original.
+	static void WatchTick(uint32_t cmd, int ride);
+	static void TickCompareSent(CUserCmd* pCmd);
+	static void TickCompareAirMove(void* pServices, const uint8_t* pMove, bool after);
+	// CheckFallingHook: calls seen [real, in a trial]; TrialFalling = the diag trial runs the game's CheckFalling too
+	static inline uint32_t FallingCalls[2] = {};
+	static inline bool TrialFalling = false;
+
 private:
 	static inline bool PostNodeValid = false;
 	static inline Vector3D PostNode; // node m_vecOrigin after the engine predicted PostCommand

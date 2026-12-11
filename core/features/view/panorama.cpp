@@ -1,4 +1,5 @@
 #include "view.h"
+#include "../esp/inner_glow.h"
 
 #include <d3d11.h>
 
@@ -818,6 +819,7 @@ float n_view::esp_preview_yaw( ) { return g_esp_preview_yaw.load( std::memory_or
 /* render thread while unloading: last reader of the srvs is this thread, so freeing here can't pull one out of queued draw data */
 void n_view::esp_preview_release( )
 {
+	n_inner_glow::release_preview( );
 	std::lock_guard lock( g_esp_srv_lock );
 	if ( g_esp_srv_dead )
 		return;

@@ -1202,7 +1202,8 @@ namespace
 			draw_hit_snapshots( local_eye, out );
 		std::vector< hitbox_shape_t > shapes;
 		std::vector< hitbox_shape_t > inner_shapes;
-		const bool inner_bones = GET_VARIABLE( g_variables.m_inner_glow, bool ) && GET_VARIABLE( g_variables.m_inner_glow_bones, bool );
+		const bool inner_bones = GET_VARIABLE( g_variables.m_inner_glow, bool ) && !GET_VARIABLE( g_variables.m_inner_glow_model, bool ) &&
+		                         GET_VARIABLE( g_variables.m_inner_glow_bones, bool );
 
 		for ( const auto& entry : entities ) {
 			if ( !entry.pBaseEntity )

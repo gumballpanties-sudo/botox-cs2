@@ -5,6 +5,7 @@
 #include "../../features/esp/esp.h"
 #include "../../menu/menu_deps.h"
 #include "../../../valve/structs/c_view_setup.h"
+#include "../../utils/perf.h"
 
 #include <cmath>
 
@@ -23,20 +24,28 @@ static const char* EventName(void* pEvent)
 
 void __fastcall FrameStageNotify::hkFrameStageNotify(void* pClient, int stage)
 {
-	g_lua.on_frame_stage(stage);
-	Features::OnFrameStage(stage);
+	{
+		PERF_SCOPE("HOOK FrameStageNotify ( ours )");
+		{
+			PERF_SCOPE("lua on_frame_stage");
+			g_lua.on_frame_stage(stage);
+		}
+		Features::OnFrameStage(stage);
+	}
 	oFrameStageNotify(pClient, stage);
 }
 
 void __fastcall OverrideView::hkOverrideView(void* pClientMode, CViewSetup* pSetup)
 {
 	oOverrideView(pClientMode, pSetup);
+	PERF_SCOPE("HOOK OverrideView ( ours )");
 	if (pSetup)
 		Features::OnOverrideView(pSetup);
 
 	// debug ( eb camera jitter 12-04 ): camera z reversals in frames after a trial vs without, view setups mid-trial
 	if (pSetup)
 	{
+		PERF_SCOPE("OverrideView [camera] debug");
 		static float z1 = 0.f, z2 = 0.f;
 		static uint64_t lastTrials = 0;
 		static int framesTrial = 0, bobsTrial = 0, framesClean = 0, bobsClean = 0, midTrial = 0;
@@ -115,6 +124,7 @@ void __fastcall LevelShutdown::hkLevelShutdown(void* pClientMode)
 void* __fastcall DrawGlow::hkDrawGlow(void* pGlowProperty)
 {
 	void* result = oDrawGlow(pGlowProperty);
+	PERF_SCOPE("HOOK DrawGlow ( ours )");
 	if (pGlowProperty && !g_ctx.m_unloading)
 		n_esp::reapply_glow(pGlowProperty);
 	return result;
@@ -126,6 +136,7 @@ bool __fastcall FireEventClientSide::hkFireEventClientSide(void* pManager, void*
 		FireEventClientSide::pManager.store(pManager, std::memory_order_relaxed);
 	if (pEvent)
 	{
+		PERF_SCOPE("HOOK FireEventClientSide ( ours )");
 		g_lua.on_event(reinterpret_cast<game_event_t*>(pEvent));
 		const char* name = EventName(pEvent);
 		Features::OnEvent(pEvent, name ? name : "");

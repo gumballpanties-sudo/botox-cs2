@@ -5,10 +5,13 @@
 #include "run_command_trial.h"
 #include "net_queue.h"
 #include "../../schema/schema.h"
+#include "../../../valve/interfaces/global_vars.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
 #include <cstring>
+#include <string>
 
 namespace {
 constexpr float kTickInterval = 1.0f / 64.0f;
@@ -225,6 +228,8 @@ void Prediction::RestoreBeforeMove(CUserCmd* pCmd)
 	RestorePreEntity(pCmd);
 }
 
+static void TickCompareReport(uint32_t command, const float node[3], const Vector3D& velocity);
+
 bool Prediction::Run(CUserCmd* pCmd)
 {
 	Pre = Post = {};
@@ -239,10 +244,13 @@ bool Prediction::Run(CUserCmd* pCmd)
 
 	Pre = Capture(pawn);
 
+	float node[3];
+	if (Pre.Valid && RunCommandTrial::NodeOrigin(pawn, node))
+		TickCompareReport(pCmd->CommandNumber, node, Pre.Velocity);
+
 	// first pass of the next cmd: the engine's start should be where it predicted the last cmd to end. A server snapshot that
 	// disagreed makes client.dll PostNetworkDataReceived (0x180be3450) drop every predicted slot and re-predict from the server
 	// state (CPrediction::Update 0x180bee010 "full repredict"): that shows here.
-	float node[3];
 	if (Pre.Valid && TrialCommand + 1 == pCmd->CommandNumber && CorrectionChecked != pCmd->CommandNumber && RunCommandTrial::NodeOrigin(pawn, node))
 	{
 		CorrectionChecked = pCmd->CommandNumber;
@@ -677,7 +685,7 @@ namespace
 		if (!v.Looked)
 		{
 			v.Looked = true;
-			v.Var = Interfaces::pConVar ? Interfaces::pConVar->GetConVar(v.Name) : nullptr;
+			v.Var = Interfaces::pConVar ? Interfaces::pConVar->FindVar(v.Name) : nullptr;
 			const uint32_t type = v.Var ? v.Var->nType : 0xffffffffu;
 			if (v.Var && !net_queue::NumberType(type))
 				v.Var = nullptr;
@@ -687,7 +695,7 @@ namespace
 			}
 			else
 			{
-				MESSAGE_INFO("[prediction] %s found, type %u, value %.0f", v.Name, type, GetNumber(v.Var));
+				MESSAGE_INFO("[prediction] %s found, type %u, flags 0x%x, value %.0f", v.Name, type, v.Var->nFlags, GetNumber(v.Var));
 			}
 		}
 		return v.Var;
@@ -842,4 +850,558 @@ void Prediction::NetRestore()
 	netState.Auto.LastTrouble = static_cast<double>(GetTickCount64()) / 1000.0;
 	netState.LastChecked = 0;
 	PostNodeValid = false;
+}
+
+// ---- diag 12-10: our trial of a ps ride cmd vs the real tick (hull props: trials fall, the real game holds) ----
+
+namespace TickDiag
+{
+	// the game's move data (air_probe.cpp)
+	constexpr uint32_t MOVE_SIZE = 0x138, MOVE_VELOCITY = 0x38, MOVE_TOUCHED = 0x98, MOVE_TOUCHED_END = 0xb0, MOVE_ORIGIN = 0xc8;
+	constexpr int MAX_CALLS = 40, MAX_RUNS = 12, MAX_DETAILS = 4;
+	constexpr uint32_t STATE_SIZE = 0x3000, PAWN_SIZE = 192;
+	constexpr uint8_t REAL = 0, TRIAL = 1, GAME = 3; // the run command trial again (2) is not recorded
+
+	struct AirCall
+	{
+		uint8_t Kind = 0, Run = 0xff;
+		bool HasOut = false;
+		int Tick = 0;
+		float CurTime = 0.f, FrameTime = 0.f;
+		uint32_t Processed = 0;
+		uint8_t In[MOVE_SIZE] = {}, Out[MOVE_SIZE] = {};
+	};
+
+	struct RunState
+	{
+		uint8_t Kind = 0;
+		uint32_t ServicesSize = 0;
+		uint8_t Services[STATE_SIZE];
+		uint8_t Pawn[PAWN_SIZE];
+	};
+
+	struct Watch
+	{
+		uint32_t Command = 0;
+		uintptr_t Services = 0;
+		int Ride = 0, Passes = 0;
+		bool Trialed = false, Recording = false, Reported = false, StartOk = false;
+		char FirstSig[600] = {}, LastSig[600] = {};
+		float Start[3] = {};
+		Vector3D StartVelocity;
+		bool EndOk[4] = {};
+		float End[4][3] = {};
+		Vector3D EndVelocity[4];
+		uint32_t Falling = 0; // real CheckFalling calls when the recording began
+		int Calls = 0, Dropped = 0, Runs = 0;
+		AirCall Call[MAX_CALLS];
+		RunState Run[MAX_RUNS];
+	};
+
+	Watch Watches[2];             // cmd & 1: the next cmd's search names it before this one is reported
+	Watch* Recorder = nullptr;    // takes the real air moves (after the cmd's first pass, until the next cmd's first Run)
+	Watch* TrialWatch = nullptr;  // takes the diag trial's air moves
+	Watch* PendingOwner = nullptr;
+	uint8_t TrialKind = 0;
+	int PendingCall = -1;
+	uint32_t RideLast = 0;
+	int RideIndex = 0, Details = 0;
+
+	struct PawnField
+	{
+		const char* Name;
+		uint32_t Offset, Size;
+		bool Node;
+	};
+
+	const std::vector<PawnField>& PawnFields()
+	{
+		static std::vector<PawnField> fields;
+		static bool built = false;
+		if (built)
+			return fields;
+		built = true;
+		struct Entry { const char* Class; const char* Name; uint32_t Size; bool Node; bool Collision; };
+		static const Entry list[] = {
+			{ "C_BaseEntity", "m_fFlags", 4, false, false }, { "C_BaseEntity", "m_hGroundEntity", 4, false, false },
+			{ "C_BaseEntity", "m_MoveType", 1, false, false }, { "C_BaseEntity", "m_nActualMoveType", 1, false, false },
+			{ "C_BaseEntity", "m_flGravityScale", 4, false, false }, { "C_BaseEntity", "m_flWaterLevel", 4, false, false },
+			{ "C_BaseEntity", "m_flFriction", 4, false, false }, { "C_BaseEntity", "m_vecBaseVelocity", 12, false, false },
+			{ "C_BaseEntity", "m_vecAbsVelocity", 12, false, false },
+			{ "CGameSceneNode", "m_vecOrigin", 12, true, false }, { "CGameSceneNode", "m_vecAbsOrigin", 12, true, false },
+			{ "CCollisionProperty", "m_vecMins", 12, false, true }, { "CCollisionProperty", "m_vecMaxs", 12, false, true },
+			{ "CCollisionProperty", "m_usSolidFlags", 2, false, true }, { "CCollisionProperty", "m_nSolidType", 1, false, true },
+			{ "CCollisionProperty", "m_CollisionGroup", 1, false, true },
+		};
+		const uint32_t collision = SchemaManager::FindOffsetIn("C_BaseModelEntity", "m_Collision");
+		uint32_t used = 0;
+		for (const Entry& e : list)
+		{
+			const uint32_t offset = SchemaManager::FindOffsetIn(e.Class, e.Name);
+			if (!offset || (e.Collision && !collision) || used + e.Size > PAWN_SIZE)
+				continue;
+			fields.push_back({ e.Name, e.Collision ? collision + offset : offset, e.Size, e.Node });
+			used += e.Size;
+		}
+		return fields;
+	}
+
+	void FillPawn(uint8_t* out)
+	{
+		static const uint32_t nodeOffset = SchemaManager::FindOffsetIn("C_BaseEntity", "m_pGameSceneNode");
+		const uintptr_t pawn = reinterpret_cast<uintptr_t>(Globals::LocalPlayerPawn);
+		const uintptr_t node = pawn && nodeOffset ? *reinterpret_cast<uintptr_t*>(pawn + nodeOffset) : 0;
+		uint32_t at = 0;
+		for (const PawnField& f : PawnFields())
+		{
+			const uintptr_t base = f.Node ? node : pawn;
+			if (base)
+				std::memcpy(out + at, reinterpret_cast<const void*>(base + f.Offset), f.Size);
+			else
+				std::memset(out + at, 0, f.Size);
+			at += f.Size;
+		}
+	}
+
+	uintptr_t LocalServices()
+	{
+		static const uint32_t offset = SchemaManager::FindOffsetIn("C_BasePlayerPawn", "m_pMovementServices");
+		return Globals::LocalPlayerPawn && offset ? *reinterpret_cast<uintptr_t*>(reinterpret_cast<uintptr_t>(Globals::LocalPlayerPawn) + offset) : 0;
+	}
+
+	uint32_t ServicesSize()
+	{
+		static const uint32_t size = (std::min)(SchemaManager::GetClassSize("CCSPlayer_MovementServices"), STATE_SIZE);
+		return size;
+	}
+
+	// every bit the move reads: view, moves, buttons, steps (hex floats; head_surf.cpp ExactSignature)
+	void Signature(CUserCmd* pCmd, char* out, size_t size)
+	{
+		out[0] = 0;
+		CBaseUserCmdPB* pBase = pCmd->CSGOUserCmd.BaseUserCmd;
+		if (!pBase)
+			return;
+		int used = snprintf(out, size, "view %a %a f %a l %a b %llx/%llx/%llx |", pBase->ViewAngles ? pBase->ViewAngles->Angle.x : NAN, pBase->ViewAngles ? pBase->ViewAngles->Angle.y : NAN,
+			pBase->ForwardMove, pBase->SideMove, static_cast<unsigned long long>(pCmd->ButtonState.Value), static_cast<unsigned long long>(pCmd->ButtonState.ValueChanged),
+			static_cast<unsigned long long>(pCmd->ButtonState.ValueScroll));
+		auto& moves = pBase->SubtickMoves;
+		for (int i = 0; moves.pRep && i < moves.nCurrentSize && used > 0 && used + 100 < static_cast<int>(size); ++i)
+			if (const CSubtickMoveStep* pStep = moves.pRep->tElements[i])
+				used += snprintf(out + used, size - used, " %a:%llx%s/%a/%a/%a/%a", pStep->When, static_cast<unsigned long long>(pStep->Buttons), pStep->Pressed ? "p" : "",
+					pStep->AnalogForwardDelta, pStep->AnalogLeftDelta, pStep->AnalogPitchDelta, pStep->AnalogYawDelta);
+	}
+
+	struct Text
+	{
+		char Buf[960];
+		int Used = 0;
+		Text() { Buf[0] = 0; }
+		bool Full() const { return Used > 860; }
+		void Add(const char* format, ...)
+		{
+			if (Used >= static_cast<int>(sizeof(Buf)) - 1)
+				return;
+			va_list args;
+			va_start(args, format);
+			const int n = vsnprintf(Buf + Used, sizeof(Buf) - Used, format, args);
+			va_end(args);
+			if (n > 0)
+				Used = (std::min)(Used + n, static_cast<int>(sizeof(Buf)) - 1);
+		}
+	};
+
+	float F(const uint8_t* p, uint32_t at)
+	{
+		float f;
+		std::memcpy(&f, p + at, 4);
+		return f;
+	}
+
+	// the calls of one recorded run, in order
+	int CallsOf(const Watch& w, int run, int* out, int max)
+	{
+		int n = 0;
+		for (int i = 0; i < w.Calls && n < max; ++i)
+			if (w.Call[i].Run == run)
+				out[n++] = i;
+		return n;
+	}
+
+	bool LooksPointer(uint64_t v)
+	{
+		return v > 0x10000ull && v < 0x7fffffffffffull;
+	}
+
+	// services bytes of two runs' first air move, by schema field
+	void DiffServices(uint32_t command, const char* what, const RunState& a, const RunState& b)
+	{
+		static const std::vector<const char*> chain = { "CCSPlayer_MovementServices", "CPlayer_MovementServices_Humanoid", "CPlayer_MovementServices", "CPlayerPawnComponent" };
+		const uint32_t size = (std::min)(a.ServicesSize, b.ServicesSize) & ~3u;
+		Text t;
+		int count = 0, pointers = 0, lines = 0;
+		for (uint32_t at = 0x48; at < size; at += 4)
+		{
+			if (!std::memcmp(a.Services + at, b.Services + at, 4))
+				continue;
+			const uint32_t q = at & ~7u;
+			uint64_t qa, qb;
+			std::memcpy(&qa, a.Services + q, 8);
+			std::memcpy(&qb, b.Services + q, 8);
+			if (q + 8 <= size && LooksPointer(qa) && LooksPointer(qb))
+			{
+				++pointers;
+				at = q + 4;
+				continue;
+			}
+			uint32_t end = at + 4;
+			while (end < size && std::memcmp(a.Services + end, b.Services + end, 4))
+				end += 4;
+			++count;
+			if (t.Full() && lines < 3)
+			{
+				MESSAGE_INFO("[ps] trial vs real cmd %u, %s services:%s", command, what, t.Buf);
+				++lines;
+				t = Text();
+			}
+			if (lines < 3)
+			{
+				uint32_t fieldAt = 0;
+				const std::string name = SchemaManager::NearestField(chain, at, &fieldAt);
+				t.Add(" %s+0x%X (+0x%X, %u B) %.6g/%.6g;", name.c_str(), at - fieldAt, at, end - at, F(a.Services, at), F(b.Services, at));
+			}
+			at = end - 4;
+		}
+		if (lines < 3)
+			MESSAGE_INFO("[ps] trial vs real cmd %u, %s services: %d ranges differ, %d pointer words skipped (first/second):%s", command, what, count, pointers, count ? t.Buf : " none");
+
+		Text p;
+		uint32_t at = 0;
+		int fields = 0;
+		for (const PawnField& f : PawnFields())
+		{
+			if (std::memcmp(a.Pawn + at, b.Pawn + at, f.Size))
+			{
+				++fields;
+				p.Add(" %s", f.Name);
+				for (uint32_t k = 0; k < f.Size && !p.Full(); k += 4)
+				{
+					if (f.Size >= 4)
+						p.Add(" %.6g/%.6g", F(a.Pawn, at + k), F(b.Pawn, at + k));
+					else
+						p.Add(" %u/%u", a.Pawn[at], b.Pawn[at]);
+				}
+				p.Add(";");
+			}
+			at += f.Size;
+		}
+		MESSAGE_INFO("[ps] trial vs real cmd %u, %s pawn: %d fields differ:%s", command, what, fields, fields ? p.Buf : " none");
+	}
+}
+
+void Prediction::WatchTick(uint32_t cmd, int ride)
+{
+	using namespace TickDiag;
+	Watch& w = Watches[cmd & 1];
+	if (w.Command == cmd)
+		return;
+	if (Recorder == &w)
+		Recorder = nullptr;
+	if (cmd > RideLast + 4 || (ride > 0 && ride < RideIndex))
+		Details = 0;
+	RideLast = cmd;
+	if (ride > 0)
+		RideIndex = ride;
+	w.Command = cmd;
+	w.Ride = ride;
+	w.Passes = 0;
+	w.Trialed = w.Recording = w.Reported = w.StartOk = false;
+	w.FirstSig[0] = w.LastSig[0] = 0;
+	w.EndOk[0] = w.EndOk[1] = w.EndOk[2] = w.EndOk[3] = false;
+	w.Calls = w.Dropped = w.Runs = 0;
+}
+
+void Prediction::TickCompareAirMove(void* pServices, const uint8_t* pMove, bool after)
+{
+	using namespace TickDiag;
+	if (after)
+	{
+		if (PendingCall >= 0 && PendingOwner)
+		{
+			AirCall& c = PendingOwner->Call[PendingCall];
+			std::memcpy(c.Out, pMove, MOVE_SIZE);
+			c.HasOut = true;
+		}
+		PendingCall = -1;
+		return;
+	}
+	PendingCall = -1;
+	Watch* w = nullptr;
+	uint8_t kind = REAL;
+	if (RunCommandTrial::Running())
+	{
+		if (!TrialKind || !TrialWatch || RunCommandTrial::CommandIndex() != 1)
+			return;
+		w = TrialWatch;
+		kind = TrialKind;
+	}
+	else
+	{
+		if (!Recorder || !Recorder->Recording)
+			return;
+		w = Recorder;
+	}
+	const uintptr_t services = reinterpret_cast<uintptr_t>(pServices);
+	if (!services || services != w->Services)
+		return;
+	if (w->Calls >= MAX_CALLS)
+	{
+		++w->Dropped;
+		return;
+	}
+
+	static const uint32_t processedOffset = SchemaManager::FindOffsetIn("CPlayer_MovementServices", "m_nLastCommandNumberProcessed");
+	const uint8_t* g = GlobalVars::Base();
+	AirCall& c = w->Call[w->Calls];
+	c.Kind = kind;
+	c.HasOut = false;
+	c.Tick = g ? *reinterpret_cast<const int*>(g + 0x44) : 0;
+	c.CurTime = g ? *reinterpret_cast<const float*>(g + 0x30) : 0.f;
+	c.FrameTime = g ? *reinterpret_cast<const float*>(g + 0x34) : 0.f;
+	c.Processed = processedOffset ? *reinterpret_cast<const uint32_t*>(services + processedOffset) : 0;
+	std::memcpy(c.In, pMove, MOVE_SIZE);
+
+	// a new run: another kind / tick, an earlier time, or not where the last piece ended
+	const AirCall* prev = w->Calls ? &w->Call[w->Calls - 1] : nullptr;
+	const bool fresh = !prev || prev->Kind != kind || prev->Tick != c.Tick || !prev->HasOut || c.CurTime < prev->CurTime ||
+		std::memcmp(prev->Out + MOVE_ORIGIN, pMove + MOVE_ORIGIN, 12) != 0;
+	if (!fresh)
+		c.Run = prev->Run;
+	else if (w->Runs < MAX_RUNS)
+	{
+		RunState& r = w->Run[w->Runs];
+		r.Kind = kind;
+		r.ServicesSize = ServicesSize();
+		std::memcpy(r.Services, pServices, r.ServicesSize);
+		FillPawn(r.Pawn);
+		c.Run = static_cast<uint8_t>(w->Runs++);
+	}
+	else
+		c.Run = 0xfe;
+	PendingOwner = w;
+	PendingCall = w->Calls++;
+}
+
+void Prediction::TickCompareSent(CUserCmd* pCmd)
+{
+	using namespace TickDiag;
+	if (!pCmd)
+		return;
+	Watch& w = Watches[pCmd->CommandNumber & 1];
+	if (w.Command != pCmd->CommandNumber || w.Reported)
+		return;
+	++w.Passes;
+	Signature(pCmd, w.LastSig, sizeof(w.LastSig));
+	if (w.Trialed)
+		return;
+	w.Trialed = true;
+	std::memcpy(w.FirstSig, w.LastSig, sizeof(w.FirstSig));
+	w.Services = LocalServices();
+	if (!w.Services)
+		return;
+
+	C_CSPlayerPawn* const pawn = Globals::LocalPlayerPawn;
+	CCSPlayerController* const controller = Globals::LocalPlayerController;
+	static std::vector<CUserCmd*> before;
+	if (pawn && controller && pawn->IsEntityAlive() && RunCommandTrial::Ready() && !RunCommandTrial::Running() &&
+		RunCommandTrial::CommandStart(controller, pawn, pCmd, [&]()
+			{
+				w.StartOk = RunCommandTrial::NodeOrigin(pawn, w.Start);
+				w.StartVelocity = Capture(pawn).Velocity;
+			}) &&
+		RunCommandTrial::Unpredicted(controller, pawn, pCmd, before))
+	{
+		// the run command path (every trial of ours), the same once more (state left behind?), the game's PlayerRunCommand, the run
+		// command path with the game's CheckFalling (CheckFallingHook skips it in trials)
+		static constexpr uint8_t KINDS[4] = { TRIAL, 0, GAME, 0 };
+		TrialWatch = &w;
+		for (int v = 0; v < 4; ++v)
+		{
+			TrialKind = KINDS[v];
+			TrialFalling = v == 3;
+			RunCommandTrial::Run(controller, pawn, pCmd, before, 1, [&](int) -> bool
+				{
+					w.EndOk[v] = RunCommandTrial::NodeOrigin(pawn, w.End[v]);
+					w.EndVelocity[v] = Capture(pawn).Velocity;
+					return true;
+				}, v == 2);
+		}
+		TrialKind = 0;
+		TrialFalling = false;
+		TrialWatch = nullptr;
+	}
+	w.Falling = FallingCalls[0];
+	w.Recording = true;
+	Recorder = &w;
+}
+
+// first Run of the cmd after a watched one: node / velocity = where the real tick of the watched cmd ended
+static void TickCompareReport(uint32_t command, const float node[3], const Vector3D& velocity)
+{
+	using namespace TickDiag;
+	// a watched cmd whose next cmd never came here (death, level change): stop recording
+	if (Recorder && Recorder->Command + 1 < command)
+	{
+		Recorder->Recording = false;
+		Recorder = nullptr;
+	}
+	Watch& w = Watches[(command - 1) & 1];
+	if (w.Command + 1 != command || w.Reported || !w.Trialed)
+		return;
+	w.Reported = true;
+	w.Recording = false;
+	if (Recorder == &w)
+		Recorder = nullptr;
+
+	const auto offOf = [&](const float end[3], const Vector3D& v, char* out, size_t size)
+		{
+			snprintf(out, size, "%.4f %.4f %.4f vz %.2f (real - it: %+.5f %+.5f %+.5f, v %+.3f %+.3f %+.3f)", end[0], end[1], end[2], v.z, node[0] - end[0], node[1] - end[1], node[2] - end[2],
+				velocity.x - v.x, velocity.y - v.y, velocity.z - v.z);
+		};
+	char ends[5][160];
+	for (int v = 0; v < 4; ++v)
+	{
+		if (w.EndOk[v])
+			offOf(w.End[v], w.EndVelocity[v], ends[v], sizeof(ends[v]));
+		else
+			snprintf(ends[v], sizeof(ends[v]), "none");
+	}
+	Vector3D pass1;
+	if (Prediction::TrialEndOf(w.Command, pass1))
+		snprintf(ends[4], sizeof(ends[4]), "%+.5f %+.5f %+.5f", node[0] - pass1.x, node[1] - pass1.y, node[2] - pass1.z);
+	else
+		snprintf(ends[4], sizeof(ends[4]), "none");
+
+	float off = 0.f;
+	for (int k = 0; k < 3; ++k)
+		off = (std::max)(off, std::fabs(node[k] - w.End[0][k]));
+	const bool mismatch = !w.EndOk[0] || off > 1e-4f || std::fabs(velocity.x - w.EndVelocity[0].x) > 0.01f || std::fabs(velocity.y - w.EndVelocity[0].y) > 0.01f ||
+		std::fabs(velocity.z - w.EndVelocity[0].z) > 0.01f;
+
+	// the real run whose last piece ends nearest the real start of the next cmd
+	int match = -1, realRuns = 0, realCalls = 0;
+	float matchOff = 1e9f;
+	for (int r = 0; r < w.Runs; ++r)
+	{
+		if (w.Run[r].Kind != REAL)
+			continue;
+		++realRuns;
+		int calls[MAX_CALLS];
+		const int n = CallsOf(w, r, calls, MAX_CALLS);
+		realCalls += n;
+		if (!n || !w.Call[calls[n - 1]].HasOut)
+			continue;
+		const uint8_t* out = w.Call[calls[n - 1]].Out;
+		float d = 0.f;
+		for (int k = 0; k < 3; ++k)
+			d = (std::max)(d, std::fabs(node[k] - F(out, MOVE_ORIGIN + k * 4)));
+		if (d <= matchOff)
+		{
+			matchOff = d;
+			match = r;
+		}
+	}
+	const bool changed = std::strcmp(w.FirstSig, w.LastSig) != 0;
+	MESSAGE_INFO("[ps] trial vs real cmd %u (ride %d, %d passes)%s: start %.4f %.4f %.4f vz %.2f -> real %.4f %.4f %.4f vz %.2f | trial %s | again %s",
+		w.Command, w.Ride, w.Passes, mismatch ? " DIFFER" : "", w.Start[0], w.Start[1], w.Start[2], w.StartVelocity.z, node[0], node[1], node[2], velocity.z, ends[0], ends[1]);
+	MESSAGE_INFO("[ps] trial vs real cmd %u: game path %s | with CheckFalling %s", w.Command, ends[2], ends[3]);
+	MESSAGE_INFO("[ps] trial vs real cmd %u: pass-1 trial (Prediction::Run) real - it %s | cmd %s after pass 1 | real air moves %d in %d runs (%d dropped), nearest real run end off %.5f (run %d) | real CheckFalling calls %u",
+		w.Command, ends[4], changed ? "CHANGED" : "unchanged", realCalls, realRuns, w.Dropped, match >= 0 ? matchOff : -1.f, match, Prediction::FallingCalls[0] - w.Falling);
+
+	if (!mismatch || Details >= MAX_DETAILS)
+		return;
+	++Details;
+
+	if (changed)
+	{
+		MESSAGE_INFO("[ps] trial vs real cmd %u, cmd at pass 1: %s", w.Command, w.FirstSig);
+		MESSAGE_INFO("[ps] trial vs real cmd %u, cmd as sent:  %s", w.Command, w.LastSig);
+	}
+
+	// every recorded run: kind, tick, last cmd processed, pieces (frame time, cur time), in -> out
+	static constexpr const char* KIND_NAMES[4] = { "real", "trial", "?", "game" };
+	for (int r = 0; r < w.Runs; ++r)
+	{
+		int calls[MAX_CALLS];
+		const int n = CallsOf(w, r, calls, MAX_CALLS);
+		if (!n)
+			continue;
+		const AirCall& first = w.Call[calls[0]];
+		Text t;
+		t.Add(" run %d %s%s tick %d processed %u, %d pieces:", r, KIND_NAMES[first.Kind & 3], r == match ? " (nearest)" : "", first.Tick, first.Processed, n);
+		for (int i = 0; i < n && !t.Full(); ++i)
+		{
+			const AirCall& c = w.Call[calls[i]];
+			t.Add(" [ft %.6f ct %.6f in %.4f %.4f %.4f v %.3f %.3f %.3f yaw %.3f f %.1f s %.1f", c.FrameTime, c.CurTime, F(c.In, MOVE_ORIGIN), F(c.In, MOVE_ORIGIN + 4), F(c.In, MOVE_ORIGIN + 8),
+				F(c.In, MOVE_VELOCITY), F(c.In, MOVE_VELOCITY + 4), F(c.In, MOVE_VELOCITY + 8), F(c.In, 0x18), F(c.In, 0x2c), F(c.In, 0x30));
+			if (c.HasOut)
+				t.Add(" -> %.4f %.4f %.4f v %.3f %.3f %.3f]", F(c.Out, MOVE_ORIGIN), F(c.Out, MOVE_ORIGIN + 4), F(c.Out, MOVE_ORIGIN + 8), F(c.Out, MOVE_VELOCITY),
+					F(c.Out, MOVE_VELOCITY + 4), F(c.Out, MOVE_VELOCITY + 8));
+			else
+				t.Add(" -> ?]");
+		}
+		MESSAGE_INFO("[ps] trial vs real cmd %u:%s", w.Command, t.Buf);
+	}
+
+	// the trial's pieces against the nearest real run's: every move data word that differs going in
+	int trialRun = -1, gameRun = -1;
+	for (int r = 0; r < w.Runs; ++r)
+	{
+		if (w.Run[r].Kind == TRIAL && trialRun < 0)
+			trialRun = r;
+		if (w.Run[r].Kind == GAME && gameRun < 0)
+			gameRun = r;
+	}
+	if (trialRun < 0 || match < 0)
+	{
+		MESSAGE_INFO("[ps] trial vs real cmd %u: no %s air moves to compare", w.Command, trialRun < 0 ? "trial" : "real");
+		return;
+	}
+	int a[MAX_CALLS], b[MAX_CALLS];
+	const int na = CallsOf(w, trialRun, a, MAX_CALLS), nb = CallsOf(w, match, b, MAX_CALLS);
+	for (int i = 0; i < (std::max)(na, nb) && i < 8; ++i)
+	{
+		if (i >= na || i >= nb)
+		{
+			MESSAGE_INFO("[ps] trial vs real cmd %u piece %d: only the %s has it", w.Command, i, i >= na ? "real" : "trial");
+			continue;
+		}
+		const AirCall& t = w.Call[a[i]];
+		const AirCall& r = w.Call[b[i]];
+		Text in;
+		int words = 0;
+		for (uint32_t at = 0; at < MOVE_SIZE; at += 4)
+		{
+			if ((at >= MOVE_TOUCHED && at < MOVE_TOUCHED_END) || !std::memcmp(t.In + at, r.In + at, 4))
+				continue;
+			++words;
+			if (!in.Full())
+			{
+				uint32_t ta, ra;
+				std::memcpy(&ta, t.In + at, 4);
+				std::memcpy(&ra, r.In + at, 4);
+				in.Add(" +0x%X %.7g/%.7g (%08x/%08x);", at, F(t.In, at), F(r.In, at), ta, ra);
+			}
+		}
+		Text out;
+		if (t.HasOut && r.HasOut)
+			for (uint32_t at : { MOVE_ORIGIN, MOVE_ORIGIN + 4, MOVE_ORIGIN + 8, MOVE_VELOCITY, MOVE_VELOCITY + 4, MOVE_VELOCITY + 8 })
+				out.Add(" %.7g/%.7g", F(t.Out, at), F(r.Out, at));
+		MESSAGE_INFO("[ps] trial vs real cmd %u piece %d (trial/real): ft %.6f/%.6f ct %.6f/%.6f tick %d/%d | %d move words differ going in:%s | out xyz v:%s",
+			w.Command, i, t.FrameTime, r.FrameTime, t.CurTime, r.CurTime, t.Tick, r.Tick, words, words ? in.Buf : " none", out.Used ? out.Buf : " ?");
+	}
+
+	DiffServices(w.Command, "trial/real at the first air move", w.Run[trialRun], w.Run[match]);
+	if (gameRun >= 0)
+		DiffServices(w.Command, "game path/real at the first air move", w.Run[gameRun], w.Run[match]);
 }

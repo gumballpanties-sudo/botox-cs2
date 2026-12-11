@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <vector>
 
 #undef min
 #undef max
@@ -255,6 +256,102 @@ namespace EdgeBugLogic
 	{
 		return cut && count > 0 ? ( rot + consumed ) % count : 0;
 	}
+
+	// ---- lip exit ( fam 8 late / 9 hook ): an eb = hull hits the lip's top mid-tick then slides off the edge before the
+	// ground check, so the window is ( rest of tick ) x speed OUT across the edge. Lip refine pushes only the first ticks:
+	// small out speed from inside, and from outside it crosses moving IN ( lands, never an eb ).
+	// late ( base lands ): coast, push out the last `amt` ticks before contact tick n. hook ( base misses ): push in the
+	// first `amt` ticks, out after. Tick i: + out duty, - in duty, 0 keys untouched ----
+	inline float exit_push( int kind, float amt, float n, int i )
+	{
+		const float t = static_cast< float >( i );
+		if ( kind == 1 )
+			return std::clamp( t + 1.f - ( n - amt ), 0.f, 1.f );
+		return t < std::ceil( amt ) ? -std::min( 1.f, amt - t ) : 1.f;
+	}
+	// out side ( + = right of the path ) from the lip target's lateral offset: on the platform = toward the lip, in the air
+	// beside it = away. 0 = no target, try both
+	inline float exit_out_side( float target_off, bool inside )
+	{
+		if ( std::fabs( target_off ) < 1.f )
+			return 0.f;
+		return ( target_off > 0.f ) == inside ? 1.f : -1.f;
+	}
+
+	// ---- run memo: one search's finished runs. Same root + same keys every tick = same sim, so a run whose keys follow a
+	// finished one to its end is that run again ( 12-11: refine grid +-2 / 6 / 12 re-run by bend, a bend past the run's end
+	// gives every variant the same keys, wide / release duck past where the base run ended ) ----
+
+	template < class Key, class State >
+	struct RunMemo
+	{
+		struct Run
+		{
+			std::size_t first = 0;
+			int len = 0, contact = -1;
+			float contact_z = 0.f;
+		};
+		std::vector< Run > runs;
+		std::vector< Key > keys;
+		std::vector< int > pending;
+		std::vector< State > states;
+		std::vector< int > alive;
+		std::size_t open = 0;
+
+		void clear( )
+		{
+			runs.clear( );
+			open = 0;
+			start( );
+		}
+		// recording: start, key( ) at the top of tick i, state( ) after it, finish
+		void start( )
+		{
+			keys.resize( open );
+			pending.resize( open );
+			states.resize( open );
+		}
+		void key( const Key& k, int pend )
+		{
+			keys.push_back( k );
+			pending.push_back( pend );
+		}
+		void state( const State& s ) { states.push_back( s ); }
+		// natural = the run ended on its own ( budget / fault cut runs have no outcome to reuse )
+		void finish( bool natural, int contact, float contact_z )
+		{
+			const int len = static_cast< int >( states.size( ) - open );
+			if ( !natural || len <= 0 || keys.size( ) != states.size( ) ) {
+				start( );
+				return;
+			}
+			runs.push_back( { open, len, contact, contact_z } );
+			open = states.size( );
+		}
+
+		// replay: per tick i, ended( i ) first ( a live run stopped before tick i: this one does too ), then before( i ) /
+		// pending_at( i ) to build tick i's keys from, follow( ) keeps the runs with those keys ( false = a new run )
+		void replay( )
+		{
+			alive.clear( );
+			for ( int r = 0; r < static_cast< int >( runs.size( ) ); r++ )
+				alive.push_back( r );
+		}
+		const Run* ended( int i ) const
+		{
+			for ( const int r : alive )
+				if ( runs[ r ].len == i )
+					return &runs[ r ];
+			return nullptr;
+		}
+		const State& before( int i ) const { return states[ runs[ alive[ 0 ] ].first + i - 1 ]; }
+		int pending_at( int i ) const { return pending[ runs[ alive[ 0 ] ].first + i ]; }
+		bool follow( int i, const Key& k )
+		{
+			std::erase_if( alive, [ & ]( const int r ) { return !( keys[ runs[ r ].first + i ] == k ); } );
+			return !alive.empty( );
+		}
+	};
 
 	// ---- edge skip ----
 

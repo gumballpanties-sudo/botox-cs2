@@ -39,16 +39,56 @@ namespace
 
 #define IG_COVER_FN "float cover(float2 uv){return saturate(dot(tex2Dlod(s1,float4(uv,0,0)).rgb,1.0));}"
 
+	// Erode each mask with a round footprint. Feather the outer texel for fractional radii.
+	const char k_erode_shader[] = R"(
+		float2 maskAt(int2 pixel) {
+			if (c6.x > 0) {
+				float2 uv = (float2(pixel) + 0.5) * c0.xy;
+				if (any(uv < 0) || any(uv >= 1)) return 0;
+				return float2(tex2Dlod(s0, float4(uv, 0, 0)).a, 0);
+			}
+			float2 mask = s0.Load(int3(pixel, 0)).rg;
+			return float2(mask.r, mask.g * (1.0 - mask.r));
+		}
+		float4 main(float4 position : SV_Position) : SV_Target {
+			int2 pixel = int2(position.xy);
+			float2 center = maskAt(pixel);
+			if (!any(center)) return 0;
+			float radius = min(c7.z * 0.30, 4.5);
+			int reach = int(ceil(radius + 0.5)) - 1;
+			float2 core = center;
+			[loop] for (int y = -reach; y <= reach && any(core); ++y) {
+				[loop] for (int x = -reach; x <= reach; ++x) {
+					float weight = saturate(radius + 0.5 - length(float2(x, y)));
+					if (weight > 0) {
+						float2 neighbor = maskAt(pixel + int2(x, y));
+						core = min(core, lerp(center, neighbor, weight));
+					}
+				}
+			}
+			// A dim base keeps sub-radius details in the blurred result.
+			return float4(lerp(core, center, 0.12), 0, 1);
+		}
+	)";
+
 	/* box mode 1/2: mask -> horizontal gauss ( csgo k_blur_shader ), at mask res */
-	const char k_blur_shader[] = "float3 fetch(float2 uv){float3 m=tex2Dlod(s0,float4(uv,0,0)).rgb;return float3(m.r,m.g*(1.0-m.r),0);}" IG_GAUSS_FN
+	const char k_blur_shader[] = "float3 fetch(float2 uv){float2 m=tex2Dlod(s0,float4(uv,0,0)).rg;if(c7.w==0)m.g*=1.0-m.r;return float3(m,0);}" IG_GAUSS_FN
 	                             "float4 main(float2 uv:TEXCOORD0):COLOR0{"
 	                             "return float4(gauss(uv,float2(c0.x,0),fetch(uv)),1);}";
 
-	/* box mode 2/2: vertical gauss + csgo k_inner_shader onto the back buffer. c1 = back buffer uv -> mask uv ( scene viewport ) */
+	/* box mode 2/2: vertical gauss + csgo k_inner_shader onto the back buffer. c1 = back buffer uv -> mask uv ( scene viewport ).
+	   silhouette: additive core, eroded edge b = 0.5 so 0.35 stays inside the model. preview ( c6.x ) = alpha blended image: rgb / a */
 	const char k_inner_shader[] = "float3 fetch(float2 uv){return tex2Dlod(s0,float4(uv,0,0)).rgb;}" IG_GAUSS_FN IG_COVER_FN
 	                              "float4 main(float2 suv:TEXCOORD0):COLOR0{"
 	                              "float2 uv=c1.xy+suv*c1.zw;"
 	                              "float3 b=gauss(uv,float2(0,c0.y),fetch(uv));"
+	                              "if(c7.w>0){"
+	                              "if(c6.x>0 && suv.x>=c6.y)b.rg=b.gr;"
+	                              "float2 g=smoothstep(0.35,1.0,b.rg);"
+	                              "g*=g*float2(c10.a,c11.a)*c7.x;"
+	                              "float3 col=c10.rgb*g.x+c11.rgb*g.y;"
+	                              "if(c6.x>0){float a=saturate(max(col.r,max(col.g,col.b)));return float4(col/max(a,1e-5),a);}"
+	                              "return float4(col,1);}"
 	                              "float e=smoothstep(0.5,1.0,b.x+b.y)*cover(uv)*c7.x/max(b.x+b.y,1e-5);"
 	                              "return float4((c10.rgb*c10.a*b.x+c11.rgb*c11.a*b.y)*e,1);}";
 
@@ -85,6 +125,7 @@ namespace
 
 	struct settings_t {
 		bool m_on    = false;
+		bool m_model = true;
 		bool m_bones = true;
 		float m_size = 12.f, m_intensity = 1.5f;
 		float m_visible[ 4 ]{ }, m_occluded[ 4 ]{ };
@@ -144,7 +185,8 @@ namespace
 	int g_small_frames = 0;
 	int g_skipped      = 0;
 
-	n_fx::target_t g_blur{ }, g_capsules{ };
+	n_fx::target_t g_blur{ }, g_shape{ }; // eroded mask or bone capsules
+	n_fx::target_t g_preview_shape{ }, g_preview_blur{ }, g_preview_overlay{ };
 
 	template< class T >
 	void safe_release( T*& object )
@@ -164,28 +206,46 @@ namespace
 		g_mask = { };
 	}
 
+	D3D11_TEXTURE2D_DESC view_texture( ID3D11View* view )
+	{
+		D3D11_TEXTURE2D_DESC desc{ };
+		ID3D11Resource* resource = nullptr;
+		if ( view )
+			view->GetResource( &resource );
+		if ( !resource )
+			return desc;
+		D3D11_RESOURCE_DIMENSION dimension{ };
+		resource->GetType( &dimension );
+		if ( dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D )
+			static_cast< ID3D11Texture2D* >( resource )->GetDesc( &desc );
+		resource->Release( );
+		return desc;
+	}
+
+	/* scene pass = colour target bound, same size as the depth. shadow depth passes ( no rtv, square atlas ) also draw the marker mesh:
+	   captured there the mask is the shadow map and the glow lands as a speck */
+	bool scene_pass( ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv )
+	{
+		if ( !rtv )
+			return false;
+		if ( !dsv )
+			return true;
+		const D3D11_TEXTURE2D_DESC color = view_texture( rtv ), depth = view_texture( dsv );
+		return color.Width && color.Width == depth.Width && color.Height == depth.Height;
+	}
+
 	/* g_mask_lock held. target the redraw goes to: nullptr = this depth is not the main view ( a smaller one: reflections, panels ) */
 	ID3D11RenderTargetView* ensure_mask( ID3D11DeviceContext* context, ID3D11DepthStencilView* dsv, ID3D11RenderTargetView* rtv )
 	{
-		ID3D11Resource* resource = nullptr;
+		if ( !scene_pass( rtv, dsv ) )
+			return nullptr;
 		if ( dsv ) {
 			D3D11_DEPTH_STENCIL_VIEW_DESC view{ };
 			dsv->GetDesc( &view );
 			if ( view.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2D && view.ViewDimension != D3D11_DSV_DIMENSION_TEXTURE2DMS )
 				return nullptr;
-			dsv->GetResource( &resource );
 		}
-		else if ( rtv )
-			rtv->GetResource( &resource );
-		if ( !resource )
-			return nullptr;
-
-		D3D11_RESOURCE_DIMENSION dimension{ };
-		resource->GetType( &dimension );
-		D3D11_TEXTURE2D_DESC desc{ };
-		if ( dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D )
-			static_cast< ID3D11Texture2D* >( resource )->GetDesc( &desc );
-		resource->Release( );
+		const D3D11_TEXTURE2D_DESC desc = view_texture( dsv ? static_cast< ID3D11View* >( dsv ) : rtv );
 		if ( !desc.Width || !desc.Height || desc.ArraySize != 1 )
 			return nullptr;
 
@@ -280,6 +340,18 @@ namespace
 	/* learning: our marker = a 1 mip 32x2 ( visible ) / 2x32 ( occluded ) texture, nothing else in cs2 has those */
 	int scan( ID3D11DeviceContext* context )
 	{
+		// learn from the scene pass only: a shadow pass shader never matches the scene draw after
+		{
+			ID3D11RenderTargetView* rtv = nullptr;
+			ID3D11DepthStencilView* dsv = nullptr;
+			context->OMGetRenderTargets( 1, &rtv, &dsv );
+			const bool scene = scene_pass( rtv, dsv );
+			safe_release( rtv );
+			safe_release( dsv );
+			if ( !scene )
+				return -1;
+		}
+
 		constexpr UINT k_slots = D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT;
 		ID3D11ShaderResourceView* views[ k_slots ]{ };
 		context->PSGetShaderResources( 0, k_slots, views );
@@ -534,7 +606,7 @@ namespace
 			out[ i ] = static_cast< float >( color[ i ] ) / 255.f;
 	}
 
-	/* bones mode: ndc capsules -> mask px quads ( csgo after_glow capsule vertices ), MAX into g_capsules */
+	/* bones mode: ndc capsules -> mask px quads ( csgo after_glow capsule vertices ), MAX into g_shape */
 	bool draw_capsules( ID3D11DeviceContext* context, const settings_t& s, ID3D11PixelShader* shader )
 	{
 		struct vertex_t {
@@ -564,7 +636,7 @@ namespace
 		}
 
 		const float zero[ 4 ]{ };
-		context->ClearRenderTargetView( g_capsules.m_rtv, zero );
+		context->ClearRenderTargetView( g_shape.m_rtv, zero );
 		if ( vertices.empty( ) )
 			return true;
 
@@ -607,7 +679,7 @@ namespace
 		context->RSSetViewports( 1, &full );
 		context->OMSetDepthStencilState( g_no_depth, 0 );
 		context->OMSetBlendState( g_max_blend, nullptr, 0xffffffff );
-		context->OMSetRenderTargets( 1, &g_capsules.m_rtv, nullptr );
+		context->OMSetRenderTargets( 1, &g_shape.m_rtv, nullptr );
 		context->Draw( static_cast< UINT >( vertices.size( ) ), 0 );
 		context->PSSetShaderResources( 0, 1, &none );
 		context->OMSetRenderTargets( 0, nullptr, nullptr );
@@ -631,7 +703,7 @@ namespace
 		const D3D11_VIEWPORT& vp = g_mask.m_viewport;
 		const float mw = static_cast< float >( g_mask.m_width ), mh = static_cast< float >( g_mask.m_height );
 
-		/* c0 = mask texel, c1 = back buffer uv -> mask uv, c7 = ( intensity, -, reach px, - ) ( csgo m_inner_reach ), c10 / c11 = class colours.
+		/* c0 = mask texel, c1 = back buffer uv -> mask uv, c7 = ( intensity, -, reach px, silhouette mode ), c10 / c11 = class colours.
 		   reach in back buffer px ( csgo frame px ): scaled to the scene's res */
 		float constants[ 12 ][ 4 ]{ };
 		constants[ 0 ][ 0 ] = 1.f / mw;
@@ -642,20 +714,29 @@ namespace
 		constants[ 1 ][ 3 ] = vp.Height / mh;
 		constants[ 7 ][ 0 ] = std::clamp( s.m_intensity, 0.25f, 4.f );
 		constants[ 7 ][ 2 ] = std::min( std::clamp( s.m_size, k_min_glow_radius, k_max_glow_radius ) * vp.Height / static_cast< float >( frame.m_height ), 31.f );
+		constants[ 7 ][ 3 ] = s.m_model ? 1.f : 0.f;
 		std::memcpy( constants[ 10 ], s.m_visible, sizeof( s.m_visible ) );
 		std::memcpy( constants[ 11 ], s.m_occluded, sizeof( s.m_occluded ) );
 
 		if ( s.m_bones ) {
-			if ( s.m_capsules.empty( ) || !capsule || !bone || !g_capsules.ensure( g_device, g_mask.m_width, g_mask.m_height, DXGI_FORMAT_R16G16B16A16_FLOAT ) )
+			if ( s.m_capsules.empty( ) || !capsule || !bone || !g_shape.ensure( g_device, g_mask.m_width, g_mask.m_height, DXGI_FORMAT_R16G16B16A16_FLOAT ) )
 				return;
 			if ( draw_capsules( context, s, capsule ) )
-				n_fx::draw( bone, frame.m_rtv, frame.m_width, frame.m_height, { g_capsules.m_srv }, constants[ 0 ], 12, n_fx::e_blend::add_src_alpha );
+				n_fx::draw( bone, frame.m_rtv, frame.m_width, frame.m_height, { g_shape.m_srv }, constants[ 0 ], 12, n_fx::e_blend::add_src_alpha );
 			return;
 		}
 
 		if ( !blur || !inner || !g_blur.ensure( g_device, g_mask.m_width, g_mask.m_height, DXGI_FORMAT_R16G16B16A16_FLOAT ) )
 			return;
-		n_fx::draw( blur, g_blur.m_rtv, g_mask.m_width, g_mask.m_height, { g_mask.m_srv }, constants[ 0 ], 12 );
+		auto* source = g_mask.m_srv;
+		if ( s.m_model ) {
+			auto* erode = n_fx::pixel_shader( k_erode_shader );
+			if ( !erode || !g_shape.ensure( g_device, g_mask.m_width, g_mask.m_height, DXGI_FORMAT_R8G8B8A8_UNORM ) )
+				return;
+			n_fx::draw( erode, g_shape.m_rtv, g_mask.m_width, g_mask.m_height, { source }, constants[ 0 ], 12 );
+			source = g_shape.m_srv;
+		}
+		n_fx::draw( blur, g_blur.m_rtv, g_mask.m_width, g_mask.m_height, { source }, constants[ 0 ], 12 );
 		n_fx::draw( inner, frame.m_rtv, frame.m_width, frame.m_height, { g_blur.m_srv, g_mask.m_srv }, constants[ 0 ], 12, n_fx::e_blend::add_src_alpha );
 	}
 
@@ -700,7 +781,8 @@ void n_inner_glow::publish( const std::vector< capsule_t >& capsules, const int 
 {
 	settings_t s{ };
 	s.m_on          = GET_VARIABLE( g_variables.m_inner_glow, bool ) && ( visible > 0 || occluded > 0 );
-	s.m_bones       = GET_VARIABLE( g_variables.m_inner_glow_bones, bool );
+	s.m_model       = GET_VARIABLE( g_variables.m_inner_glow_model, bool );
+	s.m_bones       = !s.m_model && GET_VARIABLE( g_variables.m_inner_glow_bones, bool );
 	s.m_size        = GET_VARIABLE( g_variables.m_inner_glow_size, float );
 	s.m_intensity   = GET_VARIABLE( g_variables.m_inner_glow_intensity, float );
 	s.m_targets[ 0 ] = visible;
@@ -778,7 +860,7 @@ void n_inner_glow::run( n_fx::frame_t& frame )
 		s_last_log = g_frame;
 		MESSAGE_INFO( "[esp] inner glow: frame %lld targets %d / %d markers %s / %s, last capture %lld frames ago, skipped %d small views, %s mode %zu capsules",
 		              g_frame, s.m_targets[ 0 ], s.m_targets[ 1 ], g_mark[ 0 ].m_srv.load( ) ? "found" : "not found",
-		              g_mark[ 1 ].m_srv.load( ) ? "found" : "not found", g_frame - g_capture_frame, g_skipped, s.m_bones ? "bones" : "box",
+		              g_mark[ 1 ].m_srv.load( ) ? "found" : "not found", g_frame - g_capture_frame, g_skipped, s.m_model ? "silhouette" : ( s.m_bones ? "bones" : "box" ),
 		              s.m_capsules.size( ) );
 		g_skipped = 0;
 	}
@@ -797,8 +879,48 @@ void n_inner_glow::release( )
 	for ( auto& mark : g_mark )
 		forget( mark );
 	g_blur.release( );
-	g_capsules.release( );
+	g_shape.release( );
 	release_objects( );
+}
+
+ID3D11ShaderResourceView* n_inner_glow::preview_overlay( ID3D11ShaderResourceView* agent, unsigned int side, float split )
+{
+	if ( !agent || !side || !GET_VARIABLE( g_variables.m_inner_glow, bool ) || !GET_VARIABLE( g_variables.m_inner_glow_model, bool ) )
+		return nullptr;
+	std::lock_guard lock( n_fx::g_lock );
+	if ( n_fx::g_dead || !n_fx::acquire( ) )
+		return nullptr;
+	auto* erode = n_fx::pixel_shader( k_erode_shader );
+	auto* blur = n_fx::pixel_shader( k_blur_shader );
+	auto* inner = n_fx::pixel_shader( k_inner_shader );
+	auto* device = n_fx::device( );
+	if ( !erode || !blur || !inner || !g_preview_shape.ensure( device, side, side, DXGI_FORMAT_R8G8B8A8_UNORM ) ||
+	     !g_preview_blur.ensure( device, side, side, DXGI_FORMAT_R16G16B16A16_FLOAT ) || !g_preview_overlay.ensure( device, side, side, DXGI_FORMAT_R8G8B8A8_UNORM ) )
+		return nullptr;
+
+	float constants[ 12 ][ 4 ]{ };
+	constants[ 0 ][ 0 ] = constants[ 0 ][ 1 ] = 1.f / static_cast< float >( side );
+	constants[ 1 ][ 2 ] = constants[ 1 ][ 3 ] = 1.f;
+	constants[ 6 ][ 0 ] = 1.f; // preview uses layer alpha and split tint
+	constants[ 6 ][ 1 ] = split;
+	constants[ 7 ][ 0 ] = std::clamp( GET_VARIABLE( g_variables.m_inner_glow_intensity, float ), 0.25f, 4.f );
+	constants[ 7 ][ 2 ] = std::clamp( GET_VARIABLE( g_variables.m_inner_glow_size, float ), k_min_glow_radius, k_max_glow_radius );
+	constants[ 7 ][ 3 ] = 1.f;
+	rgba( constants[ 10 ], GET_VARIABLE( g_variables.m_inner_glow_vis_color, c_color ) );
+	rgba( constants[ 11 ], GET_VARIABLE( g_variables.m_inner_glow_invis_color, c_color ) );
+
+	const n_fx::state_guard_t guard( n_fx::context( ) );
+	n_fx::draw( erode, g_preview_shape.m_rtv, side, side, { agent }, constants[ 0 ], 12 );
+	n_fx::draw( blur, g_preview_blur.m_rtv, side, side, { g_preview_shape.m_srv }, constants[ 0 ], 12 );
+	n_fx::draw( inner, g_preview_overlay.m_rtv, side, side, { g_preview_blur.m_srv }, constants[ 0 ], 12 );
+	return g_preview_overlay.m_srv;
+}
+
+void n_inner_glow::release_preview( )
+{
+	g_preview_overlay.release( );
+	g_preview_blur.release( );
+	g_preview_shape.release( );
 }
 
 bool n_inner_glow::marker_ok( const bool occluded )

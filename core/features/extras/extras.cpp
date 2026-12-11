@@ -5,15 +5,22 @@
 #include <d3d11.h>
 #include <winhttp.h>
 
+#include "../../utils/perf.h"
+
 #pragma comment( lib, "winhttp.lib" )
 
-#define BOTOX_EXTRAS_FOR_EACH( call ) \
-	n_extras_system::call;            \
-	n_extras_media::call;             \
-	n_extras_web::call;               \
-	n_extras_chat::call;              \
-	n_extras_net::call;               \
-	n_extras_clantag::call;
+#define BOTOX_EXTRAS_CALL( ns, call )   \
+	{                                   \
+		PERF_SCOPE( "  " #ns "::" #call ); \
+		ns::call;                       \
+	}
+#define BOTOX_EXTRAS_FOR_EACH( call )                 \
+	BOTOX_EXTRAS_CALL( n_extras_system, call )        \
+	BOTOX_EXTRAS_CALL( n_extras_media, call )         \
+	BOTOX_EXTRAS_CALL( n_extras_web, call )           \
+	BOTOX_EXTRAS_CALL( n_extras_chat, call )          \
+	BOTOX_EXTRAS_CALL( n_extras_net, call )           \
+	BOTOX_EXTRAS_CALL( n_extras_clantag, call )
 
 void f_extras::setup( ) { BOTOX_EXTRAS_FOR_EACH( setup( ) ) }
 void f_extras::shutdown( ) { BOTOX_EXTRAS_FOR_EACH( shutdown( ) ) }

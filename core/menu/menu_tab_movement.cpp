@@ -244,7 +244,9 @@ void n_menu::impl_t::tab_movement( )
 							                    "%.0f deg" );
 							/* bisect a sideways push between a run that lands on the lip and one that misses it */
 							ImGui::Checkbox( "lip refine##ebrefine", &GET_VARIABLE( g_variables.m_mv_edge_bug_lip_refine, bool ) );
-							if ( GET_VARIABLE( g_variables.m_mv_edge_bug_lip_refine, bool ) )
+							/* push off the lip late ( on it ) or hook in then out ( beside it ): leaves the edge faster = wider eb window */
+							ImGui::Checkbox( "lip exit##ebexit", &GET_VARIABLE( g_variables.m_mv_edge_bug_lip_exit, bool ) );
+							if ( GET_VARIABLE( g_variables.m_mv_edge_bug_lip_refine, bool ) || GET_VARIABLE( g_variables.m_mv_edge_bug_lip_exit, bool ) )
 								ImGui::SliderInt( "refine steps##ebrefsteps", &GET_VARIABLE( g_variables.m_mv_edge_bug_refine_steps, int ), 1, 12 );
 							ImGui::Checkbox( "path bend##ebbend", &GET_VARIABLE( g_variables.m_mv_edge_bug_path_bend, bool ) );
 							ImGui::Checkbox( "ebanat shapes##ebshapes", &GET_VARIABLE( g_variables.m_mv_edge_bug_ebanat_shapes, bool ) );

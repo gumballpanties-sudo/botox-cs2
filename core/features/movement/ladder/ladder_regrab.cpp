@@ -36,10 +36,6 @@ namespace MovementInternal
 
 		if (MoveTypeNow() == MOVETYPE_LADDER)
 		{
-			// the ladder edge jump over the top keeps the keys on purpose (its jump is a real one there, keys out = thrown back)
-			if (EdgeJumpCommand == command)
-				return;
-
 			const bool ours = LadderJumpCommand == command;
 			float pressedAt = 0.f;
 			const bool wheel = !ours && ((pCommand->ButtonState.ValueScroll & IN_JUMP) != 0 || GameJumpPress(pCommand, pressedAt));

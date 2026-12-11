@@ -5,6 +5,7 @@
 #include <vector>
 
 struct ID3D11DeviceContext;
+struct ID3D11ShaderResourceView;
 
 namespace n_fx
 {
@@ -32,6 +33,9 @@ namespace n_inner_glow
 	// render thread, screen chain ( g_lock + state guard held ): hook install, composite onto the back buffer, mask clear
 	void run( n_fx::frame_t& frame );
 	void release( );
+	// Menu render thread owns overlay until preview teardown.
+	ID3D11ShaderResourceView* preview_overlay( ID3D11ShaderResourceView* agent, unsigned int side, float split );
+	void release_preview( );
 
 	// draw hook in, mask makeable, class marker not given up on: chams draws the marker mat, else the fresnel core mat ( old look )
 	bool marker_ok( bool occluded );

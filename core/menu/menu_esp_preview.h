@@ -1,6 +1,7 @@
 #pragma once
 #include "menu_internal.h"
 #include "../features/esp/esp.h"
+#include "../features/esp/inner_glow.h"
 
 #include <algorithm>
 #include <cmath>
@@ -124,6 +125,12 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 					list->AddImage( static_cast< ImTextureID >( twin ), img_min, img_max );
 				list->PopClipRect( );
 			}
+		}
+
+		if ( auto* glow = n_inner_glow::preview_overlay( agent, static_cast< unsigned int >( std::lround( agent_side ) ), ( split_x - img_min.x ) / agent_side ) ) {
+			list->PushClipRect( body, body_end, true );
+			list->AddImage( static_cast< ImTextureID >( glow ), img_min, img_max );
+			list->PopClipRect( );
 		}
 
 		// agent turns in game ( live bones follow ); outline turns here. agent without bones = fractions, front only

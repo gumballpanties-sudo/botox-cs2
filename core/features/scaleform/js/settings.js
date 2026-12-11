@@ -160,16 +160,17 @@ var ApplyPlateAlpha = function (alpha) {
 			++painted;
 	};
 	var text = String(alpha);
+	var statusOpacity = StatusPlateAlpha(alpha);
 
 	repaint(contextPanel.FindChildTraverse('DashboardLabel'), 'topleft', {opacity: text});
 
 	var health = contextPanel.FindChildTraverse('HAHealth');
 	if (health && !health.BHasClass('ha-critical')) {
 		var hpSize = (typeof HaBox !== 'undefined' && HaBox && HaBox.hpBgSize) || undefined;
-		repaint(health, 'hpplate', hpSize ? {size: hpSize, opacity: text} : {opacity: text});
+		repaint(health, 'hpplate', hpSize ? {size: hpSize, opacity: statusOpacity} : {opacity: statusOpacity});
 	}
-	repaint(contextPanel.FindChildTraverse('HAArmor'), 'armorplate', {opacity: text});
-	repaint(contextPanel.FindChildTraverse('Ammo'), 'ammoplate', {opacity: text});
+	repaint(contextPanel.FindChildTraverse('HAArmor'), 'armorplate', {opacity: statusOpacity});
+	repaint(contextPanel.FindChildTraverse('Ammo'), 'ammoplate', {opacity: statusOpacity});
 	for (var row of contextPanel.FindChildrenWithClassTraverse('weapon-row-background'))
 		if (row.ArtStamp)
 			repaint(row, 'weaponplate', {size: '100% 100%', opacity: text});

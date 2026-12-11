@@ -11,7 +11,7 @@ if (!HaOwner) {
 var HaBox = {
 	edgeGap: 0,
 	bottomGap: 0,
-	height: 55,
+	height: StatusPlateHeight,
 	hpWidth: 200,
 
 	hpBgSize: '100% 100%',
@@ -38,13 +38,11 @@ var HaBox = {
 	criticalAt: 25,
 	criticalFill: '#ff0000',
 
-	/* moi habarborder.png ( 1px grey frame on ~70% black, 84x15 round a 13px fill ) in css, scaled to our 55px plate */
 	barWidth: 84,
-	barHeight: 14,
-	barY: 27,
-	barTrack: '#000000B3',
-	barBorder: '1px solid #373734AD',
-	barGlow: '-1px -1px 0px 2px #cccccc0A',
+	barHeight: 11,
+	barY: 29,
+	barTrack: '#00000050',
+	barBorder: '1px solid #74787CB3',
 	barOpacity: '0.90',
 	barThreeDigitX: 108,
 	armorBarX: 108,
@@ -104,15 +102,6 @@ var HaTint = function () {
 		return (typeof HudTextColor !== 'undefined' && HudTextColor) ? HudTextColor : HaBox.color;
 	} catch (error) {
 		return HaBox.color;
-	}
-};
-
-var HaPlateOpacity = function () {
-	try {
-		return (typeof PlateAlphaValue !== 'undefined' && PlateAlphaValue !== null)
-			? String(PlateAlphaValue) : '1.0';
-	} catch (error) {
-		return '1.0';
 	}
 };
 
@@ -178,8 +167,8 @@ if (HaOwner) {
 			HaSet(group, 'verticalAlign', 'top');
 			HaSet(group, 'overflow', 'noclip');
 			PaintArt(group, token, bgSize
-				? {size: bgSize, opacity: HaPlateOpacity()}
-				: {size: '100% 100%', opacity: HaPlateOpacity()});
+				? {size: bgSize, opacity: StatusPlateAlpha()}
+				: {size: '100% 100%', opacity: StatusPlateAlpha()});
 
 		var iconFrame = $.CreatePanel('Panel', group, id + 'Icons');
 		iconFrame.hittest = false;
@@ -230,12 +219,8 @@ if (HaOwner) {
 		HaSet(bar, 'y', HaBox.barY + 'px');
 		HaSet(bar, 'horizontalAlign', 'left');
 		HaSet(bar, 'verticalAlign', 'top');
-		HaSet(bar, 'border', HaBox.barBorder);
-		HaSet(bar, 'borderRadius', '0px');
 		HaSet(bar, 'backgroundColor', HaBox.barTrack);
-		HaSet(bar, 'boxShadow', HaBox.barGlow);
-		HaSet(bar, 'padding', '1px');
-		HaSet(bar, 'overflow', 'noclip');
+		HaSet(bar, 'border', HaBox.barBorder);
 
 		var fill = $.CreatePanel('Panel', bar, id + 'Fill');
 		fill.hittest = false;
@@ -315,7 +300,7 @@ var HaShow = function (parts, value, max, critical) {
 			parts.group.SetHasClass('ha-critical', lit);
 			PaintArt(parts.group, lit ? 'hpredplate' : parts.token, {
 				size: parts.bgSize,
-				opacity: HaPlateOpacity(),
+				opacity: StatusPlateAlpha(),
 			});
 		}
 	}

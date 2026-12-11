@@ -1,12 +1,14 @@
 #define NOMINMAX
 #include "aimbot.h"
 #include "grenade_aim.h"
+#include "nospread_solve.h"
 #include "../../cache/cache.h"
 #include "../../config/variables.h"
 #include "../../menu/menu.h"
 #include "../../menu/menu_deps.h"
 #include "../esp/esp.h"
 #include "../prediction/prediction.h"
+#include "../view/view.h"
 #include "../../../ext/imgui/imgui.h"
 #include "../../../valve/classes/classes.h"
 #include "../../../valve/functions/bone_system.h"
@@ -19,10 +21,14 @@
 
 #include <Windows.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <optional>
+#include <string>
 
 namespace
 {
@@ -128,6 +134,22 @@ namespace
 		}
 	}
 
+	// first thing a bullet along ang hits ( spread ignored ), null on miss / fault
+	decltype( CGameTrace{ }.Entity ) trace_shot( C_CSPlayerPawn* local_pawn, const Vector3D& start, const Vector3D& ang )
+	{
+		Vector3D fwd{ };
+		angle_vectors( normalize_angles( ang ), fwd );
+		CRay ray{ };
+		CTraceFilter filter{ local_pawn, MASK_SHOT, 3, 15 };
+		CGameTrace trace{ };
+		__try {
+			if ( TraceManager::TraceShape( start, start + fwd * 8192.f, &ray, &filter, &trace ) )
+				return trace.Entity;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+		}
+		return nullptr;
+	}
+
 	bool is_sniper( const std::uint16_t def_idx )
 	{
 		return def_idx == 9 || def_idx == 11 || def_idx == 38 || def_idx == 40; // awp, g3sg1, scar20, ssg08
@@ -182,12 +204,34 @@ namespace
 
 	std::atomic< float > g_draw_fov{ 0.f }; // createmove -> render thread
 
+	template< typename F >
+	bool seh_punch( F fn, void* svc, Vector3D& out )
+	{
+		__try {
+			fn( svc, &out, false );
+			return true;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+
 	Vector3D get_aim_punch( C_CSPlayerPawn* pawn )
 	{
 		if ( !pawn )
 			return { };
 
 		if ( void* svc = read_schema< void* >( pawn, "C_CSPlayerPawn", "m_pAimPunchServices" ) ) {
+			// Mori: native eval adds decay + interp, base angles alone go stale between taps; flag true doubles, raw kept for rcs scale
+			using fn_punch_t     = Vector3D*( __fastcall* )( void*, Vector3D*, bool );
+			static auto fn_punch = reinterpret_cast< fn_punch_t >(
+				Utils::Memory::SignatureScan( "client.dll", "48 8B C4 48 89 58 10 48 89 68 18 48 89 70 20 57 48 83 EC 70 48 8B EA 41 0F B6 F0 48 8D 50 08" ) );
+			static const bool layout_ok = SchemaManager::GetOffset( "CCSPlayer_AimPunchServices", "m_predictableBaseTick" ) == 0x48 &&
+			                              SchemaManager::GetOffset( "CCSPlayer_AimPunchServices", "m_predictableBaseAngle" ) == 0x50 &&
+			                              SchemaManager::GetOffset( "CCSPlayer_AimPunchServices", "m_unpredictableBaseAngle" ) == 0xa4;
+			Vector3D v{ };
+			if ( fn_punch && layout_ok && seh_punch( fn_punch, svc, v ) && std::isfinite( v.x ) && std::isfinite( v.y ) && std::abs( v.x ) < 90.f &&
+			     std::abs( v.y ) < 90.f )
+				return Vector3D( v.x, v.y, 0.f );
 			const Vector3D pred   = read_schema< Vector3D >( svc, "CCSPlayer_AimPunchServices", "m_predictableBaseAngle" );
 			const Vector3D unpred = read_schema< Vector3D >( svc, "CCSPlayer_AimPunchServices", "m_unpredictableBaseAngle" );
 			return pred + unpred;
@@ -195,71 +239,310 @@ namespace
 		return read_schema< Vector3D >( pawn, "C_CSPlayerPawn", "m_aimPunchAngle" );
 	}
 
-	bool seh_read_spread( void* weapon, float( __fastcall* fn_spread )( void* ), float( __fastcall* fn_inacc )( void*, float*, float* ),
-	                      float& out_spread, float& out_inacc )
+	/* ---- nospread: Mori CAim nospread.cpp 1:1 ( native seed + single bullet spread, inverse written into the firing history entry ) ---- */
+
+	// Mori RandomScope: calc spread uses tier0's shared uniform stream, borrow it under the game's own mutex and put every byte back
+	class random_scope_t {
+		using acquire_t = void ( * )( void*, unsigned );
+		using wake_t    = void( WINAPI* )( void* );
+		struct adapter_t {
+			std::byte* stream = nullptr;
+			acquire_t acquire = nullptr;
+			wake_t wake       = nullptr;
+			adapter_t( )
+			{
+				const HMODULE module = GetModuleHandleW( L"tier0.dll" );
+				auto* random         = reinterpret_cast< const unsigned char* >( GetProcAddress( module, "RandomFloat" ) );
+				auto* seed           = reinterpret_cast< const unsigned char* >( GetProcAddress( module, "RandomSeed" ) );
+				acquire              = reinterpret_cast< acquire_t >( GetProcAddress( module, "?AcquireLock@CAtomicMutex@@AEAAXI@Z" ) );
+				wake                 = reinterpret_cast< wake_t >( GetProcAddress( GetModuleHandleW( L"kernelbase.dll" ), "WakeByAddressSingle" ) );
+				const unsigned char prefix[] = { 0x48, 0x83, 0xec, 0x58, 0x0f, 0x29, 0x74, 0x24, 0x40 };
+				if ( !random || !seed || !acquire || !wake || std::memcmp( random, prefix, sizeof( prefix ) ) || std::memcmp( random + 0x6e, "\x48\x8d\x0d", 3 ) ||
+				     std::memcmp( seed + 0x74, "\x89\x05", 2 ) )
+					return;
+				std::int32_t offset = 0, seed_offset = 0;
+				std::memcpy( &offset, random + 0x71, 4 );
+				std::memcpy( &seed_offset, seed + 0x76, 4 );
+				auto* candidate = const_cast< unsigned char* >( random + 0x75 + offset );
+				if ( candidate != seed + 0x7a + seed_offset )
+					return;
+				MEMORY_BASIC_INFORMATION memory{ };
+				if ( !VirtualQuery( candidate, &memory, sizeof( memory ) ) || memory.State != MEM_COMMIT || ( memory.Protect & ( PAGE_GUARD | PAGE_NOACCESS ) ) ||
+				     ( memory.Protect & 0xff ) != PAGE_READWRITE || candidate + 0x94 > static_cast< unsigned char* >( memory.BaseAddress ) + memory.RegionSize )
+					return;
+				stream = reinterpret_cast< std::byte* >( candidate );
+			}
+		};
+		static adapter_t& adapter( )
+		{
+			static adapter_t value;
+			return value;
+		}
+		std::byte* stream = nullptr;
+		std::array< std::byte, 0x88 > backup{ };
+
+	public:
+		random_scope_t( )
+		{
+			auto& a = adapter( );
+			if ( !a.stream )
+				return;
+			stream               = a.stream;
+			auto* mutex          = stream + 0x88;
+			const unsigned thread = GetCurrentThreadId( );
+			auto& owner          = *reinterpret_cast< volatile unsigned* >( mutex + 8 );
+			auto& depth          = *reinterpret_cast< unsigned short* >( mutex + 4 );
+			if ( owner == thread )
+				++depth;
+			else
+				a.acquire( mutex, thread );
+			std::memcpy( backup.data( ), stream, backup.size( ) );
+		}
+		~random_scope_t( )
+		{
+			if ( !stream )
+				return;
+			std::memcpy( stream, backup.data( ), backup.size( ) );
+			auto* mutex = stream + 0x88;
+			auto& depth = *reinterpret_cast< unsigned short* >( mutex + 4 );
+			if ( --depth )
+				return;
+			*reinterpret_cast< volatile unsigned* >( mutex + 8 ) = 0;
+			if ( InterlockedExchangeAdd( reinterpret_cast< volatile LONG* >( mutex ), -3 ) != 3 )
+				adapter( ).wake( mutex );
+		}
+		explicit operator bool( ) const { return stream != nullptr; }
+		random_scope_t( const random_scope_t& )            = delete;
+		random_scope_t& operator=( const random_scope_t& ) = delete;
+	};
+
+	using ns_seed_t  = std::uint32_t ( * )( void*, const Vector3D*, int );
+	using ns_inacc_t = float ( * )( void*, float*, float* );
+	using ns_calc_t  = void ( * )( std::int16_t, int, int, std::uint32_t, float, float, float, float*, float* );
+
+	struct ns_fns_t {
+		ns_seed_t seed   = nullptr;
+		ns_inacc_t inacc = nullptr;
+		ns_calc_t calc   = nullptr;
+		ns_fns_t( )
+		{
+			const auto s = Utils::Memory::SignatureScan( "client.dll", "48 89 5C 24 08 57 48 81 EC F0 00 00 00 F3 0F 10 0A 48 8D 8C 24 10 01 00 00 41 8B D8 48 8B FA" );
+			const auto i = Utils::Memory::SignatureScan( "client.dll", "48 89 5C 24 ? 55 56 57 48 81 EC ? ? ? ? 44 0F 29 84 24" );
+			const auto c = Utils::Memory::SignatureScan( "client.dll", "48 8B C4 48 89 58 18 48 89 68 20 89 50 10 56 57 41 54 41 56 41 57 48 81 EC E0 00 00 00" );
+			if ( s && i && c ) {
+				seed  = reinterpret_cast< ns_seed_t >( s );
+				inacc = reinterpret_cast< ns_inacc_t >( i );
+				calc  = reinterpret_cast< ns_calc_t >( c );
+			}
+			MESSAGE_INFO( "[nospread] seed %p inaccuracy %p calc spread %p, rng scope %s", reinterpret_cast< void* >( s ), reinterpret_cast< void* >( i ),
+			              reinterpret_cast< void* >( c ), random_scope_t( ) ? "ready" : "unavailable" );
+		}
+	};
+	const ns_fns_t& ns_fns( )
+	{
+		static const ns_fns_t value;
+		return value;
+	}
+
+	bool seh_ns_seed( ns_seed_t fn, const Vector3D& ang, int tick, std::uint32_t& out )
 	{
 		__try {
-			out_spread = fn_spread( weapon );
-			float dx = 0.f, dy = 0.f;
-			out_inacc = fn_inacc( weapon, &dx, &dy );
+			out = fn( nullptr, &ang, tick );
+			return true;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+	bool seh_ns_calc( ns_calc_t fn, std::int16_t def, int mode, std::uint32_t seed, float inacc, float spread, float recoil, float* x, float* y )
+	{
+		__try {
+			fn( def, 1, mode, seed, inacc, spread, recoil, x, y );
+			return true;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+	bool seh_ns_inacc( ns_inacc_t fn, void* weapon, float& out )
+	{
+		__try {
+			out = fn( weapon, nullptr, nullptr );
 			return true;
 		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
 			return false;
 		}
 	}
 
-	// CS2 spread compensation using client.dll GetSpread/GetInaccuracy + tier0 RandomSeed/RandomFloat
-	Vector3D apply_nospread( C_CSWeapon* weapon, const int seed, const Vector3D& aim_angle )
+	CSGOInputHistoryEntryPB* history_entry( CUserCmd* cmd, const int index )
 	{
-		if ( !weapon )
-			return aim_angle;
+		auto& hist = cmd->CSGOUserCmd.InputHistoryEntry;
+		return hist.pRep && index >= 0 && index < hist.nCurrentSize ? hist.pRep->tElements[ index ] : nullptr;
+	}
 
-		using fn_spread_t     = float( __fastcall* )( void* );
-		using fn_inaccuracy_t = float( __fastcall* )( void*, float*, float* );
-		static auto fn_spread = reinterpret_cast< fn_spread_t >(
-			Utils::Memory::SignatureScan( "client.dll", "48 63 91 00 1A 00 00 48 8B 81 88 03 00 00 85 D2 78 10 48 83 FA 02 73 0A F3 0F 10 84 90 50 07 00" ) );
-		static auto fn_inaccuracy = reinterpret_cast< fn_inaccuracy_t >(
-			Utils::Memory::SignatureScan( "client.dll", "48 89 5C 24 10 55 56 57 48 81 EC B0 00 00 00 44" ) );
+	// Mori firing_sample: held auto fire has no fresh press index, anchor the newest sample
+	int firing_sample( CUserCmd* cmd, const bool automatic )
+	{
+		const int last    = cmd->CSGOUserCmd.InputHistoryEntry.pRep ? cmd->CSGOUserCmd.InputHistoryEntry.nCurrentSize - 1 : -1;
+		const int start   = cmd->CSGOUserCmd.Attack1StartHistoryIndex;
+		const bool pressed = ( cmd->ButtonState.ValueChanged & IN_ATTACK ) != 0;
+		return !automatic && pressed && start >= 0 && start <= last ? start : last;
+	}
 
-		using fn_rand_seed_t  = void( __fastcall* )( int );
-		using fn_rand_float_t = float( __fastcall* )( float, float );
-		static const HMODULE tier0     = GetModuleHandleA( "tier0.dll" );
-		static auto fn_rand_seed       = tier0 ? reinterpret_cast< fn_rand_seed_t >( GetProcAddress( tier0, "RandomSeed" ) ) : nullptr;
-		static auto fn_rand_float      = tier0 ? reinterpret_cast< fn_rand_float_t >( GetProcAddress( tier0, "RandomFloat" ) ) : nullptr;
+	enum class ns_fail_t { bindings, weapon, history, time, ready, accuracy, rng, solution, angle, seed, count };
+	unsigned g_ns_fails[ static_cast< int >( ns_fail_t::count ) ]{ };
+	unsigned g_ns_corrected = 0;
 
-		if ( !fn_spread || !fn_inaccuracy || !fn_rand_seed || !fn_rand_float )
-			return aim_angle;
+	struct ns_fix_t {
+		int index = -1;
+		n_nospread::Shot shot{ };
+		int tick           = 0;
+		std::uint32_t seed = 0;
+	};
 
-		float spread     = 0.f;
-		float inaccuracy = 0.f;
-		if ( !seh_read_spread( weapon, fn_spread, fn_inaccuracy, spread, inaccuracy ) )
-			return aim_angle;
+	std::optional< ns_fix_t > ns_reject( const ns_fail_t reason, const int tick, const float fraction )
+	{
+		if ( ++g_ns_fails[ static_cast< int >( reason ) ] <= 2 )
+			MESSAGE_INFO( "[nospread] correction rejected: reason=%d sample_tick=%d fraction=%.6f", static_cast< int >( reason ), tick, fraction );
+		return std::nullopt;
+	}
 
-		const float total = spread + inaccuracy;
-		if ( total <= 1e-5f || total > 0.5f )
-			return aim_angle;
+	float convar_float( const char* name, const float fallback )
+	{
+		const std::string s = n_view::convar_string( name );
+		char* end           = nullptr;
+		const float v       = std::strtof( s.c_str( ), &end );
+		return end != s.c_str( ) && std::isfinite( v ) ? v : fallback;
+	}
 
-		fn_rand_seed( seed + 1 );
-		const float r1 = fn_rand_float( 0.f, 1.f );
-		const float r2 = fn_rand_float( 0.f, 2.f * k_pi );
-		const float r3 = fn_rand_float( 0.f, 1.f );
-		const float r4 = fn_rand_float( 0.f, 2.f * k_pi );
+	// view = sent angle ( pitch, yaw ), punch = raw GetAngle value; automatic = our autoshoot press
+	std::optional< ns_fix_t > ns_prepare( CUserCmd* cmd, C_CSWeapon* weapon, const std::uint16_t definition, const Vector3D& view, const Vector3D& raw_punch,
+	                                      const bool automatic )
+	{
+		const auto& fns = ns_fns( );
+		if ( !fns.seed || !fns.inacc || !fns.calc || !weapon || !std::isfinite( view.x ) || !std::isfinite( view.y ) )
+			return ns_reject( ns_fail_t::bindings, 0, 0.f );
 
-		const float sx = std::cos( r2 ) * ( r1 * inaccuracy ) + std::cos( r4 ) * ( r3 * spread );
-		const float sy = std::sin( r2 ) * ( r1 * inaccuracy ) + std::sin( r4 ) * ( r3 * spread );
+		// shotgun pellets can't share one inverse, r8 alt fire isn't the basic distribution
+		const std::uint32_t subclass = SchemaManager::GetOffset( "C_BaseEntity", "m_nSubclassID" );
+		void* data                   = subclass ? *reinterpret_cast< void** >( reinterpret_cast< std::uintptr_t >( weapon ) + subclass + 8 ) : nullptr;
+		const std::uint32_t spread_off = SchemaManager::GetOffset( "CCSWeaponBaseVData", "m_flSpread" );
+		const int bullets              = read_schema< int >( data, "CCSWeaponBaseVData", "m_nNumBullets", 0 );
+		const int mode                 = read_schema< int >( weapon, "C_CSWeaponBase", "m_weaponMode", -1 );
+		const float recoil             = read_schema< float >( weapon, "C_CSWeaponBase", "m_flRecoilIndex", NAN );
+		if ( !data || !spread_off || bullets != 1 || definition == 64 || mode < 0 || mode > 1 || !std::isfinite( recoil ) )
+			return ns_reject( ns_fail_t::weapon, 0, 0.f );
 
-		Vector3D fwd{ }, right{ }, up{ };
-		const float sp = std::sin( aim_angle.x * k_rad ), cp = std::cos( aim_angle.x * k_rad );
-		const float sy_a = std::sin( aim_angle.y * k_rad ), cy_a = std::cos( aim_angle.y * k_rad );
-		fwd   = Vector3D( cp * cy_a, cp * sy_a, -sp );
-		right = Vector3D( -sy_a, cy_a, 0.f );
-		up    = Vector3D( sp * cy_a, sp * sy_a, cp );
+		const int index = firing_sample( cmd, automatic );
+		auto* entry     = history_entry( cmd, index );
+		if ( !entry )
+			return ns_reject( ns_fail_t::history, 0, 0.f );
+		const int tick       = entry->PlayerTickCount;
+		const float fraction = entry->PlayerTickFraction;
+		if ( !entry->ViewAngles || !( entry->HasBits & INPUT_HISTORY_BITS_VIEWANGLES ) || !( entry->HasBits & INPUT_HISTORY_BITS_PLAYER_TICK_COUNT ) || tick <= 0 ||
+		     !std::isfinite( fraction ) || fraction < 0.f || fraction >= 1.f )
+			return ns_reject( ns_fail_t::time, tick, fraction );
+		// Mori manual_ready: the sample must be at / past the next attack time ( our press is gated before this )
+		if ( !automatic && ( weapon->GetClip( ) <= 0 || tick < weapon->GetNextPrimaryAttackTick( ) ) )
+			return ns_reject( ns_fail_t::ready, tick, fraction );
 
-		const Vector3D dir = fwd + right * sx + up * sy;
-		Vector3D out       = aim_angle;
-		out.x              = -std::atan2( dir.z, std::sqrt( dir.x * dir.x + dir.y * dir.y ) ) * k_deg;
-		out.y              = std::atan2( dir.y, dir.x ) * k_deg;
-		return normalize_angles( out );
+		// GetInaccuracy updates the accuracy block ( overlays.cpp ): keep it as it was
+		const std::uint32_t begin = SchemaManager::GetOffset( "C_CSWeaponBase", "m_flTurningInaccuracyDelta" );
+		const std::uint32_t end   = SchemaManager::GetOffset( "C_CSWeaponBase", "m_flRecoilIndex" );
+		if ( !begin || end < begin || end - begin + 4 > 0x100 )
+			return ns_reject( ns_fail_t::accuracy, tick, fraction );
+		std::uint8_t block_backup[ 0x100 ]{ };
+		auto* const block = reinterpret_cast< std::uint8_t* >( weapon ) + begin;
+		std::memcpy( block_backup, block, end - begin + 4 );
+		float inaccuracy = NAN;
+		const bool inacc_ok = seh_ns_inacc( fns.inacc, weapon, inaccuracy );
+		std::memcpy( block, block_backup, end - begin + 4 );
+
+		float spread = *reinterpret_cast< const float* >( reinterpret_cast< std::uintptr_t >( data ) + spread_off + 4 * mode );
+		const std::string ns_cvar = n_view::convar_string( "weapon_accuracy_nospread" );
+		if ( ns_cvar == "1" || ns_cvar == "true" )
+			spread = 0.f;
+		if ( !inacc_ok || !std::isfinite( inaccuracy ) || inaccuracy < 0.f || inaccuracy > 1.f || !std::isfinite( spread ) || spread < 0.f || spread > 1.f )
+			return ns_reject( ns_fail_t::accuracy, tick, fraction );
+
+		const float scale  = std::clamp( convar_float( "weapon_recoil_scale", 2.f ), 0.f, 10.f );
+		const Vector3D punch( raw_punch.x * scale, raw_punch.y * scale, 0.f );
+
+		random_scope_t random_scope;
+		if ( !random_scope )
+			return ns_reject( ns_fail_t::rng, tick, fraction );
+
+		using n_nospread::Shot;
+		using n_nospread::wrap;
+		bool faulted     = false;
+		ns_fail_t failure = ns_fail_t::solution;
+		Shot command_angle{ };
+		std::uint32_t accepted_seed = 0;
+		const auto solution = n_nospread::solve(
+			{ view.x + punch.x, wrap( view.y + punch.y ) }, inaccuracy + spread,
+			[ & ]( const Shot& shot ) {
+				std::uint32_t out = 0;
+				if ( !seh_ns_seed( fns.seed, Vector3D( shot.pitch, shot.yaw, shot.roll ), tick, out ) )
+					faulted = true;
+				return out;
+			},
+			[ & ]( std::uint32_t random ) {
+				std::array< float, 2 > offset{ NAN, NAN };
+				if ( !seh_ns_calc( fns.calc, static_cast< std::int16_t >( definition ), mode, random + 1, inaccuracy, spread, recoil, &offset[ 0 ], &offset[ 1 ] ) )
+					faulted = true;
+				return offset;
+			},
+			[ & ]( const Shot& candidate, std::uint32_t random ) {
+				if ( faulted )
+					return false;
+				const Shot transmitted{ candidate.pitch - punch.x, wrap( candidate.yaw - punch.y ), candidate.roll };
+				if ( !n_nospread::valid( transmitted ) ) {
+					failure = ns_fail_t::angle;
+					return false;
+				}
+				// subtracting and re-adding punch can cross a native seed bin in float precision
+				std::uint32_t server = 0;
+				if ( !seh_ns_seed( fns.seed, Vector3D( transmitted.pitch + punch.x, transmitted.yaw + punch.y, transmitted.roll ), tick, server ) || server != random ) {
+					failure = ns_fail_t::seed;
+					return false;
+				}
+				command_angle = transmitted;
+				accepted_seed = random;
+				return true;
+			} );
+		if ( faulted )
+			return ns_reject( ns_fail_t::bindings, tick, fraction );
+		if ( !solution )
+			return ns_reject( failure, tick, fraction );
+
+		if ( ++g_ns_corrected <= 32 )
+			MESSAGE_INFO( "[nospread] corrected history=%d tick=%d seed=%u accuracy=%.6f spread=%.6f angle=(%.5f,%.5f,%.5f) intended=(%.5f,%.5f) auto=%d", index, tick,
+			              accepted_seed, inaccuracy, spread, command_angle.pitch, command_angle.yaw, command_angle.roll, view.x + punch.x, wrap( view.y + punch.y ),
+			              automatic );
+		return ns_fix_t{ index, command_angle, tick, accepted_seed };
+	}
+
+	// only the firing sample gets the inverse + roll; camera and base angle keep zero roll
+	bool ns_commit( CUserCmd* cmd, const ns_fix_t& fix )
+	{
+		auto* entry = history_entry( cmd, fix.index );
+		if ( !entry || !entry->ViewAngles || !n_nospread::valid( fix.shot ) )
+			return false;
+		entry->ViewAngles->Angle = Vector3D( fix.shot.pitch, fix.shot.yaw, fix.shot.roll );
+		*reinterpret_cast< std::uint32_t* >( reinterpret_cast< std::uint8_t* >( entry->ViewAngles ) + 0x10 ) |= 7u; // x / y / z has bits, roll must serialize
+		entry->SetBits( INPUT_HISTORY_BITS_VIEWANGLES );
+		cmd->CSGOUserCmd.Attack1StartHistoryIndex = fix.index;
+		cmd->CSGOUserCmd.SetBits( CSGOUSERCMD_BITS_ATTACK1_START_HISTORY_INDEX );
+		return true;
+	}
+
+	// aim tracking, cleared when the aim key / weapon stops aiming
+	int g_aim_target  = -1;
+	int g_aim_pending = -1;
+	std::chrono::steady_clock::time_point g_aim_pending_since{ }, g_aim_last_step{ };
+
+	void reset_aim_tracking( )
+	{
+		g_aim_target = g_aim_pending = -1;
+		g_aim_last_step              = { };
 	}
 
 	std::chrono::steady_clock::time_point g_trigger_first_hit{ };
@@ -276,29 +559,13 @@ namespace
 		if ( !view )
 			return;
 
-		const Vector3D punch = get_aim_punch( local_pawn );
-		Vector3D fwd{ };
-		angle_vectors( normalize_angles( *view + punch * 2.f ), fwd );
-
-		const Vector3D start = Prediction::ShootPosition( cmd );
-		const Vector3D end   = start + fwd * 8192.f;
-
-		CRay ray{ };
-		CTraceFilter filter{ local_pawn, MASK_SHOT, 3, 15 };
-		CGameTrace trace{ };
-		bool hit = false;
-		__try {
-			hit = TraceManager::TraceShape( start, end, &ray, &filter, &trace ) && trace.Entity && trace.Entity->IsEntityPlayer( );
-		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
-			hit = false;
-		}
-
-		if ( !hit ) {
+		const auto hit_ent = trace_shot( local_pawn, Prediction::ShootPosition( cmd ), *view + get_aim_punch( local_pawn ) * 2.f );
+		if ( !hit_ent || !hit_ent->IsEntityPlayer( ) ) {
 			g_trigger_holding = false;
 			return;
 		}
 
-		auto* target = reinterpret_cast< C_CSPlayerPawn* >( trace.Entity );
+		auto* target = reinterpret_cast< C_CSPlayerPawn* >( hit_ent );
 		if ( target == local_pawn || target->GetHealth( ) <= 0 ) {
 			g_trigger_holding = false;
 			return;
@@ -352,38 +619,22 @@ void f_aimbot::on_render( ImDrawList* list )
 	list->AddCircle( ImVec2( sw * 0.5f, sh * 0.5f ), radius, GET_VARIABLE( g_variables.m_aimbot_fov_color, c_color ).get_u32( ), 64, 1.f );
 }
 
-void f_aimbot::on_create_move( CUserCmd* cmd )
+// aim step, true = autoshoot wants the press ( on_create_move presses it, after nospread had its say )
+static bool run_aim( CUserCmd* cmd, C_CSPlayerPawn* local_pawn, CCSPlayerController* local_ctrl, const std::uint16_t weapon_def )
 {
-	if ( g_ctx.m_unloading || !cmd || !cmd->Base( ) )
-		return;
-
-	C_CSPlayerPawn* local_pawn      = Globals::LocalPlayerPawn;
-	CCSPlayerController* local_ctrl = Globals::LocalPlayerController;
-	if ( !local_pawn || !local_ctrl || !local_pawn->IsEntityAlive( ) )
-		return;
-
-	n_grenade_aim::latch( cmd );
-	run_triggerbot( local_pawn, local_ctrl, cmd );
-
-	if ( !GET_VARIABLE( g_variables.m_aimbot_enable, bool ) )
-		return;
-
-	std::uint16_t weapon_def = 0;
-	if ( Globals::ActiveWeapon )
-		weapon_def = reinterpret_cast< C_BaseEntity* >( Globals::ActiveWeapon )->GetAttributeManager( ).GetEconItemView( ).GetDefinitionIndex( );
 	const aim_settings_t settings = weapon_settings( weapon_def );
 	g_draw_fov.store( Globals::ActiveWeapon && is_non_gun( weapon_def ) ? 0.f : settings.fov );
 
-	if ( !key_active( GET_VARIABLE( g_variables.m_aimbot_key, key_bind_t ) ) )
-		return;
-	if ( Globals::ActiveWeapon && is_non_gun( weapon_def ) )
-		return;
+	if ( !key_active( GET_VARIABLE( g_variables.m_aimbot_key, key_bind_t ) ) || ( Globals::ActiveWeapon && is_non_gun( weapon_def ) ) ) {
+		reset_aim_tracking( );
+		return false;
+	}
 
 	Vector3D* base_view = cmd->GetViewAngles( );
 	Vector3D* cam_view  = Interfaces::pCSGOInput ? Interfaces::pCSGOInput->GetViewAngles( ) : nullptr;
 	Vector3D* active_view = ( !GET_VARIABLE( g_variables.m_aimbot_silent, bool ) && cam_view ) ? cam_view : base_view;
 	if ( !active_view )
-		return;
+		return false;
 
 	const Vector3D local_eye = Prediction::ShootPosition( cmd );
 	const Vector3D punch     = get_aim_punch( local_pawn );
@@ -403,9 +654,16 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 	static constexpr const char* k_bone_names[] = { "head_0", "neck_0", "spine_3", "spine_1" };
 	static constexpr int k_hitgroups[]          = { 1, 8, 2, 3 }; // head, neck, chest, stomach
 
-	float best_fov      = max_fov;
-	Vector3D best_angle = { };
-	bool found          = false;
+	// Mori target switch: keep the tracked pawn while another waits out the delay
+	struct cand_t {
+		float fov            = FLT_MAX;
+		Vector3D ang         = { };
+		C_CSPlayerPawn* pawn = nullptr;
+		int id               = -1;
+		bool vis             = false;
+	};
+	int& s_target = g_aim_target;
+	cand_t best{ }, tracked{ };
 
 	const auto entities = Cache::GetEntitiesFromCache( );
 	for ( const auto& entry : entities ) {
@@ -429,6 +687,7 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 
 		Vector3D centers[ 4 ]{ };
 		const std::uint32_t have = n_esp::hitbox_centers( pawn, k_bone_names, 4, centers );
+		const int id             = ctrl->GetPawnHandle( ).GetEntryIndex( );
 
 		auto try_bone = [ & ]( const int slot ) {
 			Vector3D pos{ };
@@ -436,21 +695,28 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 				pos = centers[ slot ];
 			else if ( !safe_bone_pos( pawn, k_bones[ slot ], pos ) )
 				return;
+			const Vector3D ang = normalize_angles( Math::CalculateAngle( local_eye, pos ) );
+			const float fov    = angle_fov( cur_aim, ang );
+			// Mori: tracked pawn also stays in when only recoil pushed its compensated angle out
+			const bool retain = id == s_target && angle_fov( *active_view, ang ) <= max_fov;
+			if ( fov > max_fov && !retain )
+				return;
+			if ( fov >= best.fov && ( id != s_target || fov >= tracked.fov ) )
+				return;
 			// botox csgo passes_gate: seen, else autowall + min damage through the wall ( autowall alone also gates )
-			if ( ( vis_check || autowall ) && !is_visible( local_pawn, pawn, local_eye, pos ) ) {
+			const bool vis = is_visible( local_pawn, pawn, local_eye, pos );
+			if ( ( vis_check || autowall ) && !vis ) {
 				if ( !autowall )
 					return;
-				const float dmg = n_esp::wall_damage( local_pawn, local_eye, pos, ctrl->GetPawnHandle( ).GetEntryIndex( ), k_hitgroups[ slot ] );
+				const float dmg = n_esp::wall_damage( local_pawn, local_eye, pos, id, k_hitgroups[ slot ] );
 				if ( dmg <= 0.f || dmg < static_cast< float >( min_damage ) )
 					return;
 			}
-			const Vector3D ang = normalize_angles( Math::CalculateAngle( local_eye, pos ) );
-			const float fov    = angle_fov( cur_aim, ang );
-			if ( fov < best_fov ) {
-				best_fov   = fov;
-				best_angle = ang;
-				found      = true;
-			}
+			const cand_t c{ fov, ang, pawn, id, vis };
+			if ( fov < best.fov )
+				best = c;
+			if ( id == s_target && fov < tracked.fov )
+				tracked = c;
 		};
 
 		for ( int s = 0; s < 4; ++s )
@@ -458,8 +724,27 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 				try_bone( s );
 	}
 
+	const auto now = std::chrono::steady_clock::now( );
+	const cand_t* sel = best.pawn ? &best : nullptr;
+	if ( best.pawn && s_target >= 0 && best.id != s_target ) {
+		if ( g_aim_pending != best.id ) {
+			g_aim_pending       = best.id;
+			g_aim_pending_since = now;
+		}
+		const float delay = GET_VARIABLE( g_variables.m_aimbot_no_switch, bool ) ? GET_VARIABLE( g_variables.m_aimbot_switch_delay, float ) : 0.f;
+		if ( std::chrono::duration< float >( now - g_aim_pending_since ).count( ) < delay )
+			sel = tracked.pawn ? &tracked : nullptr; // old target dead / gone: hold still until the delay ends
+	} else
+		g_aim_pending = -1;
+	if ( sel )
+		s_target = sel->id;
+	else if ( !best.pawn )
+		reset_aim_tracking( );
+	const bool found = sel != nullptr;
+
 	static Vector3D s_old_punch{ };
 	if ( !found ) {
+		g_aim_last_step = { };
 		if ( rcs_scale > 0.f && cmd->IsHeld( IN_ATTACK ) && local_pawn->GetShotsFired( ) > 1 ) {
 			const Vector3D delta = ( punch - s_old_punch ) * rcs_scale;
 			Vector3D rcs_ang     = normalize_angles( *active_view - delta );
@@ -469,28 +754,29 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 				*base_view = rcs_ang;
 		}
 		s_old_punch = punch;
-		return;
+		return false;
 	}
 	s_old_punch = punch;
 
 	if ( GET_VARIABLE( g_variables.m_aimbot_autoscope, bool ) && is_sniper( weapon_def ) &&
 	     !read_schema< bool >( local_pawn, "C_CSPlayerPawn", "m_bIsScoped", false ) ) {
 		cmd->SetButton( IN_SECOND_ATTACK, true );
-		return;
+		return false;
 	}
 
-	Vector3D target = normalize_angles( best_angle - punch * rcs_scale );
-	if ( GET_VARIABLE( g_variables.m_aimbot_nospread, bool ) )
-		target = apply_nospread( Globals::ActiveWeapon, cmd->Base( )->RandomSeed, target );
+	const Vector3D target = normalize_angles( sel->ang - punch * rcs_scale );
 
 	const bool silent  = GET_VARIABLE( g_variables.m_aimbot_silent, bool );
 	const float smooth = silent ? 1.f : ( std::max )( settings.smooth, 1.f );
 	Vector3D final_ang = *active_view;
 	if ( smooth > 1.f ) {
-		const float dp = target.x - active_view->x;
-		const float dy = normalize_yaw( target.y - active_view->y );
-		final_ang.x += dp / smooth;
-		final_ang.y += dy / smooth;
+		// time based ( Mori ): 1/smooth per 64 Hz tick, so 2-5 CreateMove passes / fps no longer speed it up
+		float dt = g_aim_last_step.time_since_epoch( ).count( ) ? std::chrono::duration< float >( now - g_aim_last_step ).count( ) : 1.f / 64.f;
+		dt              = std::clamp( dt, 0.f, 0.1f );
+		g_aim_last_step = now;
+		const float alpha = 1.f - std::pow( 1.f - 1.f / smooth, dt * 64.f );
+		final_ang.x += ( target.x - active_view->x ) * alpha;
+		final_ang.y += normalize_yaw( target.y - active_view->y ) * alpha;
 		final_ang = normalize_angles( final_ang );
 	} else {
 		final_ang = target;
@@ -511,12 +797,48 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 		}
 	}
 
-	if ( GET_VARIABLE( g_variables.m_aimbot_autoshoot, bool ) && Globals::ActiveWeapon ) {
-		if ( Globals::ActiveWeapon->GetClip( ) > 0 &&
-		     Globals::ActiveWeapon->GetNextPrimaryAttackTick( ) <= static_cast< int >( local_ctrl->GetTickBase( ) ) ) {
-			cmd->SetButton( IN_ATTACK, true );
-			cmd->AddSubtickButton( IN_ATTACK, true, 0.f );
-		}
+	if ( !GET_VARIABLE( g_variables.m_aimbot_autoshoot, bool ) || !Globals::ActiveWeapon )
+		return false;
+	// shoot only once the bullet lands ( was: fired on the first smoothed step = miss, then snap ); wall targets = angle reached
+	const bool on_target = angle_fov( final_ang, target ) < 0.25f ||
+	                       ( sel->vis && reinterpret_cast< void* >( trace_shot( local_pawn, local_eye, final_ang + punch * 2.f ) ) == sel->pawn );
+	return on_target && Globals::ActiveWeapon->GetClip( ) > 0 &&
+	       Globals::ActiveWeapon->GetNextPrimaryAttackTick( ) <= static_cast< int >( local_ctrl->GetTickBase( ) );
+}
+
+void f_aimbot::on_create_move( CUserCmd* cmd )
+{
+	if ( g_ctx.m_unloading || !cmd || !cmd->Base( ) )
+		return;
+
+	C_CSPlayerPawn* local_pawn      = Globals::LocalPlayerPawn;
+	CCSPlayerController* local_ctrl = Globals::LocalPlayerController;
+	if ( !local_pawn || !local_ctrl || !local_pawn->IsEntityAlive( ) )
+		return;
+
+	n_grenade_aim::latch( cmd );
+	run_triggerbot( local_pawn, local_ctrl, cmd );
+
+	if ( !GET_VARIABLE( g_variables.m_aimbot_enable, bool ) )
+		return;
+
+	std::uint16_t weapon_def = 0;
+	if ( Globals::ActiveWeapon )
+		weapon_def = reinterpret_cast< C_BaseEntity* >( Globals::ActiveWeapon )->GetAttributeManager( ).GetEconItemView( ).GetDefinitionIndex( );
+	bool fire = run_aim( cmd, local_pawn, local_ctrl, weapon_def );
+
+	// Mori: manual shots ( yours / triggerbot ) and autoshoot get the inverse; autoshoot never fires a shot without one
+	const bool manual = cmd->IsHeld( IN_ATTACK ) && !fire;
+	if ( GET_VARIABLE( g_variables.m_aimbot_nospread, bool ) && ( fire || manual ) && Globals::ActiveWeapon && !is_non_gun( weapon_def ) ) {
+		const Vector3D* view = cmd->GetViewAngles( );
+		const auto fix       = view ? ns_prepare( cmd, Globals::ActiveWeapon, weapon_def, *view, get_aim_punch( local_pawn ), fire ) : std::nullopt;
+		if ( !fix || !ns_commit( cmd, *fix ) )
+			fire = false;
+	}
+
+	if ( fire ) {
+		cmd->SetButton( IN_ATTACK, true );
+		cmd->AddSubtickButton( IN_ATTACK, true, 0.f );
 	}
 }
 
@@ -524,6 +846,7 @@ void f_aimbot::on_event( void*, const char* ) { }
 void f_aimbot::on_level_init( const char* )
 {
 	g_trigger_holding = false;
+	reset_aim_tracking( );
 	n_grenade_aim::reset( );
 }
 void f_aimbot::on_level_shutdown( )

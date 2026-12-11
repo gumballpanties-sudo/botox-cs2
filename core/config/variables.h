@@ -534,6 +534,7 @@ namespace n_variables
 		ADD_VARIABLE( float, m_inner_glow_intensity, 1.5f );
 		ADD_VARIABLE( float, m_inner_glow_size, 12.f );
 		ADD_VARIABLE( bool, m_inner_glow_bones, true );
+		ADD_VARIABLE( bool, m_inner_glow_model, true );
 		ADD_VARIABLE( float, m_inner_glow_bone_width, 50.f );
 		ADD_VARIABLE( bool, m_players_preview, false );
 		ADD_VARIABLE( bool, m_players_avatar, false );
@@ -1002,6 +1003,7 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_edge_bug_duck_timing, true );
 		ADD_VARIABLE( bool, m_mv_edge_bug_full_window, true );
 		ADD_VARIABLE( bool, m_mv_edge_bug_lip_refine, true );
+		ADD_VARIABLE( bool, m_mv_edge_bug_lip_exit, true );
 		ADD_VARIABLE( int, m_mv_edge_bug_refine_steps, 7 );
 		ADD_VARIABLE( bool, m_mv_edge_bug_path_bend, true );
 		ADD_VARIABLE( bool, m_mv_edge_bug_ebanat_shapes, true );
@@ -1489,6 +1491,8 @@ namespace n_variables
 		ADD_VARIABLE( int, m_auto_buy_armor, 0 );
 		ADD_VARIABLE_VECTOR( bool, 6, m_auto_buy_grenades, false );
 		ADD_VARIABLE_VECTOR( bool, 2, m_auto_buy_extras, false );
+		ADD_VARIABLE( bool, m_team_damage_popup, false );
+		ADD_VARIABLE( bool, m_team_damage_warning, true );
 
 		ADD_VARIABLE( bool, m_bot_names, false );
 		ADD_VARIABLE( int, m_bot_names_mode, 3 );

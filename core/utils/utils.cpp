@@ -1,4 +1,5 @@
 #include "utils.h"
+#include "perf.h"
 #include <share.h>
 #include <cstring>
 
@@ -89,6 +90,7 @@ void Utils::Console::LogToConsole(ConsoleColor color, const char* prefix, const 
 	if (!filename) filename = strrchr(file, '/');
 	filename = filename ? filename + 1 : file;
 
+	PERF_SCOPE("log line write ( lock + fflush )");
 	std::lock_guard lock(mutex);
 	if (log)
 	{

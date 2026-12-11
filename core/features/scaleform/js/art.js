@@ -48,6 +48,11 @@ var ArtPlateAlpha = function () {
 	return (typeof PlateAlphaValue === 'number' && isFinite(PlateAlphaValue)) ? String(PlateAlphaValue) : '1.0';
 };
 
+var StatusPlateHeight = 55;
+var StatusPlateAlpha = function (alpha) {
+	return String(0.55 * (alpha === undefined ? ArtPlateAlpha() : alpha));
+};
+
 var ArtUrl = function (token) {
 	return 'file://{hud}/' + (ArtFiles[token] || token);
 };

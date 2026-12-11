@@ -10,7 +10,7 @@ if (!WaOwner) {
 
 var Wa = {
 	plateWidth: 340,
-	plateHeight: 59,
+	plateHeight: StatusPlateHeight,
 	rightGap: 0,
 	bottomGap: 0,
 
@@ -76,7 +76,7 @@ if (WaMain) {
 	WaRoot.style.marginBottom = Wa.bottomGap + 'px';
 	WaRoot.style.zIndex = '20';
 	WaRoot.style.visibility = 'collapse';
-	PaintArt(WaRoot, 'ammoplate', {opacity: ArtPlateAlpha()});
+	PaintArt(WaRoot, 'ammoplate', {opacity: StatusPlateAlpha()});
 
 	var WaClip = $.CreatePanel('Label', WaRoot, 'AmmoClip');
 	WaClip.hittest = false;

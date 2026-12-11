@@ -411,6 +411,12 @@
     <ClCompile Include="core\features\misc\server_browser.cpp">
       <Filter>core\features\misc</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\misc\team_damage.cpp">
+      <Filter>core\features\misc</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\misc\team_damage_popup.cpp">
+      <Filter>core\features\misc</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\movement\air_stuck\air_stuck.cpp">
       <Filter>core\features\movement\air_stuck</Filter>
     </ClCompile>

@@ -1,11 +1,16 @@
 #include "../hooks.h"
+#include "../../utils/perf.h"
 
 HRESULT __stdcall PresentScene::hkPresentScene( IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags )
 {
-	if ( !Renderer::m_bInitialized )
-		Renderer::Setup( pSwapChain );
+	{
+		PERF_SCOPE( "HOOK Present ( ours, render thread )" );
+		if ( !Renderer::m_bInitialized )
+			Renderer::Setup( pSwapChain );
 
-	Renderer::Render( );
+		Renderer::Render( );
+	}
+	perf::report( );
 
 	return oPresentScene( pSwapChain, SyncInterval, Flags );
 }

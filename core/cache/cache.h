@@ -28,5 +28,7 @@ public:
 	static std::vector<Entities> GetEntitiesFromCache();
 private:
 	static inline std::unordered_map<C_BaseEntity*, Entities> EntityMap;
+	static inline std::vector<Entities> Snapshot;
+	static inline bool Dirty = false;
 	static inline std::shared_mutex sharedMutex;
 };
