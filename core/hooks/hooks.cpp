@@ -1,5 +1,116 @@
 #include "hooks.h"
 
+#include <d3d11.h>
+
+namespace {
+
+/*
+ * Steam's gameoverlayRenderer64.dll changes every update and the old signatures
+ * for Present/CreateSwapChain no longer match. Grab both from the vtable of a
+ * throwaway D3D11 swap chain instead (same approach as euphoria's addresses).
+ */
+bool acquire_swapchain_functions( void** present, void** resize_buffers )
+{
+    constexpr std::size_t present_index        = 8;
+    constexpr std::size_t resize_buffers_index = 13;
+
+    WNDCLASSEXA window_class{};
+    window_class.cbSize        = sizeof( window_class );
+    window_class.lpfnWndProc   = DefWindowProcA;
+    window_class.hInstance     = GetModuleHandleA( nullptr );
+    window_class.lpszClassName = "botox_dxgi_probe";
+
+    if ( !RegisterClassExA( &window_class ) )
+    {
+        MESSAGE_ERROR( "failed to register dummy D3D11 window (%lu)", GetLastError() );
+        return false;
+    }
+
+    const HWND window = CreateWindowExA( 0, window_class.lpszClassName, "", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, nullptr,
+        nullptr, window_class.hInstance, nullptr );
+
+    if ( !window )
+    {
+        MESSAGE_ERROR( "failed to create dummy D3D11 window (%lu)", GetLastError() );
+        UnregisterClassA( window_class.lpszClassName, window_class.hInstance );
+        return false;
+    }
+
+    DXGI_SWAP_CHAIN_DESC desc{};
+    desc.BufferCount       = 1;
+    desc.BufferDesc.Width  = 64;
+    desc.BufferDesc.Height = 64;
+    desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BufferUsage       = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.OutputWindow      = window;
+    desc.SampleDesc.Count  = 1;
+    desc.Windowed          = TRUE;
+    desc.SwapEffect        = DXGI_SWAP_EFFECT_DISCARD;
+
+    const D3D_FEATURE_LEVEL feature_levels[]{
+        D3D_FEATURE_LEVEL_11_0,
+        D3D_FEATURE_LEVEL_10_0
+    };
+
+    IDXGISwapChain* swap_chain{};
+    ID3D11Device* device{};
+    ID3D11DeviceContext* context{};
+
+    const HRESULT result = D3D11CreateDeviceAndSwapChain( nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, feature_levels, 2,
+        D3D11_SDK_VERSION, &desc, &swap_chain, &device, nullptr, &context );
+
+    bool ok = false;
+
+    if ( SUCCEEDED( result ) && swap_chain )
+    {
+        void** vtable = *reinterpret_cast< void*** >( swap_chain );
+        *present        = vtable[ present_index ];
+        *resize_buffers = vtable[ resize_buffers_index ];
+        ok              = *present && *resize_buffers;
+    }
+    else
+    {
+        MESSAGE_ERROR( "failed to create dummy D3D11 swap chain (0x%08lX)", static_cast< unsigned long >( result ) );
+    }
+
+    if ( context )
+        context->Release();
+    if ( device )
+        device->Release();
+    if ( swap_chain )
+        swap_chain->Release();
+
+    DestroyWindow( window );
+    UnregisterClassA( window_class.lpszClassName, window_class.hInstance );
+    return ok;
+}
+
+bool create_hook_at( const char* name, void* address, void** original, void* detour )
+{
+    if ( !address )
+    {
+        MESSAGE_ERROR( "failed to find pattern for: %s", name );
+        return false;
+    }
+
+    if ( MH_CreateHook( address, detour, original ) != MH_OK )
+    {
+        MESSAGE_ERROR( "failed to create hook for: %s", name );
+        return false;
+    }
+
+    if ( MH_EnableHook( address ) != MH_OK )
+    {
+        MESSAGE_ERROR( "failed to enable hook for: %s", name );
+        return false;
+    }
+
+    MESSAGE_INFO( "successfully hooked: %s", name );
+    return true;
+}
+
+} // namespace
+
 bool HooksManager::Setup()
 {
     if (MH_Initialize() != MH_OK) {
@@ -9,9 +120,16 @@ bool HooksManager::Setup()
     
     Interfaces::pConVar->Setup();
 
-    CreateHook("PresentScene", "gameoverlayRenderer64.dll", "48 89 5C 24 ? 48 89 6C 24 ? 56 57 41 54 41 56 41 57 48 83 EC ? 41 8B F0", false, &PresentScene::oPresentScene, PresentScene::hkPresentScene);
-    CreateHook("CreateSwapChain", "gameoverlayRenderer64.dll", "40 53 55 56 57 48 83 EC ? 48 8B F9 49 8B F1 48 8D 0D ? ? ? ? 49 8B D8 48 8B EA E8 ? ? ? ? 48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8B 05 ? ? ? ? 4C 8B CE 4C 8B C3 48 8B D5 48 8B CF FF D0 8B D8 85 C0 78 ? 48 85 F6 74 ? 48 83 3E ? 74 ? 48 8B D5 48 8B CE E8 ? ? ? ? 8B C3 48 83 C4 ? 5F 5E 5D 5B C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC 48 83 EC", false, &CreateSwapChain::oCreateSwapChain, CreateSwapChain::hkCreateSwapChain);
-    CreateHook("ResizeBuffers", "gameoverlayRenderer64.dll", "40 53 55 56 57 41 54 41 56 41 57 48 83 EC ? 44 8B E2", false, &ResizeBuffers::oResizeBuffers, ResizeBuffers::hkResizeBuffers);
+    void* present_address{};
+    void* resize_buffers_address{};
+
+    if ( acquire_swapchain_functions( &present_address, &resize_buffers_address ) )
+    {
+        create_hook_at( "PresentScene", present_address, reinterpret_cast< void** >( &PresentScene::oPresentScene ),
+            reinterpret_cast< void* >( PresentScene::hkPresentScene ) );
+        create_hook_at( "ResizeBuffers", resize_buffers_address, reinterpret_cast< void** >( &ResizeBuffers::oResizeBuffers ),
+            reinterpret_cast< void* >( ResizeBuffers::hkResizeBuffers ) );
+    }
     CreateHook("OnClientOutput", "engine2.dll", "4C 8B DC 49 89 5B ? 49 89 6B ? 49 89 73 ? 57 41 56 41 57 48 83 EC", false, &OnClientOutput::oOnClientOutput, OnClientOutput::hkOnClientOutput);
     CreateHook("RelativeMouseMode", "inputsystem.dll", "48 89 6C 24 ? 48 89 74 24 ? 48 89 7C 24 ? 41 56 48 83 EC ? 0F B6 F2", false, &RelativeMouseMode::oSetRelativeMouseMode, RelativeMouseMode::hkSetRelativeMouseMode);
     CreateHook("MouseInput", "client.dll", "40 53 48 83 EC 20 80 B9 BC 0B 00 00 00 48 8B D9 0F 85 81 00 00 00 48 8B 0D", false, &MouseInput::oMouseInput, MouseInput::hkMouseInput);

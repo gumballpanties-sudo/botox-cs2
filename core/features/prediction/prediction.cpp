@@ -96,6 +96,8 @@ const ServerOffsets& Server()
 int s_LastDelta = 0;
 uint32_t s_LastPredictedCmd = 0;
 void* s_LastPredictedClient = nullptr;
+// tick whose commands the engine already predicted before the game's CreateMove (Prediction::RunBeforeCreateMove)
+int s_EngineTick = 0;
 
 bool AlreadyPredictedThisCmd(const CUserCmd* pCmd, void* pClient, int delta)
 {
@@ -225,6 +227,11 @@ void Prediction::RestoreBeforeMove(CUserCmd* pCmd)
 		return;
 
 	s_LastDelta = delta;
+	// RunBeforeCreateMove already ran the engine's prediction on the command the last pass left, so the pawn is where it
+	// ended and this command starts. The slot restore is the fallback: engine2 signature / network client unavailable, the
+	// run failed, or a new tick began between the two calls.
+	if (s_EngineTick != 0 && s_EngineTick == GlobalVars::GetTickCount())
+		return;
 	RestorePreEntity(pCmd);
 }
 
@@ -1404,4 +1411,96 @@ static void TickCompareReport(uint32_t command, const float node[3], const Vecto
 	DiffServices(w.Command, "trial/real at the first air move", w.Run[trialRun], w.Run[match]);
 	if (gameRun >= 0)
 		DiffServices(w.Command, "game path/real at the first air move", w.Run[gameRun], w.Run[match]);
+}
+
+// ---- engine prediction (the v1's mm::Prediction): the client's own ClientSidePredict, before the game's CreateMove ----
+
+namespace
+{
+	uint64_t EngineLastTick = ~0ull;
+	int EngineRan = 0, EngineSkipped = 0;
+	ULONGLONG EngineReportedAt = 0;
+
+	// SEH lives in a function without objects to unwind (the caller logs)
+	template <typename Fn>
+	bool SehEnginePredict(Fn fn, void* client, PredictionStage stage)
+	{
+		__try
+		{
+			fn(client, stage);
+			return true;
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+			return false;
+		}
+	}
+}
+
+bool Prediction::RunClientPrediction(PredictionStage stage)
+{
+	// engine2 CNetworkGameClient::ClientSidePredict (1.42.0.1): the function the per-frame NetworkGameClientWrapper
+	// (hooks/engine2) calls with CLIENT_COMMAND_TICK. It predicts the commands the client still owes since the last
+	// server snapshot, through the game's own movement, and leaves the pawn where the newest one ended.
+	using ClientSidePredictionFn = void(__fastcall*)(void*, PredictionStage);
+	static auto clientSidePrediction = reinterpret_cast<ClientSidePredictionFn>(
+		Utils::Memory::SignatureScan("engine2.dll", "40 55 41 56 48 83 EC ? 80 B9"));
+	static bool told = false;
+	if (!clientSidePrediction)
+	{
+		if (!told)
+		{
+			told = true;
+			MESSAGE_ERROR("[prediction] engine2 ClientSidePredict signature missing: high ping engine prediction off");
+		}
+		return false;
+	}
+
+	void* const client = NetworkGameClientWrapper::pNetworkGameClientWrapper;
+	if (!client)
+		return false;
+
+	static bool faulted = false;
+	if (faulted)
+		return false;
+	if (!SehEnginePredict(clientSidePrediction, client, stage))
+	{
+		faulted = true;
+		MESSAGE_ERROR("[prediction] engine2 ClientSidePredict faulted: high ping engine prediction off");
+		return false;
+	}
+	return true;
+}
+
+bool Prediction::RunBeforeCreateMove(CUserCmd* pCmd)
+{
+	if (!pCmd)
+		return false;
+
+	const int tick = GlobalVars::GetTickCount();
+	// CreateMove goes over the same tick 2-4 times: the new cmd is created between passes, and the game's own prediction
+	// after CreateMove runs on it. Running here once per tick predicts what the last pass left; a second run would only
+	// step the animgraph on the cmd the game is about to predict itself. EngineSkipRepeats false: every pass runs it.
+	const bool same = EngineSkipRepeats && EngineLastTick == static_cast<uint64_t>(tick) && EngineLastTick != ~0ull;
+	if (same)
+	{
+		++EngineSkipped;
+	}
+	else if (RunClientPrediction(PredictionStage::CLIENT_COMMAND_TICK))
+	{
+		s_EngineTick = tick;
+		EngineLastTick = static_cast<uint64_t>(tick);
+		++EngineRan;
+	}
+
+	const ULONGLONG now = GetTickCount64();
+	if (now - EngineReportedAt > 10000)
+	{
+		if (EngineReportedAt && (EngineRan || EngineSkipped))
+			MESSAGE_INFO("[prediction] engine: ran %d times, skipped %d repeat passes in the same tick (skip repeats %s)", EngineRan, EngineSkipped,
+				EngineSkipRepeats ? "on" : "off");
+		EngineReportedAt = now;
+		EngineRan = EngineSkipped = 0;
+	}
+	return s_EngineTick != 0 && s_EngineTick == tick;
 }

@@ -4,6 +4,17 @@
 
 class CUserCmd;
 
+// engine2!CNetworkGameClient::ClientSidePredict stages (the ones the client calls itself)
+enum class PredictionStage : int
+{
+	CLIENT_COMMAND_TICK = 0,
+	DEMO_PREENTITY,
+	DEMO_SIMULATION,
+	POSTNETUPDATE,
+	SERVER_STARVED_AND_ADDED_USERCMD,
+	CLIENT_FRAME_SIMULATE,
+};
+
 struct PredictedState {
 	bool Valid = false;
 	int Flags = 0;
@@ -13,6 +24,15 @@ struct PredictedState {
 
 class Prediction {
 public:
+	// The v1 engine prediction (engine2!ClientSidePredict + CLIENT_COMMAND_TICK), before the game's CreateMove: online the
+	// client leaves every command since the last server snapshot unpredicted (at 250 ms ~32 of them) and each trial start
+	// below replays them through the game's RunCommand; this runs the engine's own prediction instead (0.46 ms a frame).
+	// Call with the newest cmd of the slot (the one the last pass left). Runs once per tick (CreateMove goes over it 2-4
+	// times) unless EngineSkipRepeats is off. False: engine2 signature or network client unavailable.
+	static bool RunBeforeCreateMove(CUserCmd* pCmd);
+	static inline bool EngineSkipRepeats = true;
+	static bool RunClientPrediction(PredictionStage stage);
+
 	// call after oCreateMove and after editing pCmd: snapshots Pre, Post = a 1 tick trial of pCmd (state restored after).
 	// the engine predicts pCmd itself after CreateMove.
 	static void RestoreBeforeMove(CUserCmd* pCmd);

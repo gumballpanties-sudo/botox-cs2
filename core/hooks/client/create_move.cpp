@@ -59,6 +59,17 @@ void FixCmdButtons(CUserCmd* pCmd, bool shouldCorrect)
 // CCSGOInput vtable[5]; the cmd is final once the original returns (buttons already copied into the pb)
 void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 {
+	// v1 engine prediction, before the game's CreateMove: online the client leaves every command since the last server
+	// snapshot unpredicted (at 250 ms ~32 of them) and each trial start below would replay them through RunCommand. This
+	// runs the engine's own ClientSidePredict on the command the last pass left, so the pawn the new command is planned
+	// from is where it ended. Once per tick (CreateMove goes over it 2-4 times).
+	{
+		Globals::LocalPlayerPawn = C_CSPlayerPawn::GetLocalPlayer();
+		Globals::LocalPlayerController = CCSPlayerController::GetLocalPlayer();
+		if (Globals::LocalPlayerController)
+			Prediction::RunBeforeCreateMove(CUserCmd::GetUserCmd(Globals::LocalPlayerController));
+	}
+
 	oCreateMove(a1, a2, a3);
 	PERF_SCOPE("HOOK CreateMove ( ours )");
 	const auto started = std::chrono::steady_clock::now();
