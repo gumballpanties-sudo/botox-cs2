@@ -48,6 +48,14 @@ namespace
 		int LastTick = 0;
 	};
 
+	struct PressStep
+	{
+		uint64_t Buttons = 0;
+		bool Pressed = false;
+		float When = 0.f;
+		bool operator==(const PressStep&) const = default;
+	};
+
 	struct PixelState
 	{
 		bool Locked = false;
@@ -88,6 +96,10 @@ namespace
 		StrafePhases Phases;       // zigzag boost of the plan
 		float HeldSpeed = 0.f;
 		float HeldZ = 0.f;
+		float ViewPitch = NAN;
+		uint64_t FirstButtons[3] = {};  // value / changed / scroll as the first pass's trial ran them
+		PressStep FirstPresses[16];     // jump / duck steps as the first pass's trial ran them
+		int FirstPressCount = 0;
 	};
 
 	PixelState State;
@@ -102,6 +114,8 @@ namespace
 	const char* SteerWhy = "";          // why the last command was not steered
 	float LiveOff[5] = {};              // last SameLive: live - model x y z vz, landed live
 	int NativeTried = 0;                // native fallback trials of this command
+	MovePlan CrossCatch;                // crossing cmd: a game trial's catch, sent only when the wall search holds none
+	bool HaveCrossCatch = false;
 	char NativeDiag[640] = {};          // diag 12-11: each native trial's end this command
 	int NativeDiagLen = 0;
 	char WayDiag[900] = {};             // diag 12-11: FindWay trials this command
@@ -550,6 +564,24 @@ namespace
 			ApplyPhases(search.Command, plan.Yaw, way.Phases);
 		DropEmptySteps(search.Command);
 		SyncButtons(search.Command);
+	}
+
+	constexpr uint64_t PRESS_KEYS = IN_JUMP | IN_DUCK;
+
+	int PressSteps(CUserCmd* pCommand, PressStep* out, int max)
+	{
+		CBaseUserCmdPB* pBase = pCommand->CSGOUserCmd.BaseUserCmd;
+		int n = 0;
+		for (int i = 0; pBase->SubtickMoves.pRep && i < StepCount(pCommand) && i < pBase->SubtickMoves.pRep->nAllocatedSize; ++i)
+		{
+			const CSubtickMoveStep* pStep = pBase->SubtickMoves.pRep->tElements[i];
+			if (!pStep || !(pStep->CachedBits & MOVESTEP_BITS_BUTTON) || !(pStep->Buttons & PRESS_KEYS))
+				continue;
+			if (n < max)
+				out[n] = { pStep->Buttons & PRESS_KEYS, pStep->Pressed, pStep->When };
+			++n;
+		}
+		return n;
 	}
 
 	// one tick thrown off the side while still "on the edge" (live 12-11 nuke hull kerbs: real holds vz -5.6..-6.9; this tick
@@ -2062,13 +2094,54 @@ namespace
 				if (gap < 0.0005f || gap > 0.0315f)
 					return no("not next to it");
 
+				// hull kerbs (nuke 12-13): model draws blind there, standing jumps crossing 0.03..0.17 over the top all fell. Kept for PixelSurfClassic
+				const auto nativeCatch = [&](const char* why) -> bool
+					{
+						// hulls / props only (no readable mesh under the top): on mesh the trials only cost the wall search its budget (lab 12-13)
+						const float in = player.Origin.x * search.NormalX + player.Origin.y * search.NormalY - edge.Face + 1.f;
+						const float topZ = TopAt(edge, player.Origin);
+						CGameTrace hull{};
+						--TracesLeft;
+						TraceHull("pixelsurf cross top", Vector3D(player.Origin.x - search.NormalX * in, player.Origin.y - search.NormalY * in, topZ + 4.f),
+							Vector3D(player.Origin.x - search.NormalX * in, player.Origin.y - search.NormalY * in, topZ - 4.f), Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), hull);
+						if (!ValidHit(hull) || PhysicsMesh::MeshOf(hull))
+							return no(why);
+
+						const float away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
+						MovePlan best;
+						float most = -FLT_MAX;
+						int tried = 0;
+						for (float aim : { 1.f, 0.021f, 0.0276f, 0.014f, 0.034f, 0.008f, 0.045f, 0.002f, 0.06f, -0.005f, 0.08f, -0.015f, -0.03f })
+						{
+							if (ElapsedMs(search) > HOLD_BUDGET_MS - NATIVE_ROOM_MS)
+								break;
+							float x, y, room = 0.f;
+							// 1 = no key
+							const MovePlan plan = aim == 1.f ? MovePlan{ .Yaw = State.ViewYaw } : KeyFor(search, edge, player, away - SpeedTo(gap - aim), x, y);
+							++tried;
+							++NativeTried;
+							if (NativeKeeps(search, edge, plan, room) && room > most)
+							{
+								most = room;
+								best = plan;
+							}
+						}
+						static ULONGLONG nativeCatchLog = 0;
+						if (Every(nativeCatchLog, 250))
+							MESSAGE_INFO("[ps] crossing cmd (%s): %s of %d game trials (%.2f over the top, vz %.0f, gap %.4f)%s", why, most > -FLT_MAX ? "caught by one" : "caught by none", tried,
+								player.Origin.z - TopAt(edge, player.Origin), player.Velocity.z, gap, NativeDiagLen > 0 ? NativeDiag : "");
+						CrossCatch = best;
+						HaveCrossCatch = most > -FLT_MAX;
+						return no(why);
+					};
+
 				Picks picks;
 				CrossDraws(search, edge, player, gap, ElapsedMs(search) + DRAW_MS, 240, picks);
 				if (picks.Count > 0)
 				{
 					const int live = FirstLive(search, picks);
 					if (live < 0)
-						return no("the game's movement ends elsewhere");
+						return nativeCatch("the game's movement ends elsewhere");
 					State.Seconds += live > 0;
 					return take(picks.Items[live]);
 				}
@@ -2078,7 +2151,7 @@ namespace
 				AirModel::Player plain = player;
 				AirModel::Tick(edge.Air, plain, 0.f, 0.f, 0.f);
 				if (plain.Touched || plain.OnGround || plain.Origin.z - TopAt(edge, plain.Origin) <= 0.f)
-					return no("no command is caught");
+					return nativeCatch("no command is caught");
 			}
 
 			const float away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
@@ -2327,6 +2400,7 @@ namespace MovementInternal
 		State.WriteAgain = false;
 		std::fill(LiveOff, LiveOff + 5, NAN);
 		NativeTried = 0;
+		HaveCrossCatch = false;
 		NativeDiag[0] = 0;
 		NativeDiagLen = 0;
 		WayDiag[0] = 0;
@@ -2360,6 +2434,7 @@ namespace MovementInternal
 		search.Pawn = pPawn;
 		search.Controller = pController;
 		State.ViewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : pre.ViewAngles.y;
+		State.ViewPitch = pBase->ViewAngles ? pBase->ViewAngles->Angle.x : pre.ViewAngles.x;
 
 		const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
 		const uint8_t moveType = Read<uint8_t>(pawn, Field("C_BaseEntity", "m_nActualMoveType"), 2);
@@ -2478,7 +2553,8 @@ namespace MovementInternal
 			static uint32_t lastRide = 0;
 			const uint32_t command = pCommand->CommandNumber;
 			starts[command & 63] = { command, search.Origin, search.Velocity };
-			if (State.Held > 0)
+			// slips too: online (12-13) hull rides left the server at the catch or held tick 4 / 7, before ride cmd 1
+			if (State.Held > 0 || State.Slips > 0)
 				lastRide = command;
 			if (lastRide && command - lastRide <= 3)
 				Prediction::WatchTick(command, State.Held);
@@ -2554,6 +2630,14 @@ namespace MovementInternal
 					search.Origin.x, search.Origin.y, search.NormalX, search.NormalY);
 			}
 			way = FindWay(search, same);
+			// lab 12-13: flush ledges hold on the wall search's pick, the 1-tick catch drops them a tick later
+			if (HaveCrossCatch && !State.Hold)
+			{
+				MESSAGE_INFO("[ps] crossing cmd: the wall search holds none, the game trial's catch sent");
+				way = Way{};
+				way.Yaw = CrossCatch.Yaw;
+				way.Left = CrossCatch.Left;
+			}
 			if (State.Held > 0)
 				MESSAGE_INFO("[ps] native diag ride cmd %d: grad %.4f %.4f, wall search yaw %+.1f f %.0f l %.0f cut %.3f s %+.3f hold %d | wall search trials (s:what slips/first-last):%s | native ends (yaw off view):%s", State.Held, search.GradX, search.GradY,
 					WrapYaw(way.Yaw - State.ViewYaw), way.Forward, way.Left, way.Cut, State.S, State.Hold ? 1 : 0, WayDiagLen > 0 ? WayDiag : " none", NativeDiagLen > 0 ? NativeDiag : " none");
@@ -2579,8 +2663,12 @@ namespace MovementInternal
 
 		search.Save.Restore(pCommand);
 		Put(search, way, State.StartForward, State.StartLeft);
+		State.FirstButtons[0] = pCommand->ButtonState.Value;
+		State.FirstButtons[1] = pCommand->ButtonState.ValueChanged;
+		State.FirstButtons[2] = pCommand->ButtonState.ValueScroll;
+		State.FirstPressCount = PressSteps(pCommand, State.FirstPresses, 16);
 		// diag 12-11: the cmd as put, trialed here (ps context) vs `trial vs real` (end of pass 1)
-		if (State.Held > 0)
+		if (State.Held > 0 || State.Slips > 0)
 		{
 			char ends[320];
 			int len = 0;
@@ -2595,8 +2683,8 @@ namespace MovementInternal
 				len += std::snprintf(ends + len, sizeof(ends) - len, after.Ok ? " | %s %.4f %.4f %.4f vz %.2f land %d" : " | %s none", v < 2 ? "game" : "run-cmd",
 					after.Origin.x, after.Origin.y, after.Origin.z, after.Velocity.z, after.Landed ? 1 : 0);
 			}
-			MESSAGE_INFO("[ps] ps-context trial cmd %u (ride cmd %d, %zu unpredicted before): start %.4f %.4f %.4f vz %.2f%s", pCommand->CommandNumber, State.Held, search.Before.size(),
-				search.Origin.x, search.Origin.y, search.Origin.z, search.Velocity.z, ends);
+			MESSAGE_INFO("[ps] ps-context trial cmd %u (ride cmd %d, slips %d, %zu unpredicted before): start %.6f %.6f %.6f v %.5f %.5f %.5f%s", pCommand->CommandNumber, State.Held, State.Slips,
+				search.Before.size(), search.Origin.x, search.Origin.y, search.Origin.z, search.Velocity.x, search.Velocity.y, search.Velocity.z, ends);
 		}
 		PixelRecodeActive = true;
 		PixelSurfActive = true;
@@ -2630,8 +2718,29 @@ namespace MovementInternal
 		if (!PixelRecodeActive || !State.WriteAgain || State.Command != pCommand->CommandNumber || !(Variables::Misc::PixelSurf || Variables::Misc::TextureBug))
 			return false;
 
+		// a later pass carries mouse / keys moved since pass 1: view, pitch, jump / duck / sprint go out as pass 1's trial ran them
 		CBaseUserCmdPB* pBase = pCommand->CSGOUserCmd.BaseUserCmd;
-		const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : State.ViewYaw;
+		if (pBase->ViewAngles && Finite(State.ViewPitch))
+		{
+			*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(pBase->ViewAngles) + 0x10) |= 1;
+			pBase->ViewAngles->Angle.x = State.ViewPitch;
+		}
+
+		// press steps back before ApplyMove / ApplyPhases: phases give every step its yaw delta, as on pass 1
+		PressStep now[16];
+		const int nowCount = PressSteps(pCommand, now, 16);
+		const int kept = (std::min)(State.FirstPressCount, 16);
+		if (nowCount != State.FirstPressCount || !std::equal(now, now + kept, State.FirstPresses))
+		{
+			static ULONGLONG pressLog = 0;
+			if (Every(pressLog, 1000))
+				MESSAGE_INFO("[ps] cmd %u later pass: %d jump / duck steps, first pass had %d: put back", pCommand->CommandNumber, nowCount, State.FirstPressCount);
+			RemoveMovementSteps(pCommand, PRESS_KEYS, false);
+			for (int i = 0; i < kept; ++i)
+				AddStep(pCommand, State.FirstPresses[i].Buttons, State.FirstPresses[i].Pressed, State.FirstPresses[i].When, 0.f, 0.f, true, false, false);
+			SortSubtickSteps(pCommand);
+		}
+
 		Way way;
 		way.Yaw = State.PlanYaw;
 		way.Forward = State.PlanForward;
@@ -2639,10 +2748,15 @@ namespace MovementInternal
 		way.Cut = State.PlanCut;
 		way.Turn = State.PlanTurn;
 		const MovePlan plan = PlanOf(way);
-		ApplyMove(pCommand, State.StartForward, State.StartLeft, viewYaw, plan, way.Cut, true);
+		ApplyMove(pCommand, State.StartForward, State.StartLeft, State.ViewYaw, plan, way.Cut, true);
 		if (State.Phases.Count > 0)
 			ApplyPhases(pCommand, plan.Yaw, State.Phases);
 		DropEmptySteps(pCommand);
+
+		constexpr uint64_t FIRST = IN_JUMP | IN_DUCK | IN_SPRINT;
+		pCommand->ButtonState.Value = (pCommand->ButtonState.Value & ~FIRST) | (State.FirstButtons[0] & FIRST);
+		pCommand->ButtonState.ValueChanged = (pCommand->ButtonState.ValueChanged & ~FIRST) | (State.FirstButtons[1] & FIRST);
+		pCommand->ButtonState.ValueScroll = (pCommand->ButtonState.ValueScroll & ~FIRST) | (State.FirstButtons[2] & FIRST);
 		SyncButtons(pCommand);
 		MoveRebuiltCommand = pCommand->CommandNumber;
 		return true;

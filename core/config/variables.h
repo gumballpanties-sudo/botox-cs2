@@ -699,6 +699,13 @@ namespace n_variables
 		ADD_VARIABLE( float, m_engine_dof_radius_scale, 0.25f );
 		ADD_VARIABLE( float, m_engine_dof_max_blur, 5.f );
 
+		/* strength x game r_ssao_strength + proxy alpha, color alpha 0 = engine ssao only */
+		ADD_VARIABLE( bool, m_ambient_occlusion, false );
+		ADD_VARIABLE( float, m_ambient_occlusion_strength, 1.f );
+		ADD_VARIABLE( float, m_ambient_occlusion_radius, 32.f );
+		ADD_VARIABLE( c_color, m_ambient_occlusion_color, c_color( 0, 0, 0, 255 ) );
+		ADD_VARIABLE( bool, m_ambient_occlusion_debug, false );
+
 		ADD_VARIABLE( bool, m_world_modulation, false );
 		ADD_VARIABLE( c_color, m_world_modulation_color, c_color( 255, 255, 255, 255 ) );
 		ADD_VARIABLE( float, m_world_modulation_brightness, 100.f );
@@ -897,6 +904,29 @@ namespace n_variables
 		ADD_VARIABLE( float, m_bloom_saturation, 2.f );
 		ADD_VARIABLE( float, m_bloom_aspect, 0.f );
 
+		ADD_VARIABLE( bool, m_motion_blur, false );
+		ADD_VARIABLE( bool, m_motion_blur_forward, false );
+		ADD_VARIABLE( float, m_motion_blur_strength, 2.f );
+		ADD_VARIABLE( float, m_motion_blur_rotation_intensity, 1.f );
+		ADD_VARIABLE( float, m_motion_blur_falling_intensity, 0.f );
+		ADD_VARIABLE( float, m_motion_blur_roll_intensity, 0.3f );
+		ADD_VARIABLE( float, m_motion_blur_falling_min, 5.f );
+		ADD_VARIABLE( float, m_motion_blur_falling_max, 10.f );
+		ADD_VARIABLE( bool, m_motion_blur_test, false );
+
+		ADD_VARIABLE( bool, m_true_motion_blur, false );
+		ADD_VARIABLE( float, m_true_motion_blur_shutter, 8.f );
+		ADD_VARIABLE( float, m_true_motion_blur_camera, 1.f );
+		ADD_VARIABLE( int, m_true_motion_blur_samples, 32 );
+		ADD_VARIABLE( float, m_true_motion_blur_max, 0.06f );
+		ADD_VARIABLE( float, m_true_motion_blur_gamma, 1.f );
+		ADD_VARIABLE( bool, m_true_motion_blur_depth, true );
+		ADD_VARIABLE( float, m_true_motion_blur_gun, 40.f );
+		ADD_VARIABLE( int, m_true_motion_blur_debug, 0 );
+		ADD_VARIABLE( bool, m_true_motion_blur_vm, true );
+		ADD_VARIABLE( float, m_true_motion_blur_vm_trail, 8.f );
+		ADD_VARIABLE( float, m_true_motion_blur_vm_streak, 0.f );
+
 
 		/* visuals - viewmodel. offset + roll go in override_view, which runs after CalcViewModelView. fov must not:
 		   fovViewmodel is written after OverrideView, so draw_view_models writes it. no master toggle, each row gates itself */
@@ -1004,6 +1034,8 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_edge_bug_full_window, true );
 		ADD_VARIABLE( bool, m_mv_edge_bug_lip_refine, true );
 		ADD_VARIABLE( bool, m_mv_edge_bug_lip_exit, true );
+		ADD_VARIABLE( bool, m_mv_edge_bug_scout, true );
+		ADD_VARIABLE( float, m_mv_edge_bug_max_turn, 100.f );
 		ADD_VARIABLE( int, m_mv_edge_bug_refine_steps, 7 );
 		ADD_VARIABLE( bool, m_mv_edge_bug_path_bend, true );
 		ADD_VARIABLE( bool, m_mv_edge_bug_ebanat_shapes, true );
@@ -1424,7 +1456,7 @@ namespace n_variables
 		ADD_VARIABLE( int, m_spectators_airplane_title_case, 0 );
 		ADD_VARIABLE( bool, m_spectators_bhopcheat_mode, false );
 		ADD_VARIABLE( bool, m_scaleform, false );
-		/* m_scaleform_* below unused since the 12-06 scaleform-hud-cs2 port ( kept so config indexes stay put ) */
+		/* m_scaleform_* below unused since the 12-06 scaleform-hud-cs2 port ( kept so config indexes stay put ), except bg_opacity */
 		ADD_VARIABLE( int, m_scaleform_style, 0 );
 		ADD_VARIABLE_VECTOR( bool, 10, m_scaleform_hud_elements, true );
 		ADD_VARIABLE_VECTOR( bool, 6, m_scaleform_other_elements, false );
@@ -1791,6 +1823,9 @@ namespace n_variables
 
 		ADD_VARIABLE( bool, m_chat_translator, false );
 		ADD_VARIABLE( int, m_chat_translator_language, 0 );
+		ADD_VARIABLE( bool, m_chat_translator_own, false );
+		ADD_VARIABLE( int, m_chat_translator_own_language, 1 );
+		ADD_VARIABLE( std::string, m_chat_translator_own_prefix, "!t" );
 		ADD_VARIABLE( bool, m_typing_bubbles, false );
 		ADD_VARIABLE( c_color, m_typing_bubbles_color, c_color( 255, 255, 255, 255 ) );
 		ADD_VARIABLE( float, m_typing_bubbles_size, 1.f );
@@ -1861,7 +1896,6 @@ namespace n_variables
 		// appended, not beside the head surf block: inserting shifts every later index (stale obj trap)
 		ADD_VARIABLE( bool, m_mv_head_surf_advanced, false );
 		ADD_VARIABLE( float, m_mv_head_surf_advanced_ms, 9.f );
-		ADD_VARIABLE( bool, m_mv_net_buffer, true );
 		// recorder ( botox csgo ), appended for the same reason
 		ADD_VARIABLE( bool, m_movement_rec_take_over_rec, false ); /* stopped playback goes on recording */
 		ADD_VARIABLE( key_bind_t, m_movement_rec_keyfakeview, key_bind_t( 0, 0 ) ); /* style 0 = always on */

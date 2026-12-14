@@ -167,8 +167,8 @@ if (HaOwner) {
 			HaSet(group, 'verticalAlign', 'top');
 			HaSet(group, 'overflow', 'noclip');
 			PaintArt(group, token, bgSize
-				? {size: bgSize, opacity: StatusPlateAlpha()}
-				: {size: '100% 100%', opacity: StatusPlateAlpha()});
+				? {size: bgSize, opacity: ArtPlateAlpha()}
+				: {size: '100% 100%', opacity: ArtPlateAlpha()});
 
 		var iconFrame = $.CreatePanel('Panel', group, id + 'Icons');
 		iconFrame.hittest = false;
@@ -300,7 +300,7 @@ var HaShow = function (parts, value, max, critical) {
 			parts.group.SetHasClass('ha-critical', lit);
 			PaintArt(parts.group, lit ? 'hpredplate' : parts.token, {
 				size: parts.bgSize,
-				opacity: StatusPlateAlpha(),
+				opacity: ArtPlateAlpha(),
 			});
 		}
 	}

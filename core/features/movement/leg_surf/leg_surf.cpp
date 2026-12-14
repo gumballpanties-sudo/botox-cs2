@@ -34,9 +34,19 @@ namespace LegSurf
 			bool Head = false;
 			bool Forced = false;    // a surf kept while its line's own bind was off: the air stuck bind's (top L128-139)
 			Plan P;
-			float Forward = 0.f, Left = 0.f, ViewYaw = 0.f;
+			float Forward = 0.f, Left = 0.f, ViewYaw = 0.f, ViewPitch = NAN;
+			uint64_t FirstButtons[3] = {};  // value / changed / scroll as the kept check's trial ran them
 			TickRec Pred;
 		} Last;
+
+		void KeepView(CBaseUserCmdPB* pBase, CUserCmd* pCommand, float viewYaw)
+		{
+			Last.ViewYaw = viewYaw;
+			Last.ViewPitch = pBase->ViewAngles ? pBase->ViewAngles->Angle.x : NAN;
+			Last.FirstButtons[0] = pCommand->ButtonState.Value;
+			Last.FirstButtons[1] = pCommand->ButtonState.ValueChanged;
+			Last.FirstButtons[2] = pCommand->ButtonState.ValueScroll;
+		}
 
 		// a kept catch / hold: the next cmds logged against it (does the hold go on in the game, what the coast does)
 		struct Follow
@@ -578,7 +588,7 @@ namespace LegSurf
 			CUserCmd* Cmd = nullptr;
 			float ViewYaw = 0.f, Fwd = 0.f, Left = 0.f;
 			bool InDuck = false;
-			int Budget = 0, Checked = 0, Refused = 0;
+			int Budget = 0, Checked = 0, Refused = 0, GameJudged = 0;
 			bool Out = false;
 			const char* FirstWhy = nullptr;
 			const World* W = nullptr;
@@ -590,7 +600,7 @@ namespace LegSurf
 		constexpr int BOUNCE_TRIALS = 20;
 		constexpr double BOUNCE_TRIAL_MS = 2.5;
 
-		int GameKeepsBounce(const Result& r)
+		int GameKeepsBounce(Result& r)
 		{
 			if (!live.Cmd || live.Budget <= 0 || trialMs > BOUNCE_TRIAL_MS)
 			{
@@ -614,7 +624,26 @@ namespace LegSurf
 			else if (!Trial(live.Cmd, a))
 				why = "no trial";
 			else
+			{
 				why = KeepRule(q, a, exact, r.Duck);
+				// the game's tick itself: in the air, vz reset past one gravity tick, same duck rule as the keep check
+				const float coastVz = live.B && live.W ? live.B->P.Velocity.z - live.W->Rules.Gravity * (1.f / 64.f) : NAN;
+				const bool gameBounce = !a.Ground && a.Walk && a.Velocity.z <= RISE_VZ && coastVz - a.Velocity.z > 3.f && !(a.Ducked != q.Duck && a.Ducked != r.Duck);
+				if (why && gameBounce)
+				{
+					why = nullptr;
+					++live.GameJudged;
+				}
+				if (!why && !exact)
+				{
+					r.Pred.Ok = true;
+					r.Pred.Ended = false;
+					r.Pred.Origin = a.Origin;
+					r.Pred.Vx = a.Velocity.x;
+					r.Pred.Vy = a.Velocity.y;
+					r.Pred.Vz = a.Velocity.z;
+				}
+			}
 			save.Restore(live.Cmd);
 			Record = record;
 			++live.Checked;
@@ -698,6 +727,7 @@ namespace MovementInternal
 		Switches eff = sw;
 		eff.Leg = sw.Leg || sw.AirStuck;
 		eff.Head = sw.Head || sw.AirStuck;
+		SteerHold = !sw.AirStuck;
 		if (!sw.AirStuck)
 			AsJumpEnd("bind released");
 
@@ -819,8 +849,8 @@ namespace MovementInternal
 				live.Cmd = nullptr;
 				static ULONGLONG checkLog = 0;
 				if (live.Checked && TrickCore::Every(checkLog, 300))
-					MESSAGE_INFO("[bounce] game check: %d candidates tried, %d the game does not bounce%s, now type %d (%s)%s, %.2f ms trials; first refused: %s, game - predicted d %.4f %.4f %.4f, vz %.2f (predicted %.2f), gap %.5f",
-						live.Checked, live.Refused, live.Out ? ", out of trials" : "", static_cast<int>(r.Type), r.Why ? r.Why : "", r.Head ? " head" : "", trialMs,
+					MESSAGE_INFO("[bounce] game check: %d candidates tried, %d the game does not bounce, %d kept on the game's own bounce%s, now type %d (%s)%s, %.2f ms trials; first refused: %s, game - predicted d %.4f %.4f %.4f, vz %.2f (predicted %.2f), gap %.5f",
+						live.Checked, live.Refused, live.GameJudged, live.Out ? ", out of trials" : "", static_cast<int>(r.Type), r.Why ? r.Why : "", r.Head ? " head" : "", trialMs,
 						live.FirstWhy ? live.FirstWhy : "none", live.FirstD.x, live.FirstD.y, live.FirstD.z, live.FirstVz, live.FirstPredVz, r.Gap);
 			}
 			else
@@ -903,7 +933,7 @@ namespace MovementInternal
 				Last.P = off;
 				Last.Forward = body.FwdNow;
 				Last.Left = body.LeftNow;
-				Last.ViewYaw = viewYaw;
+				KeepView(pBase, pCommand, viewYaw);
 			}
 			return RideEnd("pinned at a wall across the ledge");
 		}
@@ -973,7 +1003,7 @@ namespace MovementInternal
 		Last.P = plan;
 		Last.Forward = body.FwdNow;
 		Last.Left = body.LeftNow;
-		Last.ViewYaw = viewYaw;
+		KeepView(pBase, pCommand, viewYaw);
 		Last.Pred = r.Pred;
 		Last.Forced = r.Type == Kind::Surf && sw.AirStuck && !(r.Head ? sw.Head : sw.Leg);
 		RideAdd(r, body, a, exact, ms, why);
@@ -1008,9 +1038,20 @@ namespace MovementInternal
 		CBaseUserCmdPB* pBase = pCommand ? pCommand->CSGOUserCmd.BaseUserCmd : nullptr;
 		if (!pBase || !Last.Valid || Last.Command != pCommand->CommandNumber)
 			return false;
-		const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : Last.ViewYaw;
-		if (!WritePlan(pCommand, Last.P, viewYaw, Last.Forward, Last.Left))
+		// A later pass carries the mouse moved since the first: view, pitch and walk go out as the kept check's trial ran them, as
+		// WriteHeadSurf does (12-13: the yaw seam flipped step yaws by 360, a pitch move turns the wish direction)
+		if (pBase->ViewAngles && std::isfinite(Last.ViewPitch))
+		{
+			*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(pBase->ViewAngles) + 0x10) |= 1;
+			pBase->ViewAngles->Angle.x = Last.ViewPitch;
+		}
+		if (!WritePlan(pCommand, Last.P, Last.ViewYaw, Last.Forward, Last.Left))
 			return false;
+		constexpr uint64_t FIRST = IN_SPRINT;
+		pCommand->ButtonState.Value = (pCommand->ButtonState.Value & ~FIRST) | (Last.FirstButtons[0] & FIRST);
+		pCommand->ButtonState.ValueChanged = (pCommand->ButtonState.ValueChanged & ~FIRST) | (Last.FirstButtons[1] & FIRST);
+		pCommand->ButtonState.ValueScroll = (pCommand->ButtonState.ValueScroll & ~FIRST) | (Last.FirstButtons[2] & FIRST);
+		TrickCore::SyncButtons(pCommand);
 		MoveRebuiltCommand = pCommand->CommandNumber;
 		return true;
 	}

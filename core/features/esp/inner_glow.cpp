@@ -883,9 +883,15 @@ void n_inner_glow::release( )
 	release_objects( );
 }
 
-ID3D11ShaderResourceView* n_inner_glow::preview_overlay( ID3D11ShaderResourceView* agent, unsigned int side, float split )
+namespace
 {
-	if ( !agent || !side || !GET_VARIABLE( g_variables.m_inner_glow, bool ) || !GET_VARIABLE( g_variables.m_inner_glow_model, bool ) )
+	/* unload: release_preview runs before the menu's last frames, so nothing may be built again after it */
+	std::atomic< bool > g_preview_released{ false };
+}
+
+ID3D11ShaderResourceView* n_inner_glow::preview_overlay( ID3D11ShaderResourceView* agent, unsigned int width, unsigned int height, float split )
+{
+	if ( g_preview_released.load( ) || !agent || !width || !height || !GET_VARIABLE( g_variables.m_inner_glow, bool ) || !GET_VARIABLE( g_variables.m_inner_glow_model, bool ) )
 		return nullptr;
 	std::lock_guard lock( n_fx::g_lock );
 	if ( n_fx::g_dead || !n_fx::acquire( ) )
@@ -894,12 +900,13 @@ ID3D11ShaderResourceView* n_inner_glow::preview_overlay( ID3D11ShaderResourceVie
 	auto* blur = n_fx::pixel_shader( k_blur_shader );
 	auto* inner = n_fx::pixel_shader( k_inner_shader );
 	auto* device = n_fx::device( );
-	if ( !erode || !blur || !inner || !g_preview_shape.ensure( device, side, side, DXGI_FORMAT_R8G8B8A8_UNORM ) ||
-	     !g_preview_blur.ensure( device, side, side, DXGI_FORMAT_R16G16B16A16_FLOAT ) || !g_preview_overlay.ensure( device, side, side, DXGI_FORMAT_R8G8B8A8_UNORM ) )
+	if ( !erode || !blur || !inner || !g_preview_shape.ensure( device, width, height, DXGI_FORMAT_R8G8B8A8_UNORM ) ||
+	     !g_preview_blur.ensure( device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT ) || !g_preview_overlay.ensure( device, width, height, DXGI_FORMAT_R8G8B8A8_UNORM ) )
 		return nullptr;
 
 	float constants[ 12 ][ 4 ]{ };
-	constants[ 0 ][ 0 ] = constants[ 0 ][ 1 ] = 1.f / static_cast< float >( side );
+	constants[ 0 ][ 0 ] = 1.f / static_cast< float >( width );
+	constants[ 0 ][ 1 ] = 1.f / static_cast< float >( height );
 	constants[ 1 ][ 2 ] = constants[ 1 ][ 3 ] = 1.f;
 	constants[ 6 ][ 0 ] = 1.f; // preview uses layer alpha and split tint
 	constants[ 6 ][ 1 ] = split;
@@ -910,14 +917,16 @@ ID3D11ShaderResourceView* n_inner_glow::preview_overlay( ID3D11ShaderResourceVie
 	rgba( constants[ 11 ], GET_VARIABLE( g_variables.m_inner_glow_invis_color, c_color ) );
 
 	const n_fx::state_guard_t guard( n_fx::context( ) );
-	n_fx::draw( erode, g_preview_shape.m_rtv, side, side, { agent }, constants[ 0 ], 12 );
-	n_fx::draw( blur, g_preview_blur.m_rtv, side, side, { g_preview_shape.m_srv }, constants[ 0 ], 12 );
-	n_fx::draw( inner, g_preview_overlay.m_rtv, side, side, { g_preview_blur.m_srv }, constants[ 0 ], 12 );
+	n_fx::draw( erode, g_preview_shape.m_rtv, width, height, { agent }, constants[ 0 ], 12 );
+	n_fx::draw( blur, g_preview_blur.m_rtv, width, height, { g_preview_shape.m_srv }, constants[ 0 ], 12 );
+	n_fx::draw( inner, g_preview_overlay.m_rtv, width, height, { g_preview_blur.m_srv }, constants[ 0 ], 12 );
 	return g_preview_overlay.m_srv;
 }
 
 void n_inner_glow::release_preview( )
 {
+	std::lock_guard lock( n_fx::g_lock );
+	g_preview_released.store( true );
 	g_preview_overlay.release( );
 	g_preview_blur.release( );
 	g_preview_shape.release( );

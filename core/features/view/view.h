@@ -73,14 +73,6 @@ namespace n_view
 	/* CSGOHud root panel, nullptr while unresolved; changes when the hud context is rebuilt */
 	void* hud_root( );
 
-	/* esp preview agent ( panorama.cpp ): setup at f_view::setup, texture + release on the render thread */
-	void esp_preview_setup( );
-	ID3D11ShaderResourceView* esp_preview_texture( int which ); // 0 = visible agent, 1 = occluded twin
-	void esp_preview_release( );
-	std::uint32_t esp_preview_generation( );
-	void esp_preview_set_yaw( float degrees ); // menu drag, any thread
-	float esp_preview_yaw( );
-
 	/* screen_pass.cpp, render thread */
 	void screen_passes( );
 	void screen_release( );

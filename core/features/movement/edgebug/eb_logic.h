@@ -278,6 +278,59 @@ namespace EdgeBugLogic
 		return ( target_off > 0.f ) == inside ? 1.f : -1.f;
 	}
 
+	// ---- scout shapes ( eb_scout.h ): push square to the path, + = right, in u/s a tick ( 30 = the air cap ). e = 0 your own straight
+	// path .. 1 full push all n ticks, so the total turn of a shape is ~e x n x one tick's turn: small e first = gentlest eb first.
+	// Never against the path: no brake ----
+
+	enum class Shape { soft, late, early, ess, hook, zigzag, count };
+
+	inline float shape_push( const Shape shape, const float side, const float e, const float n, const int i, const float cap )
+	{
+		const auto before = [ & ]( const float s ) { return std::clamp( s - static_cast< float >( i ), 0.f, 1.f ); }; // part of tick i before s
+		switch ( shape ) {
+		case Shape::soft: return side * cap * e;
+		case Shape::late: return side * cap * ( 1.f - before( n * ( 1.f - e ) ) );
+		case Shape::early: return side * cap * before( n * e );
+		case Shape::ess: return side * cap * e * ( 2.f * before( n * 0.5f ) - 1.f );    // over and back: shifts the path, heading kept
+		case Shape::hook: return side * cap * e * ( 2.f * before( n * 0.3f ) - 1.f );   // a bit one way, then off the lip the other
+		default: return side * cap * e * ( ( i & 1 ) ? -1.f : 1.f );
+		}
+	}
+
+	// most a shape may use to stay under `turn` degrees in all ( n ticks, full push turns the path atan( cap / speed ) a tick )
+	inline float shape_effort( const Shape shape, const float turn, const float n, const float speed, const float cap )
+	{
+		const float tick = std::atan2( cap, std::max( speed, 1.f ) ) * k_rad2deg * ( shape == Shape::zigzag ? 2.f : 1.f );
+		return std::clamp( turn / std::max( tick * n, 0.01f ), 0.f, 1.f );
+	}
+
+	// degrees a path turns in all, left and right both count
+	template < class At >
+	inline float path_turn( const int points, At&& at )
+	{
+		float sum = 0.f, last = 0.f;
+		bool have = false;
+		for ( int i = 0; i + 1 < points; i++ ) {
+			const auto a = at( i ), b = at( i + 1 );
+			const float dx = b.x - a.x, dy = b.y - a.y;
+			if ( dx * dx + dy * dy < 0.01f )
+				continue;
+			const float yaw = std::atan2( dy, dx ) * k_rad2deg;
+			if ( have )
+				sum += std::fabs( std::remainder( yaw - last, 360.f ) );
+			last = yaw;
+			have = true;
+		}
+		return sum;
+	}
+
+	// the air move adds cap - v . wish along the wish: turned this far off the path it adds exactly |push|. Degrees, 0 .. 90
+	inline float push_angle( const float push, const float speed, const float cap )
+	{
+		const float along = cap - std::min( std::fabs( push ), cap );
+		return along >= speed ? 0.f : std::acos( along / speed ) * k_rad2deg;
+	}
+
 	// ---- run memo: one search's finished runs. Same root + same keys every tick = same sim, so a run whose keys follow a
 	// finished one to its end is that run again ( 12-11: refine grid +-2 / 6 / 12 re-run by bend, a bend past the run's end
 	// gives every variant the same keys, wide / release duck past where the base run ended ) ----

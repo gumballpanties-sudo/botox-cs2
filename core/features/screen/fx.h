@@ -83,6 +83,8 @@ namespace n_fx
 
 	/* bound rtv = back buffer ( Renderer::Render binds it ). false = nothing usable this frame */
 	bool begin_frame( frame_t& frame );
+	/* game's target mid frame ( hud_point.cpp ), takes over the rtv ref. m_delta stays 0 */
+	bool begin_frame( frame_t& frame, ID3D11DeviceContext* context, ID3D11RenderTargetView* rtv );
 	void end_frame( frame_t& frame );
 
 	/* context every draw / grab below records into: the frame's, immediate outside a frame */
@@ -136,6 +138,73 @@ namespace n_bloom
 	void preload( );
 	void run( n_fx::frame_t& frame );
 	void release( );
+}
+
+/* motion_blur.cpp: csgo motion blur + true motion blur, drawn at the hud point only = never on the hud */
+namespace n_motion_blur
+{
+	void preload( );
+	bool wanted( );
+	/* true motion blur with the depth streak on */
+	bool wants_depth( );
+	/* game thread, after the original OverrideView */
+	void on_override_view( const float origin[ 3 ], const float angles[ 3 ], float fov );
+	/* render thread at the hud point, before run: view proj recorded with this frame, nullptr = read it live */
+	void set_view_proj( const float ( *view_proj )[ 4 ] );
+	/* true = something drawn */
+	bool run( n_fx::frame_t& frame );
+	/* history weight of the last frame blend, log only */
+	float last_weight( );
+	void release( );
+}
+
+/* ambient_occlusion.cpp: engine ssao strength + own colored ao layer at the hud point */
+namespace n_ambient_occlusion
+{
+	void preload( );
+	/* own color layer on ( needs the hud point + depth ) */
+	bool wanted( );
+	/* game thread: r_ssao / r_ssao_strength, restore_only = put the game's values back */
+	void update( bool restore_only );
+	/* render workers: ao proxy prim alpha x this */
+	float proxy_scale( );
+	/* render thread at the hud point. view_proj recorded with this frame, nullptr = live. true = drawn */
+	bool run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ] );
+	void release( );
+}
+
+/* scene_depth.cpp: main scene depth copy for the depth streak */
+namespace n_scene_depth
+{
+	struct view_t {
+		ID3D11ShaderResourceView* m_srv = nullptr; /* caller releases */
+		UINT m_width = 0, m_height = 0, m_samples = 0;
+	};
+
+	/* render thread, lock held. first call hooks */
+	bool install( );
+	/* shared draw hook, any recording thread */
+	void on_draw( ID3D11DeviceContext* context );
+	/* render thread, lock held: picks next frame's main ( size = hud target ), logs every 5 s */
+	void on_present( UINT width, UINT height );
+	/* render thread at the hud point. false = no copy this frame */
+	bool get( view_t& out );
+	/* our own pass on the immediate context: its binds are not the game's */
+	void own( bool on );
+	/* unload thread, lock NOT held */
+	void shutdown( );
+}
+
+/* hud_point.cpp */
+namespace n_hud_point
+{
+	/* render thread, every Present, lock held */
+	void on_present( );
+	/* this frame's picture was mirrored at the hud point ( flip world ). read before on_present */
+	bool flipped( );
+	void on_override_view( );
+	/* unload thread, lock NOT held */
+	void shutdown( );
 }
 
 namespace n_screen_blur

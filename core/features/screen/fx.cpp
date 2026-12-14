@@ -384,10 +384,6 @@ namespace
 			return false;
 		}
 
-		const long long now = ticks( );
-		frame.m_delta       = g_last_frame ? static_cast< float >( tick_seconds( now - g_last_frame ) ) : 0.f;
-		g_last_frame        = now;
-
 		frame.m_device  = g_device;
 		frame.m_context = context;
 		frame.m_width   = desc.Width;
@@ -410,7 +406,19 @@ bool n_fx::begin_frame( frame_t& frame )
 	if ( !frame.m_rtv )
 		return false;
 
-	return fill_frame( frame, g_context );
+	if ( !fill_frame( frame, g_context ) )
+		return false;
+
+	const long long now = ticks( );
+	frame.m_delta       = g_last_frame ? static_cast< float >( tick_seconds( now - g_last_frame ) ) : 0.f;
+	g_last_frame        = now;
+	return true;
+}
+
+bool n_fx::begin_frame( frame_t& frame, ID3D11DeviceContext* context, ID3D11RenderTargetView* rtv )
+{
+	frame.m_rtv = rtv;
+	return fill_frame( frame, context );
 }
 
 void n_fx::end_frame( frame_t& frame )

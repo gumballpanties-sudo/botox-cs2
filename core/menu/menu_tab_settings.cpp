@@ -278,10 +278,13 @@ void n_menu::impl_t::tab_inventory( )
 		ImGui::PopID( );
 	};
 
+	// nullptr name = hidden row, a saved pick of one reads as row 0
 	// custom / custom_sel: extra entries listed under the built ins ( agents: loose csgo\models\player .mdl files )
 	const auto name_selector = []( const char* label, const char* const* names, int count, int* index, ImGuiTextFilter& filter,
 	                               const std::vector< std::string >* custom = nullptr, std::string* custom_sel = nullptr ) {
 		const bool custom_on = custom_sel && !custom_sel->empty( );
+		if ( *index >= 0 && *index < count && !names[ *index ] )
+			*index = 0;
 		ImGui::Label( "%s: %s", label, custom_on ? custom_sel->c_str( ) : ( *index >= 0 && *index < count ) ? names[ *index ] : "?" );
 
 		ImGui::PushID( label );
@@ -290,7 +293,7 @@ void n_menu::impl_t::tab_inventory( )
 
 		if ( ImGui::BeginListBox( "##name list", ImVec2( 0.f, 90.f ) ) ) {
 			for ( int i = 0; i < count; i++ ) {
-				if ( !filter.PassFilter( names[ i ] ) )
+				if ( !names[ i ] || !filter.PassFilter( names[ i ] ) )
 					continue;
 
 				ImGui::PushID( i );
@@ -2349,6 +2352,15 @@ void n_menu::impl_t::tab_misc( )
 				[]( ) {
 					ImGui::Combo( "translate to##chat translator", &GET_VARIABLE( g_variables.m_chat_translator_language, int ),
 					              n_chat_extras::k_language_names );
+
+					ImGui::Checkbox( "translate my own messages prefix", &GET_VARIABLE( g_variables.m_chat_translator_own, bool ) );
+					if ( GET_VARIABLE( g_variables.m_chat_translator_own, bool ) ) {
+						ImGui::Combo( "translate mine to##chat translator", &GET_VARIABLE( g_variables.m_chat_translator_own_language, int ),
+						              n_chat_extras::k_language_names );
+						static char prefix_buffer[ 16 ] = { }; /* short = std::string never reallocs under the game thread */
+						text_buffer_sync( "prefix##chat translator", GET_VARIABLE( g_variables.m_chat_translator_own_prefix, std::string ), prefix_buffer,
+						                  sizeof( prefix_buffer ), "!t" );
+					}
 				},
 				ImVec2( 220.f, -1.f ) );
 		}

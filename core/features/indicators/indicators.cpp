@@ -633,7 +633,9 @@ namespace
 
 		/* a ledge ride's own on-edge count ( boosted rides swing vz -0.4 .. -6.6, never pinned ); the bind that ran it names it */
 		const bool classic = MovementInternal::ClassicHeldCommand && tick - static_cast< int >( MovementInternal::ClassicHeldCommand ) <= 2;
-		const bool ls_surf = ls_hit && MovementInternal::LegSurfHitType == 1 && !MovementInternal::LegSurfLastHead;
+		/* a head line hit without the hs bind = the tb bind's own ( top of the hull ) */
+		const bool hs_bind = Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive( );
+		const bool ls_surf = ls_hit && MovementInternal::LegSurfHitType == 1 && ( !MovementInternal::LegSurfLastHead || !hs_bind );
 		const bool tb_bind = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive( ) &&
 		                     !( Variables::Misc::PixelSurf && Variables::Misc::PixelSurfKey.IsActive( ) );
 		const int owner    = surf_owner( tb_bind, classic, ls_surf, ls_ps );

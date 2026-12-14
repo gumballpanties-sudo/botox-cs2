@@ -4,6 +4,7 @@
 #include "../oldhuds/oldhuds.h"
 #include "../view/view.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -63,6 +64,7 @@ namespace
 		void* m_pending = nullptr;
 		std::uint64_t m_seen_at = 0;
 		bool m_art_logged = false, m_blocked_logged = false;
+		float m_sent_alpha = -1.f;
 		/* scripts ran and SfOff didn't yet. NOT m_loaded: the hud panel + its js outlive leaving a game ( chud_level_init ),
 		   so off in the main menu must still undo them */
 		std::atomic< bool > m_js_live{ false };
@@ -90,6 +92,19 @@ namespace
 			bytes += script.m_size;
 		}
 		MESSAGE_INFO( "[f_sf] ran %zu scripts ( %zu bytes ) on hud panel %p", std::size( sf_scripts::k_scripts ), bytes, g.m_pending );
+	}
+
+	/* menu slider -> settings.js plate alpha ( csgo moi alphachanger set: topleft, hp / armor, ammo, money, weapon select ) */
+	void push_bg_alpha( )
+	{
+		const float alpha = std::clamp( GET_VARIABLE( g_variables.m_scaleform_bg_opacity, float ), 0.f, 1.f );
+		if ( alpha == g.m_sent_alpha )
+			return;
+		g.m_sent_alpha = alpha;
+		char js[ 160 ];
+		std::snprintf( js, sizeof( js ), "SfBgAlpha = %.3f; try { if (typeof ApplySettings === 'function') ApplySettings('menu'); } catch (e) { }",
+		               alpha );
+		n_view::run_hud_script( js );
 	}
 
 	bool game_ready( ) { return Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( ); }
@@ -155,8 +170,10 @@ void f_sfmoi::on_paint( )
 		g.m_loaded = g.m_pending = nullptr;
 		return;
 	}
-	if ( panel == g.m_loaded )
+	if ( panel == g.m_loaded ) {
+		push_bg_alpha( );
 		return;
+	}
 	const std::uint64_t now = GetTickCount64( );
 	if ( panel != g.m_pending ) {
 		g.m_pending = panel;
@@ -166,7 +183,8 @@ void f_sfmoi::on_paint( )
 	if ( now - g.m_seen_at < k_load_delay )
 		return;
 	load_scripts( );
-	g.m_loaded  = panel;
+	g.m_sent_alpha = -1.f;
+	g.m_loaded     = panel;
 	g.m_js_live = true;
 }
 

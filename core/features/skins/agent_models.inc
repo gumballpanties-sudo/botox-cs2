@@ -1,4 +1,4 @@
-// cs2 model per AGENT_NAMES row ( botox csgo .mdl -> pak01 agents/ or characters/ .vmdl_c ), nullptr = csgo only variant
+// cs2 model per AGENT_NAMES row ( botox csgo .mdl -> pak01 agents/ or characters/ .vmdl_c ), nullptr = csgo only, name row is nullptr too
 nullptr,
 "agents/models/ctm_diver/ctm_diver_varianta.vmdl",
 "agents/models/ctm_diver/ctm_diver_variantb.vmdl",

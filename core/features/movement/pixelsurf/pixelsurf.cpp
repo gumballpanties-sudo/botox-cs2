@@ -33,7 +33,8 @@ namespace MovementInternal
 			sw.DuckPose = Variables::Misc::HeadSurfDuckPose;
 		else
 		{
-			sw.DuckPose = LegSurfVars::DuckPose && (!head || Variables::Misc::HeadSurfDuckPose);
+			// the hs knob joins only with the hs bind's head (the tb bind's own head lines keep the tb duck pose)
+			sw.DuckPose = LegSurfVars::DuckPose && (!(head && LegSurfHeadWanted) || Variables::Misc::HeadSurfDuckPose);
 			sw.AssistFov = tb ? Variables::Misc::TextureBugAssistFov : LegSurfVars::AssistFov;
 			sw.MaxTicks = tb ? Variables::Misc::TextureBugAssistTicks : LegSurfVars::AssistTicks;
 		}

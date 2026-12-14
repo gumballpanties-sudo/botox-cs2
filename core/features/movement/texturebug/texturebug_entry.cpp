@@ -416,13 +416,15 @@ namespace MovementInternal
 		constexpr float TB_WALL_REACH = 48.f;
 		constexpr int TB_WALL_RAYS = 16;
 
-		// a vertical face beside the body (box starts 16 u over the feet: a bare ledge under the feet is not a wall)
+		// a vertical face beside the body (the box starts over the feet: a bare ledge under them is not a wall). Low box first for walls
+		// that end just over the seam, the 16 u one when a step / slope hides the wall from it
 		bool WallNear(const PreState& pre)
 		{
-			const Vector3D mins(pre.Mins.x, pre.Mins.y, pre.Mins.z + 16.f), maxs = pre.Maxs;
+			const Vector3D maxs = pre.Maxs;
 			const Vector3D& o = pre.Origin;
-			for (int i = 0; i < TB_WALL_RAYS; ++i)
+			for (int i = 0; i < 2 * TB_WALL_RAYS; ++i)
 			{
+				const Vector3D mins(pre.Mins.x, pre.Mins.y, pre.Mins.z + (i < TB_WALL_RAYS ? 2.f : 16.f));
 				const float a = 6.2831853f * static_cast<float>(i) / TB_WALL_RAYS;
 				CGameTrace tr{};
 				if (!TrickCore::TraceHull("texturebug wall", o, Vector3D(o.x + TB_WALL_REACH * cosf(a), o.y + TB_WALL_REACH * sinf(a), o.z), mins, maxs, tr))
@@ -441,18 +443,19 @@ namespace MovementInternal
 		namespace tb = movement::texturebug;
 		TextureBugActive = false;
 
-		// the tb bind = the leg surf engine (leg; bounce / air stuck = own binds, join this call), only with a wall beside the body
-		// (user 12-09: no edge lock). The old texturebug class caught nothing live (12-08 log): no bind runs it any more
+		// the tb bind = the leg surf engine, lines at the bottom AND top of the hull (Interium Leg Surf + Head Surf; user 12-13),
+		// only with a wall beside the body (user 12-09: no edge lock). Bounce / air stuck = own binds, join this call
 		const bool texture_active = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive() && WallNear(pre);
 		const bool airstuck_active = AirStuckVars::Enabled && AirStuckVars::Key.IsActive();
 		// hs bind without the tb / air stuck bind: the head surf slot makes this cmd's engine call
 		const bool head_bind = Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive();
 		if (pCommand && LegSurfRanCommand != pCommand->CommandNumber && (texture_active || airstuck_active || !head_bind))
 		{
-			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, (texture_active || airstuck_active) && LegSurfHeadWanted, true, texture_active);
+			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, texture_active || (airstuck_active && LegSurfHeadWanted), true, texture_active);
 			if (TextureBugActive)
 				TextureBugEngineCommand = pCommand->CommandNumber;
-			if (LegSurfHitCommand + 1 == pCommand->CommandNumber && (!LegSurfLastHead || LegSurfHitType == 5))
+			// a head surf hit without the hs bind = the tb bind's own
+			if (LegSurfHitCommand + 1 == pCommand->CommandNumber && (!LegSurfLastHead || LegSurfHitType == 5 || (LegSurfHitType == 1 && !head_bind)))
 				TextureBugHitAt = GetTickCount64();
 		}
 		tb::air_end("airstuck bind released");

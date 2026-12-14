@@ -251,6 +251,15 @@ namespace LegSurf
 			TickRec Verify(const Plan& p, bool mode1)
 			{
 				const TickRec r = SimPlan(w, start, p);
+				if (RiseNearMisses && s.Rising && !nested && r.Ok && !r.Ended && !Pass(r) && RiseNearMisses->size() < 64)
+				{
+					Cand c;
+					c.P = p;
+					c.P.Duck = duck;
+					c.R = r;
+					c.Head = b.Pool == 1;
+					RiseNearMisses->push_back(c);
+				}
 				if (mode1)
 				{
 					b.Used[b.Pool] += 6;
@@ -1941,6 +1950,7 @@ namespace LegSurf
 
 	int CandRuns = 0;
 	bool AsMode = false;
+	std::vector<Cand>* RiseNearMisses = nullptr;
 
 	void Candidates(const World& w, const Sit& s, const Plan* prev, const Emit& emit, Budget& b, bool nested, double* prepass)
 	{

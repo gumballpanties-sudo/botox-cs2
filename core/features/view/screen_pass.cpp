@@ -4,11 +4,11 @@
 #include <algorithm>
 #include <cmath>
 
-/* render thread, inside the imgui frame before RenderDrawData, after f_screen's passes: flip world mirror, then the res spoof crunch.
-   cs2 has no hook between the 3d view and panorama, so both see the hud too ( csgo ran flip before the hud ) */
+/* flip world mirrors at the hud point ( hud_point.cpp, before panorama, csgo order ) so the hud stays readable.
+   render thread, inside the imgui frame before RenderDrawData, after f_screen's passes: res spoof crunch */
 namespace
 {
-	const char k_flip_shader[] = "float4 main(float2 uv:TEXCOORD0):COLOR0{return float4(tex2Dpt(s0,float2(1.0-uv.x,uv.y)).rgb,1);}";
+	const char k_flip_shader[] = "float4 main(float2 uv:TEXCOORD0):COLOR0{return tex2Dpt(s0,float2(1.0-uv.x,uv.y));}";
 
 	/* exact area average along one axis: every low res pixel = mean of the screen px it covers, split px weighted by overlap.
 	   c0 = ( source px, target px, source / target, axis 0 = x 1 = y ) */
@@ -21,8 +21,12 @@ namespace
 
 	const char k_upscale_shader[] = "float4 main(float2 uv:TEXCOORD0):COLOR0{return float4(tex2Dpt(s0,uv).rgb,1);}";
 
-	n_fx::target_t g_flip_copy{ }, g_columns{ }, g_low{ }, g_spoof_copy{ };
+	/* [ 0 ] hud point ( game view format ), [ 1 ] back buffer: own pair each, else both rebuild every frame */
+	n_fx::target_t g_flip_copy[ 2 ]{ }, g_flip_out[ 2 ]{ };
+	n_fx::target_t g_columns{ }, g_low{ }, g_spoof_copy{ };
 	bool g_preloaded = false;
+	/* last hud point mirror: input + overlays mirror while it is recent ( a missed mark must not toggle the hand per frame ) */
+	std::atomic< std::uint64_t > g_flip_drawn_ms{ 0 };
 
 	void preload( )
 	{
@@ -42,16 +46,6 @@ namespace
 		                             ? GET_VARIABLE( g_variables.m_resolution_spoof_width, int )
 		                             : static_cast< int >( std::lround( static_cast< float >( height ) * screen_width / screen_height ) );
 		width = std::clamp( wanted_width, 32, std::max( screen_width, 32 ) );
-	}
-
-	bool flip( n_fx::frame_t& frame )
-	{
-		ID3D11PixelShader* const shader = n_fx::pixel_shader( k_flip_shader );
-		ID3D11ShaderResourceView* const source = shader ? n_fx::grab( frame.m_context, frame.m_back, g_flip_copy ) : nullptr;
-		if ( !source )
-			return false;
-		n_fx::draw( shader, frame.m_rtv, frame.m_width, frame.m_height, { source }, nullptr, 0 );
-		return true;
 	}
 
 	void spoof( n_fx::frame_t& frame )
@@ -117,8 +111,8 @@ void n_view::screen_passes( )
 	g_resolution_spoof.m_screen_width     = static_cast< int >( frame.m_width );
 	g_resolution_spoof.m_screen_height    = static_cast< int >( frame.m_height );
 
-	/* dead pass = no image flip, so input stays unmirrored with it */
-	const bool mirrored = want_flip && flip( frame );
+	/* no hud point mirror = no image flip, so input stays unmirrored with it */
+	const bool mirrored = want_flip && GetTickCount64( ) - g_flip_drawn_ms.load( ) < 250;
 	if ( mirrored != g_mirroring.load( ) )
 		MESSAGE_INFO( "[f_view] flip world: image mirror %s", mirrored ? "on" : "off" );
 	g_mirroring = mirrored;
@@ -133,8 +127,37 @@ void n_view::screen_release( )
 {
 	std::lock_guard lock( n_fx::g_lock );
 	g_mirroring = false;
-	g_flip_copy.release( );
+	for ( int i = 0; i < 2; ++i ) {
+		g_flip_copy[ i ].release( );
+		g_flip_out[ i ].release( );
+	}
 	g_columns.release( );
 	g_low.release( );
 	g_spoof_copy.release( );
+}
+
+bool view_flip_wanted( ) { return GET_VARIABLE( g_variables.m_flip_world, bool ) && !n_view::ejecting( ); }
+
+/* render thread, n_fx::g_lock held. own target + copy back: the game's view may be srgb, raw bits stay raw */
+bool view_flip_image( n_fx::frame_t& frame, const int slot )
+{
+	n_fx::target_t& copy = g_flip_copy[ slot ];
+	n_fx::target_t& out  = g_flip_out[ slot ];
+	preload( );
+	ID3D11PixelShader* const shader        = n_fx::pixel_shader( k_flip_shader );
+	ID3D11ShaderResourceView* const source = shader ? n_fx::grab( frame.m_context, frame.m_back, copy ) : nullptr;
+	if ( !source || !out.ensure( frame.m_device, frame.m_width, frame.m_height, copy.m_format ) )
+		return false;
+	n_fx::draw( shader, out.m_rtv, frame.m_width, frame.m_height, { source }, nullptr, 0 );
+	frame.m_context->CopyResource( frame.m_back, out.m_texture );
+	return true;
+}
+
+/* hud_point.cpp, finished 3d picture before panorama */
+bool view_flip_hud_point( n_fx::frame_t& frame )
+{
+	if ( !view_flip_wanted( ) || !view_flip_image( frame, 0 ) )
+		return false;
+	g_flip_drawn_ms = GetTickCount64( );
+	return true;
 }

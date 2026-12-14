@@ -26,8 +26,6 @@ namespace
 		kind_enemy,
 		kind_arms,
 		kind_weapon,
-		kind_preview_occ,    // menu esp preview twin right of the split: an enemy behind a wall
-		kind_preview_hidden, // the twin's weapon: never drawn
 		kind_item,           // vp_items dropped item groups
 		kind_max
 	};
@@ -117,9 +115,6 @@ namespace
 		std::atomic< int > m_enemies[ 64 ]{ };
 		std::atomic< int > m_arms_index[ k_max_arms ]{ };
 		std::atomic< int > m_weapon_index[ k_max_weapons ]{ };
-		std::atomic< int > m_preview_vis{ 0 };
-		std::atomic< int > m_preview_occ{ 0 };
-		std::atomic< int > m_preview_hidden[ 4 ]{ }; // twin's weapon etc: behind a wall, not chams'd = not seen
 
 		/* esp internal glow: ( pawn index + 1 ) << 9 | visible << 8 | fade alpha, packed, 0 = end */
 		std::atomic< bool > m_inner_on{ false };
@@ -137,7 +132,11 @@ namespace
 	/* textures all checked in pak01 12-06. velocity's primary_white_color_tga_21186c76 / default_normal_tga_7652cb are gone = error checker,
 	   swapped for k_white / k_normal */
 	constexpr char k_white[]  = "materials/default/default_mask_tga_fde710a5.vtex";
-	constexpr char k_normal[] = "materials/default/default_normal_tga_f93ac262.vtex";
+	constexpr char k_normal[] = "materials/default/default_normal_tga_f93ac262.vtex"; // dxt5nm ( normal in alpha + green ): generic.vfx only
+	/* csgo_complex / csgo_character read the normal from red + green, roughness from blue: f93ac262 there = sideways normal, hard seams */
+	constexpr char k_normal_gloss[] = "materials/default/default_normal_tga_4c6e7391.vtex"; // roughness 0.10
+	constexpr char k_normal_satin[] = "materials/default/default_normal_tga_5cb77851.vtex"; // 0.50
+	constexpr char k_normal_rough[] = "materials/default/default_normal_tga_f58a63c2.vtex"; // 1.00
 	constexpr char k_mask[]   = "materials/default/default_mask_tga_344101f8.vtex";
 	constexpr char k_waves[]  = "materials/dev/water_waves.vtex";
 	constexpr char k_cracks[] = "materials/particle/electrical/electrical_cracks.vtex";
@@ -171,7 +170,7 @@ namespace
 			g_bFogEnabled = 0
 
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tSelfIllumMask = resource:"materials/particle/electrical/electrical_cracks.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -201,7 +200,7 @@ namespace
 			g_bFogEnabled = 0
 
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -232,7 +231,7 @@ namespace
 			g_bFogEnabled = 0
 
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -559,7 +558,7 @@ namespace
 			g_bFogEnabled = 0
 
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -590,7 +589,7 @@ namespace
 			g_bFogEnabled = 0
 
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -687,7 +686,7 @@ namespace
 			g_bFogEnabled = 0
 
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tIridescentThickness_Mask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -703,7 +702,7 @@ namespace
 	constexpr char k_clouds[]   = "materials/effects/clouds_001_mask_psd_a537be2a.vtex";
 	constexpr char k_grid[]     = "materials/dev/gray_grid_8_color_tga_2bcb1c0a.vtex";
 	constexpr char k_marble[]   = "materials/models/weapons/customization/paints/hydrographic/marbleized_psd_29845fe0.vtex";
-	constexpr char k_spectrum[] = "items/assets/stickers/community/elemental_craft/holo_rainbow_trail_holo_spectrum_tga_9fefea05.vtex";
+	constexpr char k_spectrum[] = "items/assets/paintkits/set_realism_camo/gsch_sport_color_ramp_psd_f9b8d84e.vtex";
 
 	/* tf2 shaded: lit by the map instead of the camera key */
 	constexpr char k_kv_shaded[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
@@ -714,7 +713,7 @@ namespace
 			g_flMetalness = 0.0
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_5cb77851.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 		})#";
 
@@ -733,7 +732,7 @@ namespace
 			g_flAmbientOcclusionMasking = 0.0
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tIridescentThickness_Mask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -753,7 +752,7 @@ namespace
 			g_flAmbientOcclusionMasking = 0.0
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_f58a63c2.vtex"
 			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 		})#";
@@ -767,7 +766,7 @@ namespace
 			g_flMetalness = 1.0
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 		})#";
 
@@ -781,7 +780,7 @@ namespace
 			g_vTexCoordScale = [1.5, 1.5]
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/models/weapons/customization/paints/antiqued/damascus_psd_cf544394.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 		})#";
 
@@ -796,7 +795,7 @@ namespace
 			g_flMetalness = 1.0
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 		})#";
 
@@ -812,7 +811,7 @@ namespace
 			g_flMetalness = 1.0
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 		})#";
 
@@ -850,7 +849,7 @@ namespace
 			g_vSelfIllumScrollSpeed = [0.0, 0.1]
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/effects/fire_cloud1_color_tga_d783e8ef.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_5cb77851.vtex"
 			g_tSelfIllumMask = resource:"materials/effects/noise_fractal_001_mask_psd_88aff3b4.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -873,26 +872,26 @@ namespace
 			g_flAmbientOcclusionMasking = 0.0
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tIridescentThickness_Mask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 		})#";
 
-	/* atlas lsd ( botox neon ): rainbow bands sliding over the rim */
+	/* atlas lsd ( botox neon ): rainbow bands sliding over the rim. colour texture alpha scales the whole pass: sticker spectrums have 0 */
 	constexpr char k_kv_neon[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d} format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
 		{
 			shader = "csgo_effects.vfx"
 			F_ADDITIVE_BLEND = 1
 			g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-			g_vTexCoordScrollSpeed = [0.2, 0.0]
+			g_vTexCoordScrollSpeed = [0.0, 0.2]
 			g_flFresnelExponent = 3.0
 			g_flFresnelFalloff = 1.0
 			g_flFresnelMax = 0.0
 			g_flFresnelMin = 1.0
 			g_flColorBoost = 4.0
 			g_flOpacityScale = 1.0
-			g_tColor = resource:"items/assets/stickers/community/elemental_craft/holo_rainbow_trail_holo_spectrum_tga_9fefea05.vtex"
+			g_tColor = resource:"items/assets/paintkits/set_realism_camo/gsch_sport_color_ramp_psd_f9b8d84e.vtex"
 			g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -937,7 +936,7 @@ namespace
 			g_flAmbientOcclusionMasking = 0.0
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tIridescentThickness_Mask = resource:"materials/models/weapons/customization/paints/hydrographic/marbleized_psd_29845fe0.vtex"
@@ -959,7 +958,7 @@ namespace
 			g_vSelfIllumScrollSpeed = [0.0, 0.12]
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_5cb77851.vtex"
 			g_tSelfIllumMask = resource:"materials/effects/clouds_001_mask_psd_a537be2a.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -981,7 +980,7 @@ namespace
 			g_vSelfIllumScrollSpeed = [0.04, 0.03]
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_5cb77851.vtex"
 			g_tSelfIllumMask = resource:"materials/de_nuke/hr_nuke/caustics/caustics_004_color_mks_25af7814.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -1003,7 +1002,7 @@ namespace
 			g_vSelfIllumScrollSpeed = [0.06, 0.0]
 			g_bFogEnabled = 0
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_5cb77851.vtex"
 			g_tSelfIllumMask = resource:"materials/effects/clouds_001_mask_psd_a537be2a.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
@@ -1043,7 +1042,7 @@ namespace
 			g_flMetalness = 0.000
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
 		})#";
 
@@ -1060,7 +1059,7 @@ namespace
 			g_flMetalness = 0.000
 			g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
 			g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			g_tNormal = resource:"materials/default/default_normal_tga_f93ac262.vtex"
+			g_tNormal = resource:"materials/default/default_normal_tga_4c6e7391.vtex"
 			g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
 		})#";
 
@@ -1222,12 +1221,8 @@ namespace
 	int kind_of( const int owner )
 	{
 		const int key = owner + 1;
-		if ( key == g_chams.m_preview_occ.load( std::memory_order_relaxed ) )
-			return kind_preview_occ;
-		if ( holds( g_chams.m_preview_hidden, 4, key ) )
-			return kind_preview_hidden;
 		if ( g_chams.m_enemy_enable.load( std::memory_order_relaxed ) ) {
-			if ( holds( g_chams.m_enemies, 64, key ) || key == g_chams.m_preview_vis.load( std::memory_order_relaxed ) )
+			if ( holds( g_chams.m_enemies, 64, key ) )
 				return kind_enemy;
 		}
 		if ( g_chams.m_local_enable.load( std::memory_order_relaxed ) ) {
@@ -1335,26 +1330,20 @@ namespace
 		int visible   = -1;
 		float fade    = 1.f;
 		bool live     = false;
-		if ( key == g_chams.m_preview_vis.load( std::memory_order_relaxed ) )
-			visible = 1;
-		else if ( key == g_chams.m_preview_occ.load( std::memory_order_relaxed ) )
-			visible = 0;
-		else {
-			for ( const auto& slot : g_chams.m_inner ) {
-				const int v = slot.load( std::memory_order_relaxed );
-				if ( !v )
-					break;
-				if ( ( v >> 9 ) == key ) {
-					live    = true;
-					visible = ( v >> 8 ) & 1;
-					fade    = static_cast< float >( v & 255 ) / 255.f;
-					break;
-				}
+		for ( const auto& slot : g_chams.m_inner ) {
+			const int v = slot.load( std::memory_order_relaxed );
+			if ( !v )
+				break;
+			if ( ( v >> 9 ) == key ) {
+				live    = true;
+				visible = ( v >> 8 ) & 1;
+				fade    = static_cast< float >( v & 255 ) / 255.f;
+				break;
 			}
 		}
 		if ( visible < 0 || ( !live && g_chams.m_inner_model.load( std::memory_order_relaxed ) ) )
 			return false;
-		/* live players: csgo look through the d3d11 mask ( n_inner_glow ), one invisible marker pass. menu preview / no hook: core mat */
+		/* live players: csgo look through the d3d11 mask ( n_inner_glow ), one invisible marker pass. no hook: core mat */
 		if ( live && n_inner_glow::marker_ok( visible == 0 ) ) {
 			if ( void* const mark = n_materials::handle_material( g_chams.m_mark[ visible ].load( std::memory_order_relaxed ) ) ) {
 				total = 255.f;
@@ -1436,12 +1425,12 @@ void n_materials::chams_frame( const bool restore )
 
 	if ( !g_mats_created ) {
 		/* damascus / chrome normal are not map resident: unloaded vtex = error checker ( sheen band same ) */
-		for ( const char* vtex : { k_white, k_normal, k_mask, k_waves, k_cracks, k_damascus, k_noise, k_worley, k_fire, k_caustics, k_clouds, k_grid, k_marble, k_spectrum } )
+		for ( const char* vtex : { k_white, k_normal, k_normal_gloss, k_normal_satin, k_normal_rough, k_mask, k_waves, k_cracks, k_damascus, k_noise, k_worley, k_fire, k_caustics, k_clouds, k_grid, k_marble, k_spectrum } )
 			precache( vtex, 'xetv' );
 		for ( int style = 0; style < mat_style_max; ++style ) {
 			for ( int variant = 0; variant < variant_max; ++variant ) {
 				char name[ 96 ];
-				std::snprintf( name, sizeof( name ), "materials/botox/chv_%s_%s.vmat", k_style_names[ style ], k_variant_names[ variant ] );
+				std::snprintf( name, sizeof( name ), "materials/botox/chw_%s_%s.vmat", k_style_names[ style ], k_variant_names[ variant ] );
 				g_chams.m_mats[ variant ][ style ].store( create_material( name, build_kv3( style, variant ).c_str( ) ), std::memory_order_relaxed );
 			}
 		}
@@ -1502,12 +1491,19 @@ void n_materials::chams_frame( const bool restore )
 	}
 }
 
-void n_materials::chams_set_preview( const int vis, const int occ, const int* hidden, const int n_hidden )
+std::string n_materials::chams_preview_material( const int style, const bool occluded, const bool opaque )
 {
-	g_chams.m_preview_vis.store( vis + 1, std::memory_order_relaxed );
-	g_chams.m_preview_occ.store( occ + 1, std::memory_order_relaxed );
-	for ( int i = 0; i < 4; ++i )
-		g_chams.m_preview_hidden[ i ].store( i < n_hidden ? hidden[ i ] + 1 : 0, std::memory_order_relaxed );
+	return style >= 0 && style < mat_style_max ? build_kv3( style, occluded ? variant_xqz : opaque ? variant_opaque : variant_translucent ) : std::string{ };
+}
+
+void n_materials::chams_preview_layers( const bool occluded, chams_layer_t* out, int& count )
+{
+	const group_t& grp = occluded ? g_chams.m_enemy_invis : g_chams.m_enemy_vis;
+	count              = g_chams.m_enemy_enable.load( std::memory_order_relaxed ) ? ( std::min )( grp.m_count.load( std::memory_order_relaxed ), chams_max_layers ) : 0;
+	for ( int i = 0; i < count; ++i ) {
+		out[ i ].style = grp.m_layers[ i ].m_style.load( std::memory_order_relaxed );
+		out[ i ].rgba  = grp.m_layers[ i ].m_rgba.load( std::memory_order_relaxed );
+	}
 }
 
 void n_materials::chams_inner_glow( const inner_glow_target_t* targets, const int n )
@@ -1528,8 +1524,6 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 	if ( g_ctx.m_unloading )
 		return false;
 	const int kind = kind_of( owner );
-	if ( kind == kind_preview_hidden )
-		return true;
 
 	pick_t glow{ };
 	float glow_total = 0.f;
@@ -1541,16 +1535,6 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 		return true;
 	}
 
-	/* behind a wall only the occluded layers show; none = nothing at all */
-	if ( kind == kind_preview_occ ) {
-		const int count = g_chams.m_enemy_enable.load( std::memory_order_relaxed ) ? g_chams.m_enemy_invis.m_count.load( std::memory_order_relaxed ) : 0;
-		for ( int layer = 0; layer < count; ++layer )
-			result = run_pass( original, desc, object, view, buffer, g_chams.m_enemy_invis, nullptr, layer, true );
-		if ( inner )
-			result = inner_passes( original, desc, object, view, buffer, glow, glow_total, result );
-		g_chams.m_drawn[ kind ].fetch_add( 1, std::memory_order_relaxed );
-		return true;
-	}
 
 	const group_t* vis   = &g_chams.m_weapon;
 	const group_t* invis = nullptr;

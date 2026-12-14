@@ -195,6 +195,8 @@ namespace LegSurf
 
 	// commit.cpp (486bf0, 49c6a0)
 	bool Commit(const World& w, const Sit& s, Cand& io);
+	// full-speed approach + stay-on steering in Commit; off while the air stuck bind is held (it brakes instead)
+	extern bool SteerHold;
 
 	// solver.cpp (4a4ce0, adb80, ad870, 487170, 482060, 4823b0)
 	// out is written only on true (Why on false); false also drops the next tick's seed
@@ -240,8 +242,10 @@ namespace LegSurf
 	};
 	extern AirStuckStats LastAirStuck;
 	// live tick only (null otherwise): the bounce candidate through the game's own movement, false = the game does not bounce it
-	// 1 = game keeps it, 0 = game refuses, -1 = no trials left
-	extern int (*BounceGameCheck)(const Result& r);
+	// 1 = game keeps it, 0 = game refuses, -1 = no trials left. Kept = the game's own tick is a bounce; r.Pred becomes the game's tick
+	extern int (*BounceGameCheck)(Result& r);
+	// candidates.cpp: set by the bounce search, rising verifies the model did not pass (contact, no bounce) land here
+	extern std::vector<Cand>* RiseNearMisses;
 
 	// accel.cpp (498700), assist.cpp (49ea30)
 	int AccelVariants(const World& w, const Sit& s, const Cand& best, Plan out[16]);

@@ -8,14 +8,79 @@
 #include "../../features/esp/vp_grenade.h"
 #include "../../features/aimbot/aimbot.h"
 #include "../../utils/perf.h"
+#include "../../features/prediction/server_sanitize.h"
 #include <chrono>
 
 namespace n_practice
 {
 	void rec_begin_cmd(CUserCmd* cmd);
 }
+void view_flip_cmd(CUserCmd* cmd);                         // view.cpp
+void view_flip_features_turned(float from, float to);      // view.cpp
 
 namespace {
+// the server's cmd sanitizer on our final cmd (server_sanitize.h): what it would wrap / zero is predicted the same way here
+void SanitizeLikeServer(CUserCmd* pCmd)
+{
+	CBaseUserCmdPB* const pBase = pCmd->CSGOUserCmd.BaseUserCmd;
+	if (!pBase)
+		return;
+	using namespace server_sanitize;
+	static uint32_t cmds = 0, angles = 0, moves = 0, whens = 0, analog = 0, turns = 0;
+	static float lastFrom = 0.f, lastTo = 0.f;
+	static uint32_t lastCmd = 0;
+	bool any = false;
+	if ((pBase->HasBits & BASE_BITS_VIEWANGLES) && pBase->ViewAngles)
+	{
+		const uint32_t bits = *reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(pBase->ViewAngles) + 0x10);
+		float* const angle = &pBase->ViewAngles->Angle.x;
+		for (int k = 0; k < 3; ++k)
+			if ((bits & (1u << k)) && Set(angle[k], BaseAngle(angle[k])))
+				any = true, ++angles;
+	}
+	if ((pBase->HasBits & BASE_BITS_FORWARDMOVE) && Set(pBase->ForwardMove, Limit(pBase->ForwardMove, 10.f)))
+		any = true, ++moves;
+	if ((pBase->HasBits & BASE_BITS_LEFTMOVE) && Set(pBase->SideMove, Limit(pBase->SideMove, 10.f)))
+		any = true, ++moves;
+	if ((pBase->HasBits & BASE_BITS_UPMOVE) && Set(pBase->UpMove, Limit(pBase->UpMove, 10.f)))
+		any = true, ++moves;
+	auto& steps = pBase->SubtickMoves;
+	const int count = steps.pRep ? (steps.nCurrentSize < steps.pRep->nAllocatedSize ? steps.nCurrentSize : steps.pRep->nAllocatedSize) : 0;
+	for (int i = 0; i < count; ++i)
+	{
+		CSubtickMoveStep* const s = steps.pRep->tElements[i];
+		if (!s)
+			continue;
+		const uint32_t bits = s->HasBits;
+		if ((bits & MOVESTEP_BITS_WHEN) && Set(s->When, Limit(s->When, 2.f)))
+			any = true, ++whens;
+		if ((bits & MOVESTEP_BITS_ANALOG_FORWARD_DELTA) && Set(s->AnalogForwardDelta, Limit(s->AnalogForwardDelta, 10.f)))
+			any = true, ++analog;
+		if ((bits & MOVESTEP_BITS_ANALOG_LEFT_DELTA) && Set(s->AnalogLeftDelta, Limit(s->AnalogLeftDelta, 10.f)))
+			any = true, ++analog;
+		if ((bits & MOVESTEP_BITS_ANALOG_PITCH_DELTA) && Set(s->AnalogPitchDelta, StepAngle(s->AnalogPitchDelta)))
+			any = true, ++turns;
+		if (bits & MOVESTEP_BITS_ANALOG_YAW_DELTA)
+		{
+			const float from = s->AnalogYawDelta;
+			if (Set(s->AnalogYawDelta, StepAngle(from)))
+			{
+				any = true, ++turns;
+				lastFrom = from, lastTo = s->AnalogYawDelta, lastCmd = pCmd->CommandNumber;
+			}
+		}
+	}
+	cmds += any ? 1 : 0;
+	static ULONGLONG lastLog = 0;
+	if (cmds && GetTickCount64() - lastLog > 5000)
+	{
+		lastLog = GetTickCount64();
+		MESSAGE_INFO("[cmd] server sanitizer: %u cmds had values it changes, now predicted as the server runs them (view angle %u, move %u, step when %u, step move %u, step pitch / yaw %u; last yaw delta cmd %u %.3f -> %.3f)",
+			cmds, angles, moves, whens, analog, turns, lastCmd, lastFrom, lastTo);
+		cmds = angles = moves = whens = analog = turns = 0;
+	}
+}
+
 void FixCmdButtons(CUserCmd* pCmd, bool shouldCorrect)
 {
 	if (!pCmd || !pCmd->Base() || !Prediction::Pre.Valid || !Prediction::Post.Valid)
@@ -95,6 +160,10 @@ void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 		Prediction::RestoreBeforeMove(pUserCmd);
 	}
 
+	const Vector3D* const pView = Interfaces::pCSGOInput ? Interfaces::pCSGOInput->GetViewAngles() : nullptr;
+	const float yawBefore = pView ? pView->y : 0.f;
+	view_flip_cmd(pUserCmd);
+
 	// before anything reads the cmd: your input snapshot, a playing route's frame goes on
 	{
 		PERF_SCOPE("cm rec_begin_cmd");
@@ -135,6 +204,8 @@ void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 		g_lua.on_create_move(reinterpret_cast<c_user_cmd*>(pUserCmd), nullptr, false);
 	}
 
+	SanitizeLikeServer(pUserCmd);
+
 	// what the cmd carries as it goes out, after every module and lua: where the next tick starts
 	{
 		PERF_SCOPE("cm NoteSent");
@@ -144,5 +215,8 @@ void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 		PERF_SCOPE("cm TickCompareSent ( tickdiag )");
 		Prediction::TickCompareSent(pUserCmd);
 	}
+
+	if (const Vector3D* const pViewAfter = pView ? Interfaces::pCSGOInput->GetViewAngles() : nullptr)
+		view_flip_features_turned(yawBefore, pViewAfter->y);
 
 }

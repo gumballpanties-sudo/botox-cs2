@@ -4,6 +4,7 @@
 #include "../../menu/menu_deps.h"
 #include "run_command_trial.h"
 #include "net_queue.h"
+#include "exact_start.h"
 #include "../../schema/schema.h"
 #include "../../../valve/interfaces/global_vars.h"
 
@@ -209,6 +210,33 @@ static PredictedState Capture(C_CSPlayerPawn* pPawn)
 namespace {
 uint32_t JumpErrorRows = 0, JumpErrorBehind = 0, JumpErrorSynced = 0, OriginSynced = 0;
 float JumpErrorMaxOff = 0.f, OriginMaxOff = 0.f, VelocityMaxOff = 0.f;
+
+exact_start::Book ExactStarts;
+uint32_t StartsPutBack = 0, StartsElsewhere = 0, StartsSame = 0;
+float StartOriginOff = 0.f, StartVelocityOff = 0.f, StartRestOff = 0.f;
+// where in a run the put backs / real mispredictions fall (a run = the engine predicting from a cmd's start on)
+// [0] a snapshot run's first cmd (server data), [1] the newest cmd predicted again (no server data), [2] later in a run
+uint32_t PutBackAt[3] = {}, ElsewhereAt[3] = {}, PutBackNotRounding = 0, PiecesWentOn = 0;
+uint32_t NotRounding[5] = {}; // x, y, z, velocity, rest: put backs at a run's first cmd the net's rounding cannot explain
+float PutBackAxis[7] = {};
+uint32_t PieceLabel = 0, RunLabel = 0, NewestLabel = 0;
+bool RunLogged = false;
+
+// tick starts against the end they go on from: [0] real prediction, [1] our trials; by exact_start::Link
+exact_start::Chain RealChain, TrialChain;
+uint64_t TrialSerial = 0;
+int TrialTick = 0, RunPieces = 0;
+uint32_t Links[2][4] = {};
+float LinkBreakOff[2] = {};
+
+// listen server: its exact end of a cmd vs the client's start of the next (taken before SyncJumpError writes)
+struct
+{
+	bool Armed = false;
+	uint32_t Label = 0;
+	float Server[3] = {};
+	ULONGLONG Last = 0;
+} Proof;
 
 }
 
@@ -496,6 +524,16 @@ void Prediction::SyncJumpError(const CUserCmd* pCmd)
 		++JumpErrorBehind;
 		return;
 	}
+	// the client runs cmd N with m_nLastCommandNumberProcessed = N - 1: the server's `command` is the next cmd's label
+	float proofEnd[3];
+	std::memcpy(proofEnd, words, 12);
+	const bool snapsHere = exact_start::Snap(proofEnd[0]) != proofEnd[0] || exact_start::Snap(proofEnd[1]) != proofEnd[1] || exact_start::Snap(proofEnd[2]) != proofEnd[2];
+	if (!Proof.Armed && snapsHere && GetTickCount64() - Proof.Last >= 3000)
+	{
+		Proof.Armed = true;
+		Proof.Label = command;
+		std::memcpy(Proof.Server, words, 12);
+	}
 	static const uint32_t servicesOffset = SchemaManager::FindOffsetIn("C_BasePlayerPawn", "m_pMovementServices");
 	static const uint32_t errorOffset = SchemaManager::FindOffsetIn("CCSPlayer_MovementServices", "m_flAccumulatedJumpError");
 	const uintptr_t clientServices = servicesOffset ? *reinterpret_cast<uintptr_t*>(reinterpret_cast<uintptr_t>(pawn) + servicesOffset) : 0;
@@ -519,6 +557,12 @@ void Prediction::SyncJumpError(const CUserCmd* pCmd)
 		std::memcpy(serverVelocity, words + 3, 12);
 		for (int k = 0; k < 3; ++k)
 		{
+			// origin = node m_vecOrigin = Snap(abs): compare the client's exact end (chain) if it is that copy, else a copy of the
+			// server's exact abs is no difference
+			if (RealChain.Have && RealChain.Label + 1 == command && exact_start::Snap(RealChain.End[k]) == origin[k])
+				origin[k] = RealChain.End[k];
+			else if (origin[k] == exact_start::Snap(serverOrigin[k]))
+				origin[k] = serverOrigin[k];
 			finite = finite && std::isfinite(origin[k]) && std::isfinite(velocity[k]);
 			originOff = (std::max)(originOff, std::fabs(origin[k] - serverOrigin[k]));
 			velocityOff = (std::max)(velocityOff, std::fabs(velocity[k] - serverVelocity[k]));
@@ -663,6 +707,7 @@ namespace
 		uint32_t Acked = 0, SubstituteCount = 0, TrialSubstituteCount = 0, SlowCount = 0, SlowSubstituteCount = 0;
 		float MaxWorkMs = 0.f;
 		ULONGLONG LastLog = 0;
+		struct AckedCmd { int Command = 0; bool Substitute = false; } Seen[256]; // number & 0xff: what the server ran
 	} netState;
 
 	float GetNumber(const CConVar* var)
@@ -789,7 +834,9 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 		for (int number = net_queue::FirstUnchecked(netState.LastChecked, executed); number <= executed; ++number)
 		{
 			++netState.Acked;
-			if (Substituted(client, number))
+			const bool substitute = Substituted(client, number);
+			netState.Seen[number & 0xff] = { number, substitute };
+			if (substitute)
 			{
 				++netState.SubstituteCount;
 				netState.TrialSubstituteCount += netState.TrialCmd[number & 0xff];
@@ -819,11 +866,9 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 		netState.RateCount = 0;
 		netState.RateStart = now;
 	}
-	if (g_ctx.m_unloading || !GET_VARIABLE(g_variables.m_mv_net_buffer, bool))
-	{
-		// auto level + quiet window kept: they describe the connection, not the switch (19:21:57 off/on restarted at 0)
-		QueueRestore(g_ctx.m_unloading ? "eject" : "high ping buffer off");
-	}
+	// no switch (user 12-13): the level follows ping + substitutes alone, ping 0 (listen server) holds nothing
+	if (g_ctx.m_unloading)
+		QueueRestore("eject");
 	else if (ping > 0)
 	{
 		if (const int level = net_queue::Step(netState.Auto, static_cast<double>(now) / 1000.0, ping, substituted); level > 0)
@@ -846,7 +891,214 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 	Corrections = Checked = ShootCalls = ShootMisses = 0;
 	JumpErrorRows = JumpErrorBehind = JumpErrorSynced = OriginSynced = 0;
 	JumpErrorMaxOff = OriginMaxOff = VelocityMaxOff = 0.f;
+	if (StartsPutBack || StartsElsewhere)
+		MESSAGE_INFO("[prediction] run again from a snapshot: %u move starts rounded by it, put back exactly (max off %.6f u, %.5f u/s, rest %.6f); %u starts somewhere else (real mispredictions), %u the same",
+			StartsPutBack, StartOriginOff, StartVelocityOff, StartRestOff, StartsElsewhere, StartsSame);
+	StartsPutBack = StartsElsewhere = StartsSame = 0;
+	StartOriginOff = StartVelocityOff = StartRestOff = 0.f;
+	if (PutBackAt[0] || PutBackAt[1] || PutBackAt[2] || ElsewhereAt[0] || ElsewhereAt[1] || ElsewhereAt[2] || PiecesWentOn)
+		MESSAGE_INFO("[prediction] move starts: put back %u at a snapshot run's first cmd (%u not the net's rounding: x %u y %u z %u velocity %u rest %u) + %u with the last piece's cmd (no new server data: online a red flag) + %u later in a run, max off x %.6f y %.6f z %.6f u, v %.5f %.5f %.5f u/s, rest %.6f | somewhere else %u at a snapshot run's first cmd + %u later | %u pieces went on from the last one, left alone",
+			PutBackAt[0], PutBackNotRounding, NotRounding[0], NotRounding[1], NotRounding[2], NotRounding[3], NotRounding[4], PutBackAt[1], PutBackAt[2], PutBackAxis[0],
+			PutBackAxis[1], PutBackAxis[2], PutBackAxis[3], PutBackAxis[4], PutBackAxis[5], PutBackAxis[6], ElsewhereAt[0], ElsewhereAt[1] + ElsewhereAt[2], PiecesWentOn);
+	PutBackNotRounding = PiecesWentOn = 0;
+	std::fill(std::begin(PutBackAt), std::end(PutBackAt), 0u);
+	std::fill(std::begin(ElsewhereAt), std::end(ElsewhereAt), 0u);
+	std::fill(std::begin(NotRounding), std::end(NotRounding), 0u);
+	std::fill(std::begin(PutBackAxis), std::end(PutBackAxis), 0.f);
+	if (Links[0][1] || Links[0][2] || Links[0][3] || Links[1][1] || Links[1][2] || Links[1][3])
+		MESSAGE_INFO("[prediction] tick starts: real %u were the snapped copy of the last end and got it back, %u already exact, %u chain breaks (max %.6f u), %u no link | trials %u snapped -> end, %u exact, %u breaks (max %.6f u), %u no link",
+			Links[0][2], Links[0][1], Links[0][3], LinkBreakOff[0], Links[0][0], Links[1][2], Links[1][1], Links[1][3], LinkBreakOff[1], Links[1][0]);
+	std::memset(Links, 0, sizeof(Links));
+	LinkBreakOff[0] = LinkBreakOff[1] = 0.f;
 	MaxCorrection = MaxVelocityCorrection = MaxShootDiff = 0.f;
+}
+
+// the first real misprediction of a run: how far off our start, and what the server state looked like (12-13: online bursts
+// every 3-6 s also in plain running, deathmatch tagging / bodies or movement?)
+static void LogMisprediction(uint32_t label, const exact_start::Start& got, const exact_start::Start& ours, int where, uintptr_t pawn, const uint8_t* services)
+{
+	if (RunLogged)
+		return;
+	RunLogged = true;
+	static ULONGLONG last = 0;
+	const ULONGLONG now = GetTickCount64();
+	if (now - last < 250)
+		return;
+	last = now;
+	static const uint32_t flagsOffset = SchemaManager::FindOffsetIn("C_BaseEntity", "m_fFlags");
+	static const uint32_t healthOffset = SchemaManager::FindOffsetIn("C_BaseEntity", "m_iHealth");
+	static const uint32_t modifierOffset = SchemaManager::FindOffsetIn("C_CSPlayerPawn", "m_flVelocityModifier");
+	static const uint32_t duckOffset = SchemaManager::FindOffsetIn("CCSPlayer_MovementServices", "m_flDuckAmount");
+	const uint32_t flags = flagsOffset ? *reinterpret_cast<const uint32_t*>(pawn + flagsOffset) : 0;
+	const int health = healthOffset ? *reinterpret_cast<const int*>(pawn + healthOffset) : -1;
+	const float modifier = modifierOffset ? *reinterpret_cast<const float*>(pawn + modifierOffset) : NAN;
+	const float duck = duckOffset ? *reinterpret_cast<const float*>(services + duckOffset) : NAN;
+	// the 16 cmds before it: a late one the server ran as a substitute explains a split
+	int substitutes = 0, known = 0;
+	for (uint32_t k = 1; k <= 16; ++k)
+		if (const int s = Prediction::RanAsSubstitute(label + 1 - k); s >= 0)
+			++known, substitutes += s;
+	MESSAGE_INFO("[prediction] misprediction: cmd %u starts off ours by %+.6f %+.6f %+.6f u, %+.5f %+.5f %+.5f u/s, rest %+.6f (%s, run from cmd %u, %u cmds before the newest) | %s, duck %.3f, velocity modifier %.3f, health %d | substitutes in the 16 cmds before %d of %d known",
+		label + 1, got.Origin[0] - ours.Origin[0], got.Origin[1] - ours.Origin[1], got.Origin[2] - ours.Origin[2], got.Velocity[0] - ours.Velocity[0],
+		got.Velocity[1] - ours.Velocity[1], got.Velocity[2] - ours.Velocity[2], got.Rest - ours.Rest,
+		where == 0 ? "a snapshot run's first cmd" : "later in the run", RunLabel + 1,
+		NewestLabel - label, (flags & 1) ? "on the ground" : "in the air", duck, modifier, health, substitutes, known);
+}
+
+void __fastcall Prediction::hkWalkOrAir(void* pServices, uint8_t* pMove, bool checked)
+{
+	constexpr uint32_t MOVE_VELOCITY = 0x38, MOVE_ORIGIN = 0xc8; // air_probe.cpp
+	static const uint32_t servicesOffset = SchemaManager::FindOffsetIn("C_BasePlayerPawn", "m_pMovementServices");
+	static const uint32_t processedOffset = SchemaManager::FindOffsetIn("CPlayer_MovementServices", "m_nLastCommandNumberProcessed");
+	static const uint32_t restOffset = SchemaManager::FindOffsetIn("CCSPlayer_MovementServices", "m_flAccumulatedJumpError");
+	const uintptr_t pawn = reinterpret_cast<uintptr_t>(Globals::LocalPlayerPawn);
+	uint8_t* const services = static_cast<uint8_t*>(pServices);
+	const bool own = !g_ctx.m_unloading && pawn && pServices && pMove && servicesOffset && processedOffset && restOffset &&
+		*reinterpret_cast<void**>(pawn + servicesOffset) == pServices;
+	const bool trial = own && RunCommandTrial::Running();
+	const bool tracked = own && !trial;
+	const uint32_t label = own ? *reinterpret_cast<const uint32_t*>(services + processedOffset) : 0;
+	const auto count = [](int side, exact_start::Link link, const float end[3], const float origin[3])
+		{
+			++Links[side][static_cast<int>(link)];
+			if (link == exact_start::Link::Broken && exact_start::Off(end, origin) < 1.f)
+				LinkBreakOff[side] = (std::max)(LinkBreakOff[side], exact_start::Off(end, origin));
+		};
+	if (trial)
+	{
+		// a tick's first piece: the trial's first tick runs from the live pawn = the newest real end (label = processed, the
+		// same cmd or the next); later ticks go on from the trial's own last piece. Never the Book: trials are not the game's.
+		const uint64_t serial = RunCommandTrial::Trials();
+		const int index = RunCommandTrial::CommandIndex();
+		if (serial != TrialSerial)
+		{
+			TrialSerial = serial;
+			TrialChain.Have = false;
+			TrialTick = index - 1;
+		}
+		if (index != TrialTick)
+		{
+			TrialTick = index;
+			float origin[3];
+			std::memcpy(origin, pMove + MOVE_ORIGIN, 12);
+			const bool live = RunCommandTrial::LiveTick();
+			const float* const end = live ? RealChain.End : TrialChain.End;
+			const exact_start::Link link = !live ? TrialChain.Start(static_cast<uint32_t>(index), origin) :
+				RealChain.Have && label - RealChain.Label <= 1 ? exact_start::Continue(RealChain.End, origin) : exact_start::Link::None;
+			count(1, link, end, origin);
+			if (link == exact_start::Link::PutBack || link == exact_start::Link::Broken)
+				std::memcpy(pMove + MOVE_ORIGIN, origin, 12);
+		}
+	}
+	exact_start::Start game;
+	if (tracked)
+	{
+		exact_start::Start start;
+		std::memcpy(start.Origin, pMove + MOVE_ORIGIN, 12);
+		std::memcpy(start.Velocity, pMove + MOVE_VELOCITY, 12);
+		std::memcpy(&start.Rest, services + restOffset, 4);
+		game = start;
+		const exact_start::Link link = RealChain.Start(label, start.Origin);
+		if (label != PieceLabel)
+			count(0, link, RealChain.End, game.Origin);
+		if (link == exact_start::Link::PutBack || link == exact_start::Link::Broken)
+			std::memcpy(pMove + MOVE_ORIGIN, start.Origin, 12);
+		const exact_start::Start found = start;
+		exact_start::Start ours = start;
+		const exact_start::Seen seen = ExactStarts.Piece(label, start, &ours);
+		RunPieces = seen == exact_start::Seen::WentOn ? RunPieces + 1 : 1;
+		if (seen == exact_start::Seen::WentOn)
+			++PiecesWentOn;
+		else
+		{
+			// the label went back: a run from a snapshot; stayed: the last piece's cmd again (no new server data)
+			const int where = label < PieceLabel ? 0 : label == PieceLabel ? 1 : 2;
+			if (where == 0)
+			{
+				RunLabel = label;
+				RunLogged = false;
+			}
+			// a reconnect starts the cmd numbers over
+			if (label > NewestLabel || NewestLabel - label > 4096)
+				NewestLabel = label;
+			switch (seen)
+			{
+			case exact_start::Seen::PutBack:
+				std::memcpy(pMove + MOVE_ORIGIN, start.Origin, 12);
+				std::memcpy(pMove + MOVE_VELOCITY, start.Velocity, 12);
+				std::memcpy(services + restOffset, &start.Rest, 4);
+				++StartsPutBack;
+				StartOriginOff = (std::max)(StartOriginOff, exact_start::Off(found.Origin, start.Origin));
+				StartVelocityOff = (std::max)(StartVelocityOff, exact_start::Off(found.Velocity, start.Velocity));
+				StartRestOff = (std::max)(StartRestOff, std::fabs(found.Rest - start.Rest));
+				++PutBackAt[where];
+				if (const int mask = where == 0 ? exact_start::NetRounding(start, found) : 0)
+				{
+					++PutBackNotRounding;
+					for (int k = 0; k < 5; ++k)
+						NotRounding[k] += (mask >> k) & 1;
+				}
+				for (int k = 0; k < 3; ++k)
+				{
+					PutBackAxis[k] = (std::max)(PutBackAxis[k], std::fabs(found.Origin[k] - start.Origin[k]));
+					PutBackAxis[3 + k] = (std::max)(PutBackAxis[3 + k], std::fabs(found.Velocity[k] - start.Velocity[k]));
+				}
+				PutBackAxis[6] = (std::max)(PutBackAxis[6], std::fabs(found.Rest - start.Rest));
+				break;
+			case exact_start::Seen::Elsewhere:
+				++StartsElsewhere;
+				++ElsewhereAt[where];
+				LogMisprediction(label, found, ours, where, pawn, services);
+				break;
+			case exact_start::Seen::Same: ++StartsSame; break;
+			default: break;
+			}
+		}
+		if (Proof.Armed)
+		{
+			const int32_t ahead = static_cast<int32_t>(label - Proof.Label);
+			if (ahead == 0)
+			{
+				static const char* const LINKS[] = { "no link", "already exact", "snapped copy -> end", "chain break" };
+				static const char* const SEEN[] = { "book first", "book same", "book put back", "book elsewhere", "book went on" };
+				float used[3];
+				std::memcpy(used, pMove + MOVE_ORIGIN, 12);
+				const float snapped[3] = { exact_start::Snap(Proof.Server[0]), exact_start::Snap(Proof.Server[1]), exact_start::Snap(Proof.Server[2]) };
+				uint32_t s[3], f[3], u[3];
+				std::memcpy(s, Proof.Server, 12);
+				std::memcpy(f, game.Origin, 12);
+				std::memcpy(u, used, 12);
+				MESSAGE_INFO("[prediction] listen proof: server end of cmd %u %08x %08x %08x (%.6f %.6f %.6f) | client start of cmd %u found %08x %08x %08x, used %08x %08x %08x (%s, %s, %s) | found == Snap(server) %s, found == server %s, used == server %s",
+					label, s[0], s[1], s[2], Proof.Server[0], Proof.Server[1], Proof.Server[2], label + 1, f[0], f[1], f[2], u[0], u[1], u[2],
+					label < PieceLabel ? "a run from a snapshot" : label == PieceLabel ? "the cmd again" : "next cmd", LINKS[static_cast<int>(link)],
+					SEEN[static_cast<int>(seen)], !std::memcmp(snapped, game.Origin, 12) ? "yes" : "NO", !std::memcmp(Proof.Server, game.Origin, 12) ? "yes" : "no",
+					!std::memcmp(Proof.Server, used, 12) ? "yes" : "NO");
+				Proof.Armed = false;
+				Proof.Last = GetTickCount64();
+			}
+			else if (ahead > 0 || ahead < -4096)
+				Proof.Armed = false;
+		}
+		PieceLabel = label;
+	}
+	oWalkOrAir(pServices, pMove, checked);
+	if (tracked)
+	{
+		exact_start::Start end;
+		std::memcpy(end.Origin, pMove + MOVE_ORIGIN, 12);
+		std::memcpy(end.Velocity, pMove + MOVE_VELOCITY, 12);
+		std::memcpy(&end.Rest, services + restOffset, 4);
+		ExactStarts.Ended(label, end);
+		RealChain.Ended(label, end.Origin, RunPieces);
+	}
+	else if (trial)
+		TrialChain.Ended(static_cast<uint32_t>(TrialTick), reinterpret_cast<const float*>(pMove + MOVE_ORIGIN));
+}
+
+int Prediction::RanAsSubstitute(uint32_t cmd)
+{
+	const auto& seen = netState.Seen[cmd & 0xff];
+	return seen.Command == static_cast<int>(cmd) ? (seen.Substitute ? 1 : 0) : -1;
 }
 
 void Prediction::NetRestore()
@@ -857,6 +1109,10 @@ void Prediction::NetRestore()
 	netState.Auto.LastTrouble = static_cast<double>(GetTickCount64()) / 1000.0;
 	netState.LastChecked = 0;
 	PostNodeValid = false;
+	// the next server's cmd numbers start over
+	NewestLabel = PieceLabel = RunLabel = 0;
+	RunLogged = false;
+	RealChain.Have = TrialChain.Have = Proof.Armed = false;
 }
 
 // ---- diag 12-10: our trial of a ps ride cmd vs the real tick (hull props: trials fall, the real game holds) ----

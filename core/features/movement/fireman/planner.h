@@ -203,7 +203,8 @@ inline bool reachable(const prediction::State &s,const Target &t,Vec half,const 
 {
     const float gap=horizontal(alignment_goal(s,t,half,false,true)-position(s));
     if(gap<=64)return true;
-    const float window=time_to_height(s.origin[2],s.velocity[2],catch_height(t,half),physics.gravity)-.2f;
+    // 12-13 (log a18..a29 floor hops refused): arrival may fall inside the catch window, 2 ticks kept for the grab
+    const float window=time_to_height(s.origin[2],s.velocity[2],catch_height(t,half),physics.gravity)-2.f/64;
     if(!(window>0))return false;
     // approach_action strafes (wish across the velocity): v^2 grows air_cap^2/2 a tick, a straight push stalls at air_cap
     float v2=std::max(horizontal(velocity(s)),physics.air_cap);v2*=v2;float reach=8;
@@ -247,7 +248,8 @@ inline Action approach_action(const prediction::State &s,const Target &t,Vec hal
     // wishspeed cap. The wish direction turns while there is braking room.
     // Enumerate legal yaw proposals, keeping the same measured target.
     const float speed=horizontal(vel),toward=closing_speed(distance,physics);
-    if((!grab||rush)&&distance>24&&speed>28&&toward>speed+1&&
+    // 12-13 (log a13/a34): no distance / speed floor; a straight push stalls at the air cap (21u in 45 ticks on a floor hop)
+    if((!grab||rush)&&toward>speed+1&&
         distance>brake_travel(speed,physics.acceleration,1.f/64)+8)
     {
         const Vec n=error*(1/distance),tangent{-n.y,n.x,0};

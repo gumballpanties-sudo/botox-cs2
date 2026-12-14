@@ -3,19 +3,27 @@
 #include "../misc/misc.h"
 
 #include <cstring>
+#include <format>
 
-/* cs2 clan tag = CCSPlayerController::m_szClan ( CUtlSymbolLarge, a const char* ). the server fills it from the GC
-   ( CMsgGCCStrike15_v2_SetClanId: steam group tags only ), so typed text never reaches other players: this tag is drawn on your
-   screen ( scoreboard / killfeed / nametags, what a frag video records ). the game's clan rebuild ( client 0x18089f520 ) turns
-   m_szClan into m_sSanitizedClanTag + m_bIsPlayerNameDirty ( ui refresh ); m_szClan is pointed at our buffer, then rebuilt.
-   the server's symbol comes back on its next network update: seen next paint and written over again */
+/* cs2 has no client clan tag path ( no cl_clanid / SetClanTag, m_szClan is server-set from the GC ): the tag rides the
+   player name as "<tag> <name>" through `setinfo name`, like velocity-cs2 */
 namespace
 {
-	char s_buffer[ 64 ]{ };
-	CCSPlayerController* s_controller = nullptr;
-	const char* s_server_clan         = nullptr;
-	std::string s_written{ };
-	bool s_logged                     = false;
+	/* "name" convar flags ( CConVar +0x30 ): setinfo handler engine2 0x180100fd0 needs USERINFO ( 1 << 9 ), refuses on 1 << 10 */
+	constexpr std::uint32_t k_flag_protected = 1u << 5, k_flag_userinfo = 1u << 9, k_flag_restricted = 1u << 10;
+
+	CConVar* s_name_convar = nullptr;
+	std::uint32_t s_flags_original = 0;
+	bool s_flags_changed           = false;
+	double s_flags_restore_at      = 0.0;
+
+	bool s_active = false;
+	std::string s_original{ }, s_last_sent{ };
+	double s_last_send     = -100.0;
+	double s_min_interval  = 0.5;
+	bool s_echo_checked    = true;
+	int s_misses           = 0;
+	bool s_echo_ok_logged  = false;
 	std::atomic< bool > s_restore_done{ false };
 
 	int stage                   = 0;
@@ -198,45 +206,93 @@ namespace
 		return g_utilities.truncate_utf8( tag, n_misc::k_clantag_bytes );
 	}
 
-	using fn_rebuild_t = void( __fastcall* )( void* );
-
-	fn_rebuild_t rebuild_fn( )
+	std::string unquoted( std::string text )
 	{
-		static const auto fn = [ ] {
-			const auto found = reinterpret_cast< fn_rebuild_t >( Utils::Memory::SignatureScan(
-				"client.dll", "48 89 5C 24 10 48 89 74 24 18 55 57 41 56 48 8D AC 24 40 FC FF FF 48 81 EC C0 04 00 00 48 8B 81 ? ? ? ? 48 8D 3D" ) );
-			n_extras::log( "clantag: clan rebuild %p ( null = clantag off )", reinterpret_cast< void* >( found ) );
-			return found;
-		}( );
-		return fn;
+		std::erase( text, '"' );
+		return text;
 	}
 
-	void seh_rebuild( const fn_rebuild_t fn, void* controller )
+	void send_name( const std::string& name )
 	{
-		__try {
-			fn( controller );
-		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
-		}
+		n_misc_impl::exec_now( std::format( "setinfo name \"{}\"", unquoted( name ) ).c_str( ) );
+		s_last_sent    = name;
+		s_last_send    = n_extras::now( );
+		s_echo_checked = false;
+		if ( GET_VARIABLE( g_variables.m_debug_log, bool ) )
+			n_extras::log( "clantag: setinfo name '%s'", name.c_str( ) );
 	}
 
-	const char** clan_field( CCSPlayerController* controller ) { return n_extras::field< const char* >( controller, "CCSPlayerController", "m_szClan" ); }
+	CCSPlayerController* local_controller( ) { return CCSPlayerController::GetLocalPlayer( ); }
 
-	/* puts the server's symbol back while the controller still is the one we wrote */
-	void restore( )
+	std::string server_name( )
 	{
-		CCSPlayerController* const local = CCSPlayerController::GetLocalPlayer( );
-		if ( s_controller && local == s_controller ) {
-			const char** field = clan_field( s_controller );
-			if ( field && *field == s_buffer ) {
-				*field = s_server_clan;
-				if ( const fn_rebuild_t fn = rebuild_fn( ) )
-					seh_rebuild( fn, s_controller );
-				n_misc_impl::player_ui_refresh( EntitySystem::GetEntityIndex( reinterpret_cast< C_BaseEntity* >( s_controller ) ) - 1 );
-			}
+		const char* const* name = n_extras::field< const char* >( local_controller( ), "CCSPlayerController", "m_sSanitizedPlayerName" );
+		return name && *name ? std::string( *name, strnlen( *name, 127 ) ) : std::string( );
+	}
+
+	bool unlock_name_convar( )
+	{
+		if ( !s_name_convar && Interfaces::pConVar )
+			s_name_convar = Interfaces::pConVar->GetConVar( "name" );
+		if ( !s_name_convar )
+			return false;
+		if ( !s_flags_changed ) {
+			s_flags_original = s_name_convar->nFlags;
+			s_flags_changed  = true;
+			n_extras::log( "clantag: name convar flags %08x", s_flags_original );
 		}
-		s_controller  = nullptr;
-		s_server_clan = nullptr;
-		s_written.clear( );
+		s_name_convar->nFlags = ( s_name_convar->nFlags | k_flag_userinfo ) & ~( k_flag_protected | k_flag_restricted );
+		s_flags_restore_at    = 0.0;
+		return true;
+	}
+
+	void restore_flags( )
+	{
+		if ( s_flags_changed && s_name_convar )
+			s_name_convar->nFlags = s_flags_original;
+		s_flags_changed    = false;
+		s_flags_restore_at = 0.0;
+	}
+
+	void deactivate( const bool can_send )
+	{
+		if ( s_active && can_send && !s_original.empty( ) && s_last_sent != s_original ) {
+			send_name( s_original );
+			n_extras::log( "clantag: restored name '%s'", s_original.c_str( ) );
+		}
+		s_active = false;
+		s_last_sent.clear( );
+		s_echo_checked = true;
+		s_misses       = 0;
+		s_min_interval = 0.5;
+		/* setinfo can run a frame later: keep the convar open a moment */
+		if ( s_flags_changed && s_flags_restore_at == 0.0 )
+			s_flags_restore_at = n_extras::now( ) + 1.0;
+	}
+
+	/* server echo ( sanitized name, case-insensitive ): 3 misses in a row = the server is limiting, back off */
+	void check_echo( const double now )
+	{
+		if ( s_echo_checked || now - s_last_send < 2.0 )
+			return;
+		s_echo_checked = true;
+
+		const std::string echo = server_name( );
+		const char* const raw  = n_extras::field< char >( local_controller( ), "CBasePlayerController", "m_iszPlayerName" );
+		const bool raw_match   = raw && !_strnicmp( raw, s_last_sent.c_str( ), 127 );
+		if ( raw_match || ( !echo.empty( ) && !_stricmp( echo.c_str( ), s_last_sent.c_str( ) ) ) ) {
+			s_misses = 0;
+			if ( !std::exchange( s_echo_ok_logged, true ) )
+				n_extras::log( "clantag: server applied '%s'", echo.c_str( ) );
+			return;
+		}
+
+		if ( ++s_misses >= 3 ) {
+			s_misses       = 0;
+			s_min_interval = ( std::min )( s_min_interval * 2.0, 8.0 );
+			n_extras::log( "clantag: server not applying names ( shows '%s', sent '%s' ), limited? next sends %.1f s apart", echo.c_str( ),
+			               s_last_sent.c_str( ), s_min_interval );
+		}
 	}
 }
 
@@ -246,63 +302,65 @@ void n_extras_clantag::shutdown( )
 {
 	for ( int i = 0; i < 100 && !s_restore_done; i++ )
 		Sleep( 10 );
+	/* restore setinfo was queued on the game thread: let it run before the convar locks again */
+	if ( s_flags_changed )
+		Sleep( 500 );
+	restore_flags( );
 }
 
 void n_extras_clantag::on_frame_stage( int ) { }
 void n_extras_clantag::on_override_view( CViewSetup* ) { }
 
-/* game thread: m_szClan is only read by the rebuild, which runs here and on network updates */
 void n_extras_clantag::on_paint( )
 {
+	const bool in_game = Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( ) && local_controller( );
+
 	if ( g_ctx.m_unloading ) {
 		if ( !s_restore_done ) {
-			restore( );
+			deactivate( in_game );
 			s_restore_done = true;
 		}
 		return;
 	}
 
+	const double now = n_extras::now( );
+	if ( s_flags_restore_at != 0.0 && now >= s_flags_restore_at && !s_active )
+		restore_flags( );
+
 	const bool want = GET_VARIABLE( g_variables.m_clantag, bool ) && !GET_VARIABLE( g_variables.m_safe_mode, bool );
-	CCSPlayerController* const local = Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( ) ? CCSPlayerController::GetLocalPlayer( ) : nullptr;
-	if ( !want || !local ) {
-		if ( s_controller )
-			restore( );
+	if ( !want ) {
+		deactivate( in_game );
 		return;
 	}
-
-	const fn_rebuild_t fn = rebuild_fn( );
-	const char** field    = clan_field( local );
-	if ( !fn || !field )
+	if ( !in_game )
 		return;
 
-	/* new controller ( map change, reconnect ): the old one is gone, never touch it */
-	if ( local != s_controller ) {
-		s_controller  = local;
-		s_server_clan = nullptr;
-		s_written.clear( );
+	if ( !s_active ) {
+		/* keep the first real name across maps ( controller is recreated, our tagged name would come back ) */
+		if ( s_original.empty( ) )
+			s_original = server_name( );
+		if ( s_original.empty( ) || !unlock_name_convar( ) )
+			return;
+		s_active = true;
+		n_extras::log( "clantag: original name '%s'", s_original.c_str( ) );
 	}
 
-	const std::string tag = current_tag( n_extras::now( ) );
-	const bool server_wrote = *field != s_buffer;
-	if ( server_wrote )
-		s_server_clan = *field;
-	if ( !server_wrote && tag == s_written )
-		return;
+	check_echo( now );
 
-	strncpy_s( s_buffer, tag.c_str( ), _TRUNCATE );
-	*field    = s_buffer;
-	s_written = tag;
-	seh_rebuild( fn, local );
-	n_misc_impl::player_ui_refresh( EntitySystem::GetEntityIndex( reinterpret_cast< C_BaseEntity* >( local ) ) - 1 );
+	const std::string tag  = current_tag( now );
+	const std::string name = tag.empty( ) ? s_original : tag + ' ' + s_original;
 
-	if ( !std::exchange( s_logged, true ) ) {
-		const char* const* shown = n_extras::field< const char* >( local, "CCSPlayerController", "m_sSanitizedClanTag" );
-		n_extras::log( "clantag: m_szClan was '%s', shows '%s'", s_server_clan ? s_server_clan : "", shown && *shown ? *shown : "" );
+	const bool changed = name != s_last_sent;
+	/* engine / server can drop ours ( reconnect, changelevel ): resend while the echo differs */
+	const bool resend = !changed && s_echo_checked && s_misses > 0;
+	if ( ( changed || resend ) && now - s_last_send >= s_min_interval ) {
+		unlock_name_convar( );
+		send_name( name );
 	}
 }
 
 void n_extras_clantag::on_render( ImDrawList* ) { }
 void n_extras_clantag::on_create_move( CUserCmd* ) { }
 void n_extras_clantag::on_event( void*, const char* ) { }
-void n_extras_clantag::on_level_init( const char* ) { s_controller = nullptr; }
-void n_extras_clantag::on_level_shutdown( ) { s_controller = nullptr; }
+void n_extras_clantag::on_level_init( const char* ) { s_last_sent.clear( ); }
+void n_extras_clantag::on_level_shutdown( ) { }

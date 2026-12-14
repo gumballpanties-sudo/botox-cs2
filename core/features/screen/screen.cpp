@@ -5,9 +5,13 @@
 
 #include "../../../valve/structs/c_view_setup.h"
 
+bool view_flip_image( n_fx::frame_t& frame, int slot ); // view/screen_pass.cpp
+
 void f_screen::setup( )
 {
 	/* heavy shaders compile off thread now, never on the frame a pass turns on */
+	n_motion_blur::preload( );
+	n_ambient_occlusion::preload( );
 	n_bloom::preload( );
 	n_color_correction::preload( );
 	n_screen_blur::preload( );
@@ -16,9 +20,14 @@ void f_screen::setup( )
 /* unload thread, Present can be mid pass: the lock waits it out, g_dead stops the next one */
 void f_screen::shutdown( )
 {
+	n_hud_point::shutdown( );
+	n_scene_depth::shutdown( );
+
 	std::lock_guard lock( n_fx::g_lock );
 	n_fx::g_dead = true;
 
+	n_motion_blur::release( );
+	n_ambient_occlusion::release( );
 	n_color_correction::release( );
 	n_bloom::release( );
 	n_screen_blur::release( );
@@ -35,6 +44,11 @@ void f_screen::on_override_view( CViewSetup* setup )
 		return;
 
 	n_fx::mark_in_game( );
+
+	const float origin[ 3 ] = { setup->Origin.x, setup->Origin.y, setup->Origin.z };
+	const float angles[ 3 ] = { setup->Angles.x, setup->Angles.y, setup->Angles.z };
+	n_motion_blur::on_override_view( origin, angles, setup->Fov );
+	n_hud_point::on_override_view( );
 }
 
 void f_screen::on_paint( ) { }
@@ -63,14 +77,21 @@ void f_screen::on_render( ImDrawList* )
 		return;
 
 	n_fx::gpu_present( );
+	const bool flipped = n_hud_point::flipped( );
+	n_hud_point::on_present( );
 
 	const n_fx::state_guard_t guard( n_fx::context( ) );
 
 	n_fx::frame_t frame{ };
 	if ( !n_fx::begin_frame( frame ) )
 		return;
-	if ( n_fx::in_game( ) )
+	if ( n_fx::in_game( ) ) {
+		/* glow / sheen masks are game space: unmirror around them, the double flip leaves the hud as drawn */
+		const bool unflip = flipped && view_flip_image( frame, 1 );
 		n_fx::run_chain( frame );
+		if ( unflip )
+			view_flip_image( frame, 1 );
+	}
 	n_fx::end_frame( frame );
 }
 

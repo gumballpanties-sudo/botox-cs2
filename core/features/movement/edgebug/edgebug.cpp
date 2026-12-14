@@ -9,6 +9,7 @@
 #include "../../practice/practice.h"
 #include "../../../config/variables.h"
 #include "eb_logic.h"
+#include "eb_scout.h"
 
 #include <array>
 #include <bit>
@@ -410,10 +411,10 @@ namespace
 	{
 		int mode = 0;
 		bool to_edge = true, steer = true, keep_stance = false, dont_unduck = false, cur_stance = false;
-		bool duck_timing = true, full_window = true, lip_refine = true, lip_exit = true, path_bend = true, shapes = true;
+		bool duck_timing = true, full_window = true, lip_refine = true, lip_exit = true, scout = true, path_bend = true, shapes = true;
 		bool type_duck = true, type_stand = true;
 		int paths = 3, refine_steps = 7;
-		float predict_time = 0.35f, max_angle = 180.f, effort = 1.f;
+		float predict_time = 0.35f, max_angle = 180.f, max_turn = 100.f, effort = 1.f;
 		bool rising = false;
 		bool lock = false;
 		int lock_type = 1;
@@ -426,6 +427,7 @@ namespace
 		s.mode          = std::clamp( GET_VARIABLE( g_variables.m_mv_edge_bug_detection_mode, int ), 0, 2 );
 		s.to_edge       = GET_VARIABLE( g_variables.m_mv_edge_bug_autostrafe_to_edge, bool );
 		s.max_angle     = std::clamp( GET_VARIABLE( g_variables.m_mv_edge_bug_autostrafe_max_angle, float ), 0.f, 180.f );
+		s.max_turn      = std::clamp( GET_VARIABLE( g_variables.m_mv_edge_bug_max_turn, float ), 15.f, 360.f );
 		const auto& types = GET_VARIABLE( g_variables.m_mv_edge_bug_types, std::vector< bool > );
 		s.type_duck     = types.size( ) > 0 && types[ 0 ];
 		s.type_stand    = types.size( ) > 1 && types[ 1 ];
@@ -440,6 +442,7 @@ namespace
 		s.full_window   = GET_VARIABLE( g_variables.m_mv_edge_bug_full_window, bool );
 		s.lip_refine    = GET_VARIABLE( g_variables.m_mv_edge_bug_lip_refine, bool );
 		s.lip_exit      = GET_VARIABLE( g_variables.m_mv_edge_bug_lip_exit, bool );
+		s.scout         = GET_VARIABLE( g_variables.m_mv_edge_bug_scout, bool );
 		s.refine_steps  = std::clamp( GET_VARIABLE( g_variables.m_mv_edge_bug_refine_steps, int ), 1, 12 );
 		s.path_bend     = GET_VARIABLE( g_variables.m_mv_edge_bug_path_bend, bool );
 		s.shapes        = GET_VARIABLE( g_variables.m_mv_edge_bug_ebanat_shapes, bool );
@@ -457,7 +460,7 @@ namespace
 		std::array< SimCmd, k_max_ticks + 1 > cmds{ };
 		int ticks = 0, variant = 0, fam = 0;
 		bool duck = false; // FL_DUCKING on the sim's bug tick
-		float bend = 0.f, end_vz = 0.f;
+		float bend = 0.f, end_vz = 0.f, turn = 0.f;
 		Vector3D end_pos;
 	};
 
@@ -493,6 +496,7 @@ namespace
 		int resume_jobs = 0;          // later-pass jobs the last search got through before its budget ran out
 		std::uint32_t resume_cmd = 0;
 		int base_rot = 0;             // pass 0 slot the last search's budget cut at
+		int scout_job = 0;            // the scout's next shape
 		Clock::time_point search_end{ };
 		bool key_on = false;
 		int n_vz = 0, n_air = 0, n_run = 0, n_hit = 0;
@@ -514,6 +518,10 @@ namespace
 	}
 
 	RunMemo< RunKey, State > memo;
+	Scout scout;
+	// share of "max turn" a scout shape may use, tried in this order ( 12-13: no order, no limit = circles for an eb a nudge gives )
+	constexpr float k_scout_turn[] = { 0.3f, 1.f };
+	constexpr int k_scout_tiers    = static_cast< int >( std::size( k_scout_turn ) );
 
 	// ---- edge skip state ----
 
@@ -886,6 +894,8 @@ namespace
 				allow_duck  = eb.last_bug_duck == 1;
 				allow_stand = !allow_duck;
 			}
+			int turn_rej   = 0; // plans over "max turn"
+			bool same_plan = false; // the last run found a plan already in the list
 			int stance_rej = 0, fake_rej = 0, contact_tick = -1, dup_runs = 0, dup_ticks = 0;
 			memo.clear( );
 			float contact_z = 0.f;
@@ -898,6 +908,10 @@ namespace
 			// lip exit shape the next runs carry ( 0 = none ): kind 1 late / 2 hook, amt, contact tick, out side ( + right )
 			int exit_kind    = 0;
 			float exit_amt   = 0.f, exit_n = 0.f, exit_side = 1.f;
+			// scout find the game runs ( variant 16 )
+			const ScoutStep* script = nullptr;
+			int script_last         = 0;
+			bool script_duck        = false;
 
 			// trial publishes mark the cmd as rebuilt: put the mark back with the input ( FixTickStart must still run on a no-find cmd )
 			const std::uint32_t rebuilt = MovementInternal::MoveRebuiltCommand;
@@ -943,10 +957,17 @@ namespace
 					if ( lock_stance && eb.run_cmds[ 0 ].duck != held_duck )
 						return;
 					for ( int p = 0; p < eb.plan_count; p++ )
-						if ( eb.plans[ p ].variant == v && ( eb.plans[ p ].end_pos - end_pos ).Length( ) < 4.f )
+						if ( eb.plans[ p ].variant == v && ( eb.plans[ p ].end_pos - end_pos ).Length( ) < 4.f ) {
+							same_plan = true;
 							return;
+						}
 					if ( eb.plan_count >= k_plan_max )
 						return;
+					const float turn = path_turn( tick_index + 2, [ & ]( const int p ) { return p <= tick_index ? eb.run_cmds[ p ].origin : end_pos; } );
+					if ( v >= 0 && turn > set.max_turn ) {
+						turn_rej++;
+						return;
+					}
 					Plan& pl = eb.plans[ eb.plan_count++ ];
 					std::copy_n( eb.run_cmds.begin( ), tick_index + 1, pl.cmds.begin( ) );
 					pl.ticks   = tick_index;
@@ -956,6 +977,7 @@ namespace
 					pl.duck    = duck;
 					pl.end_pos = end_pos;
 					pl.end_vz  = end_vz;
+					pl.turn    = turn;
 				};
 				const auto commit = [ & ]( float wish ) {
 					c.move_yaw = commit_yaw( wish, c.fwd, c.left, std::atan2( cur.velocity.y, cur.velocity.x ) * k_rad2deg, eb.course_yaw, eb.course_valid,
@@ -1076,6 +1098,14 @@ namespace
 					case 13: side_wish( -eb_cap, true ); break;
 					case 14: side_wish( std::sin( static_cast< float >( i + 1 ) * 0.85f ) * eb_cap * 0.65f, true ); break;
 					case 15: strafe( ( i & 1 ) != 0 ); break;
+					case 16: {
+						const bool push = i <= script_last && script[ i ].push;
+						c.duck          = script_duck;
+						c.fwd           = push ? 1 : 0;
+						c.left          = 0;
+						c.move_yaw      = push ? script[ i ].yaw : orig_view;
+						break;
+					}
 					}
 					// square to velocity: +30 u/s lateral a tick; fractional last tick = keys held that part of it
 					if ( i < static_cast< int >( std::ceil( std::fabs( bend ) ) ) ) {
@@ -1110,7 +1140,7 @@ namespace
 
 				// loop top of tick i ( state before it = cur ): false = the run ends before tick i
 				const auto top = [ & ]( const int i ) -> bool {
-					if ( !( i < run_ticks || ( pending >= 0 && i < max_ticks ) ) || i >= k_max_ticks )
+					if ( !( i < run_ticks || ( pending >= 0 && i < max_ticks ) ) || i >= k_max_ticks || ( v == 16 && i > script_last + 2 ) )
 						return false;
 					if ( const bool grounded = ( cur.flags & k_on_ground ) != 0; run_over( grounded, cur.velocity.z, fell ) ) {
 						if ( grounded ) {
@@ -1218,7 +1248,7 @@ namespace
 					if ( faulted )
 						MESSAGE_INFO( "[eb] trial state unreadable" );
 				}
-				memo.finish( !run_cut && !faulted, contact_tick, contact_z );
+				memo.finish( !run_cut && !faulted && v != 16, contact_tick, contact_z ); // 16 stops right after its bug
 				worst_run_us = std::max( worst_run_us, budget.used_us( ) - run_started );
 			};
 
@@ -1232,7 +1262,7 @@ namespace
 			int base_runs = 0, sweep_runs = 0, release_runs = 0;
 			const int first_variant = ( eb.last_variant > 0 && eb.last_variant < search_count ) ? eb.last_variant : 0;
 			const auto variant_at   = [ & ]( const int idx ) { return idx == 0 ? first_variant : ( idx == first_variant ? 0 : idx ); };
-			const auto out_of_budget = [ & ] { return total_predictions > 0 && ( total_predictions >= MAX_PREDICTIONS || budget.cannot_fit( worst_run_us ) ); };
+			const auto out_of_budget = [ & ] { return total_predictions + scout.runs > 0 && ( total_predictions >= MAX_PREDICTIONS || budget.cannot_fit( worst_run_us ) ); };
 			int base_contact[ 8 ];
 			float base_contact_z[ 8 ]{ };
 			for ( int& x : base_contact )
@@ -1261,6 +1291,130 @@ namespace
 				jobs_run++;
 				return true;
 			};
+
+			// SCOUT: shapes on the air model, finds run through the game ( eb_scout.h )
+			int scout_ok = 0, scout_bad = 0;
+			const auto scout_pass = [ & ] {
+				scout.runs = scout.ticks = 0;
+				if ( !set.scout || !autostrafe || verified || !host.services )
+					return;
+				const auto pawn = reinterpret_cast< std::uintptr_t >( host.pawn );
+				const auto rest = [ & ] {
+					return TrickCore::Read< float >( host.services, TrickCore::Field( "CCSPlayer_MovementServices", "m_flAccumulatedJumpError" ), 0.f );
+				};
+				AirModel::Build( pawn, host.services, scout.rules );
+				bool read = false;
+				RunCommandTrial::CommandStart( host.controller, host.pawn, cmd, [ & ] {
+					scout.root             = { };
+					scout.root.Remainder   = rest( );
+					scout.root.Friction    = TrickCore::PositiveOr( TrickCore::Read< float >( host.services, TrickCore::Field( "CPlayer_MovementServices_Humanoid", "m_flSurfaceFriction" ), 1.f ), 1.f );
+					scout.root.ApexPending = TrickCore::Read< bool >( host.services, TrickCore::Field( "CCSPlayer_MovementServices", "m_bJumpApexPending" ), false );
+					read                   = true;
+				} );
+				if ( !read )
+					return;
+				scout.root.Origin   = root.origin;
+				scout.root.Velocity = root.velocity;
+				scout.root.Ducked   = ( root.flags & k_ducking ) != 0;
+				scout.limit         = std::min( run_ticks, k_max_ticks );
+				scout.half_gravity  = grav_tick;
+				scout.course_yaw    = eb.course_yaw;
+				scout.course_valid  = eb.course_valid;
+				scout.cone          = set.max_angle;
+				// a find still needs its run through the game: ~60 us + ~25 us a tick ( log 12-13 )
+				const double spare = std::min( budget.limit_us * 0.25, 60.0 + 25.0 * ( reach_tick + 6 ) );
+				const auto expired = [ & ] { return budget.used_us( ) + spare >= budget.limit_us || enough( ); };
+				// the first ticks of a stance you are not in, as the game runs them
+				const auto settle = [ & ]( const bool duck ) {
+					scout.stance.clear( );
+					if ( scout.root.Ducked == duck && ( ( root.held & IN_DUCK ) != 0 ) == duck )
+						return;
+					SimCmd c;
+					c.view = c.move_yaw = camera;
+					c.duck = duck;
+					State cur = root;
+					if ( !publish( *cmd, make_tape( c, cur, camera ) ) )
+						return;
+					RunCommandTrial::Run( host.controller, host.pawn, cmd, host.before, 8, [ & ]( int ) -> bool {
+						State s;
+						total_predictions++;
+						if ( !read_state( s ) || ( s.flags & k_on_ground ) || std::fabs( s.velocity.z - cur.velocity.z + 2.f * grav_tick ) > 0.05f )
+							return true;
+						const bool ducked = ( s.flags & k_ducking ) != 0, settled = ducked == duck && ( ( cur.flags & k_ducking ) != 0 ) == duck;
+						scout.stance.push_back( { s.origin.z, s.velocity.z, rest( ), ducked } );
+						cur = s;
+						return settled || !publish( *cmd, make_tape( c, cur, camera ) );
+					} );
+				};
+				const bool first_duck = scout.root.Ducked;
+				constexpr int k_jobs  = static_cast< int >( Shape::count ) * 4;
+				const float shift     = static_cast< float >( cmd->CommandNumber * 0.6180339887498949 - std::floor( cmd->CommandNumber * 0.6180339887498949 ) ) - 0.5f;
+				const int full_limit  = scout.limit;
+				struct
+				{
+					bool on = false, ready = false;
+					std::vector< ScoutStance > ticks;
+					float horizon = 1.f;
+					int touch     = -1;
+				} stances[ 2 ];
+				stances[ 0 ].on  = allow_stand;
+				stances[ 1 ].on  = allow_duck;
+				const auto found = [ & ]( const Scout::Out& at, const std::array< ScoutStep, 129 >& steps ) {
+					script          = steps.data( );
+					script_last     = at.tick;
+					const int plans = eb.plan_count;
+					same_plan       = false;
+					run_variant( 16, -1 );
+					if ( eb.plan_count > plans )
+						scout_ok++;
+					else if ( !same_plan )
+						scout_bad++;
+					return eb.plan_count > plans || same_plan;
+				};
+				const auto go = [ & ]( const int duck, const Shape shape, const float side, const int tier, const float speed ) {
+					auto& st = stances[ duck ];
+					if ( !st.on || expired( ) )
+						return;
+					scout.limit      = full_limit;
+					if ( !st.ready ) {
+						settle( duck != 0 );
+						st.ready              = true;
+						st.ticks              = scout.stance;
+						scout.horizon         = static_cast< float >( full_limit );
+						const Scout::Out flat = scout.run( Shape::soft, 1.f, 0.f );
+						st.horizon            = static_cast< float >( std::clamp( flat.end != Scout::End::open ? flat.tick + 1 : reach_tick + 6, 1, full_limit ) );
+					} else
+						scout.stance = st.ticks;
+					scout.horizon    = st.horizon;
+					scout.touch_tick = st.touch;
+					// the lips are known: nothing to fly for past the last one
+					if ( st.touch >= 0 )
+						scout.limit = std::min( full_limit, st.touch + 3 );
+					script_duck = duck != 0;
+					fam_now     = 10 + static_cast< int >( shape );
+					const float from = tier ? shape_effort( shape, k_scout_turn[ tier - 1 ] * set.max_turn, st.horizon, speed, scout.rules.AirWishSpeed ) : 0.f;
+					const float to   = shape_effort( shape, k_scout_turn[ tier ] * set.max_turn, st.horizon, speed, scout.rules.AirWishSpeed );
+					if ( to > from )
+						scout.search( shape, side, from, to, 5, shift, 9, expired, found );
+					st.touch = scout.touch_tick;
+				};
+				// gentlest first: a harder tier only when every shape of the one before came up empty. Nothing new turns up in an empty
+				// tier a cmd later ( same path, less time ), so the next cmd goes on where this one stopped
+				const bool carry  = eb.resume_cmd + 1 == cmd->CommandNumber && !eb.found;
+				const int total   = k_scout_tiers * k_jobs;
+				const int start   = carry ? eb.scout_job % total : 0;
+				const float speed = TrickCore::Length2D( root.velocity );
+				eb.scout_job      = 0;
+				for ( int j = 0; j < total && !expired( ); j++ ) {
+					const int job  = ( start + j ) % total;
+					const int tier = job / k_jobs, at = job % k_jobs;
+					if ( eb.plan_count > 0 && at == 0 && j )
+						break; // paths of this tier only: no harder one next to a gentle plan
+					go( ( ( at & 1 ) != 0 ) == first_duck ? 0 : 1, static_cast< Shape >( at / 4 ), ( at & 2 ) ? -1.f : 1.f, tier, speed );
+					eb.scout_job = job + ( expired( ) ? 0 : 1 );
+				}
+			};
+			scout_pass( );
 
 			// PASS 0: every variant once, from where the last cmd's budget cut it
 			const int base_rot = !verify && eb.resume_cmd + 1 == cmd->CommandNumber ? eb.base_rot : 0;
@@ -1527,13 +1681,14 @@ namespace
 			eb.resume_cmd       = cmd->CommandNumber;
 			eb.last_contact_tick = best_contact >= 0 ? best_contact : reach_tick;
 
-			// pick the plan heading closest to where the mouse turns ( aim = view + half the turn over its flight )
+			// pick the plan heading closest to where the mouse turns ( aim = view + half the turn over its flight ), curves cost too
+			constexpr float k_turn_cost = 0.5f;
 			const auto aim_at = [ & ]( const int ticks ) { return orig_view + std::clamp( delta * static_cast< float >( ticks + 1 ) * 0.5f, -90.f, 90.f ); };
 			int sel       = -1;
 			float sel_err = 0.f;
 			for ( int p = 0; p < eb.plan_count; p++ ) {
 				const Plan& pl  = eb.plans[ p ];
-				const float err = aim_err( pl.cmds[ 0 ].origin.x, pl.cmds[ 0 ].origin.y, pl.end_pos.x, pl.end_pos.y, aim_at( pl.ticks ) );
+				const float err = aim_err( pl.cmds[ 0 ].origin.x, pl.cmds[ 0 ].origin.y, pl.end_pos.x, pl.end_pos.y, aim_at( pl.ticks ) ) + pl.turn * k_turn_cost;
 				if ( sel < 0 || err < sel_err - 0.5f ) {
 					sel     = p;
 					sel_err = err;
@@ -1541,7 +1696,10 @@ namespace
 			}
 			if ( replan && sel >= 0 ) {
 				const SimCmd& now   = eb.predicted[ eb.replay_hits ];
-				const float cur_err = aim_err( now.origin.x, now.origin.y, eb.follow_end.x, eb.follow_end.y, aim_at( eb.prediction_ticks - eb.replay_hits ) );
+				const float cur_err = aim_err( now.origin.x, now.origin.y, eb.follow_end.x, eb.follow_end.y, aim_at( eb.prediction_ticks - eb.replay_hits ) ) +
+				                      k_turn_cost * path_turn( eb.prediction_ticks - eb.replay_hits + 2, [ & ]( const int p ) {
+					                      return eb.replay_hits + p <= eb.prediction_ticks ? eb.predicted[ eb.replay_hits + p ].origin : eb.follow_end;
+				                      } );
 				const bool keep     = sel_err > cur_err - 4.f;
 				MESSAGE_INFO( "[eb] steer %s at %d/%d best=%.1f cur=%.1f of %d steer=%.2f", keep ? "keep" : "swap", eb.replay_hits, eb.prediction_ticks, sel_err,
 				              cur_err, eb.plan_count, delta );
@@ -1593,14 +1751,15 @@ namespace
 			// 8 / 9 lip exit late / hook ), lx = lip exit runs, xf = lip exit ran before refine this cmd
 			eb.search_end = Clock::now( );
 			// cu = cmd came back to back with the last search ( base 0.3 tick cap, not the effort one ), dup = runs / ticks a finished run
-			// answered ( no trial )
+			// answered ( no trial ), sc = scout runs / ticks / finds the game kept / refused, turn = degrees the new plan's path turns, trej = plans over max turn
 			MESSAGE_INFO( "[eb] ver=%d skip=%d jobs=%d mode=%d win=%d run=%d reach=%d edge=%d vars=%d base=%d sw=%d rel=%d sims=%d/%d cut=%d us=%.0f/%.0f con=%d vz=%.2f found=%d "
-			              "var=%d at=%d pth=%d/%d bd=%d bnd=%.2f ebv=%d rf=%d wd=%d fam=%d st=%d srej=%d bst=%d rs=%d frej=%d rot=%d cu=%d esh=%d dup=%d/%d lx=%d xf=%d",
+			              "var=%d at=%d pth=%d/%d bd=%d bnd=%.2f ebv=%d rf=%d wd=%d fam=%d st=%d srej=%d bst=%d rs=%d frej=%d rot=%d cu=%d esh=%d dup=%d/%d lx=%d xf=%d sc=%d/%d/%d/%d turn=%.0f trej=%d",
 			              verify ? ( verified ? 1 : 0 ) : -1, skip_jobs, jobs_run, mode, max_ticks, run_ticks, reach_tick, eb.edge_target_valid ? 1 : 0, search_count, base_runs, sweep_runs, release_runs,
 			              total_predictions, MAX_PREDICTIONS, tail_cut_ticks, budget.used_us( ), budget.limit_us, best_contact, root.velocity.z,
 			              eb.found ? 1 : 0, eb.last_variant, eb.found ? eb.prediction_ticks : -1, eb.plan_count, want_paths, bend_runs, eb.last_bend, eb_runs,
 			              refine_runs, wide_runs, eb.last_fam, ( allow_duck ? 1 : 0 ) | ( allow_stand ? 2 : 0 ), stance_rej,
-			              eb.found ? eb.last_bug_duck : -1, reach_solid ? 1 : 0, fake_rej, base_rot, catch_up ? 1 : 0, es_wants_clock ? 1 : 0, dup_runs, dup_ticks, exit_runs, exit_first ? 1 : 0 );
+			              eb.found ? eb.last_bug_duck : -1, reach_solid ? 1 : 0, fake_rej, base_rot, catch_up ? 1 : 0, es_wants_clock ? 1 : 0, dup_runs, dup_ticks, exit_runs, exit_first ? 1 : 0,
+			              scout.runs, scout.ticks, scout_ok, scout_bad, sel >= 0 ? eb.plans[ sel ].turn : -1.f, turn_rej );
 		} while ( false );
 
 		// the held ( checked above ) or new plan's cmd for this tick

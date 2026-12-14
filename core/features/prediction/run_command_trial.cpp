@@ -651,6 +651,7 @@ namespace
 	bool InTrial = false;
 	uint64_t TrialCount = 0;
 	int CurrentIndex = 0;
+	bool LiveTickNow = false;
 
 	// FUN_180786870: the controller has something queued that this command would run (its lists by command number at +0x798
 	// and +0x7d8, by tick at +0x7b0): the game would run it inside the trial and mark it done. No trial then.
@@ -1147,6 +1148,7 @@ namespace
 				break;
 
 			CurrentIndex = i - beforeCount + 1;
+			LiveTickNow = i == 0;
 
 			const int tick = At<int>(controller, o.TickBase) + 1;
 
@@ -1215,6 +1217,7 @@ namespace
 		}
 
 		InTrial = false;
+		LiveTickNow = false;
 		snapshot.Restore();
 
 		int leakLines = 0;
@@ -1294,6 +1297,11 @@ namespace RunCommandTrial
 	uint64_t Trials()
 	{
 		return TrialCount;
+	}
+
+	bool LiveTick()
+	{
+		return InTrial && LiveTickNow;
 	}
 
 	bool DebugNode(C_CSPlayerPawn* pPawn, float z[4], uint8_t bytes[3])

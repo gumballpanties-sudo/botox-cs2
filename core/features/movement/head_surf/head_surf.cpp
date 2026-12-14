@@ -150,6 +150,7 @@ namespace
 		uint32_t DiffLogged = 0;
 	};
 	PlanCheck Planned;
+	PlanCheck PlanRing[32];  // the last planned cmds: online the server's first fall shows ~10 cmds later
 	ULONGLONG PlanLog = 0;
 	Vector3D SearchStart, SearchStartVelocity;  // the cmd being searched, for Planned
 
@@ -341,6 +342,7 @@ namespace
 		int TriedRobust = 0, TriedFragile = 0;  // every checked catch of the searches
 		int EntryTries = 0, Entered = 0, DeepKept = 0;  // band entry searches, cut catches taken, deep catches kept
 		int EntryBands[4]{};
+		int Wrapped = 0;              // pushes whose old step yaw delta passed the server's +-180 wrap (12-13)
 		float StartZ = 0.f;
 		float LastZ = 0.f;
 		float LipZ = 0.f;
@@ -400,6 +402,8 @@ namespace
 		if (Surf.EntryTries > 0)
 			MESSAGE_INFO("[headsurf] surf entries: %d of %d band entries taken (bands %d / %d / %d / %d), %d deep catches kept", Surf.Entered, Surf.EntryTries,
 				Surf.EntryBands[0], Surf.EntryBands[1], Surf.EntryBands[2], Surf.EntryBands[3], Surf.DeepKept);
+		if (Surf.Wrapped > 0)
+			MESSAGE_INFO("[headsurf] surf yaw: %d of %d cmds pushed past the server's +-180 step yaw wrap (sent inside it now)", Surf.Wrapped, Surf.Commands);
 	}
 
 	bool RunEndedSinceStage = false;
@@ -781,6 +785,8 @@ namespace
 		State.Written = plan;
 		State.WrittenCut = cut;
 		State.WrittenDuckHeld = search.DuckHeld;
+		if (Surf.Active && (plan.Left != 0.f || plan.Forward != 0.f) && std::fabs(WrapYaw(plan.Yaw) - State.ViewYaw) > 180.f)
+			++Surf.Wrapped;
 		Apply(search.Command, State.StartForward, State.StartLeft, State.ViewYaw, plan, cut, search.DuckHeld);
 		NotePlanned(search.Command, HeadPlanCatch);
 	}
@@ -3138,6 +3144,23 @@ namespace MovementInternal
 					MESSAGE_INFO("[headsurf] catch dropped, cmd unlike its trial:\n  trial %s\n  sent  %s", Planned.Exact, Planned.Sent[0] ? Planned.Sent : "(never seen leaving)");
 				else
 					MESSAGE_INFO("[headsurf] catch dropped, cmd sent bit for bit as its trial ran it");
+
+				// 12-13: the velocity off is n ticks of free fall, so the server's first unheld cmd is n back (online 2692 / 9712 / 15343)
+				const int fell = static_cast<int>(std::lround(-dv.z / (2.f * search.HalfFall)));
+				if (fell >= 1 && fell < 32)
+				{
+					const uint32_t first = Planned.Command + 1 - static_cast<uint32_t>(fell);
+					const PlanCheck& row = PlanRing[first % 32];
+					const int substitute = Prediction::RanAsSubstitute(first);
+					if (row.Command == first)
+						MESSAGE_INFO("[headsurf] server fell at cmd %u (%d before this one saw it): %s, trial start %.6f %.6f %.6f v %.4f %.4f %.4f -> end %.6f %.6f %.6f, fragile %s, sent %s, the server ran %s\n  steps %s",
+							first, fell, row.Catch ? "a catch" : "an approach", row.Start.x, row.Start.y, row.Start.z, row.StartVelocity.x, row.StartVelocity.y, row.StartVelocity.z,
+							row.Origin.x, row.Origin.y, row.Origin.z, FragileText(row.Fragile, fragile),
+							!row.Sent[0] ? "never seen leaving" : strcmp(row.Exact, row.Sent) ? "UNLIKE its trial" : "bit for bit as its trial ran it",
+							substitute > 0 ? "a SUBSTITUTE (late: our steps never ran)" : substitute == 0 ? "our cmd" : "(not acked yet)", row.Steps);
+					else
+						MESSAGE_INFO("[headsurf] server fell at cmd %u (%d before this one saw it): hs planned no cmd there", first, fell);
+				}
 			}
 		}
 		SearchStart = search.Origin;
@@ -3544,6 +3567,7 @@ namespace MovementInternal
 			return;
 		ExactSignature(pCommand, Planned.Sent, sizeof(Planned.Sent));
 		Planned.SentRerunValid = Prediction::TrialEndOf(pCommand->CommandNumber, Planned.SentRerun);
+		PlanRing[Planned.Command % 32] = Planned;
 	}
 
 	void DrawHeadSurf()

@@ -1,6 +1,8 @@
 #include "view.h"
 #include "vp_removals.h"
 #include "../esp/vp_grenade.h"
+#include "../esp/inner_glow.h"
+#include "../esp/preview_model.h"
 #include "../misc/misc.h"
 #include "../hud/hud.h"
 
@@ -48,7 +50,6 @@ namespace
 	}
 
 	/* ---- convar owned features ---- */
-	n_view::owned_convar_t g_hand{ "cl_prefer_lefthanded" };
 	n_view::owned_convar_t g_post{ "r_csgo_postprocess_enable" };
 	n_view::owned_convar_t g_radar{ "cl_radar_square_always" };
 	n_view::owned_convar_t g_xhair_style{ "cl_crosshaircolor" };
@@ -59,15 +60,6 @@ namespace
 
 	void convar_features( const bool off )
 	{
-		/* gun inside the mirror: other hand so it lands on the usual side */
-		const bool flip_hand = !off && n_view::g_mirroring.load( ) && !GET_VARIABLE( g_variables.m_flip_world_mirror_hand, bool );
-		if ( flip_hand && !g_hand.m_owned ) {
-			const std::string current = n_view::convar_string( g_hand.m_name );
-			g_hand.want( true, current == "1" || current == "true" ? "0" : "1" );
-		}
-		else if ( !flip_hand )
-			g_hand.want( false, { } );
-
 		g_post.want( !off && GET_VARIABLE( g_variables.m_disable_post_processing, bool ) && !GET_VARIABLE( g_variables.m_safe_mode, bool ), "0" );
 		g_radar.want( !off && GET_VARIABLE( g_variables.m_square_radar, bool ), "1" );
 
@@ -144,6 +136,26 @@ namespace
 		CBaseUserCmdPB* const base = cmd->Base( );
 		if ( !base )
 			return;
+
+		/* gun inside the mirror: other hand so it lands on the usual side. cs2 takes the hand from the cmd ( cl_prefer_lefthanded exec never stuck ).
+		   picked once per cmd: later passes must not invert it back */
+		if ( !GET_VARIABLE( g_variables.m_flip_world_mirror_hand, bool ) ) {
+			static std::uint32_t s_cmd = 0;
+			static bool s_left         = false;
+			if ( cmd->CommandNumber != s_cmd ) {
+				s_cmd  = cmd->CommandNumber;
+				s_left = !cmd->CSGOUserCmd.LeftHandDesired;
+			}
+			cmd->CSGOUserCmd.LeftHandDesired = s_left;
+			cmd->CSGOUserCmd.SetBits( CSGOUSERCMD_BITS_LEFT_HAND_DESIRED );
+
+			static std::uint64_t s_log = 0;
+			if ( GetTickCount64( ) - s_log > 5000 ) {
+				s_log                    = GetTickCount64( );
+				const bool* const handed  = n_view::field< bool >( C_CSPlayerPawn::GetLocalPlayer( ), "C_CSPlayerPawn", "m_bLeftHanded" );
+				MESSAGE_INFO( "[f_view] flip world: cmd hand left %d ( pawn m_bLeftHanded %s )", s_left ? 1 : 0, handed ? ( *handed ? "1" : "0" ) : "no field" );
+			}
+		}
 
 		const std::uint64_t lr = cmd->ButtonState.Value & ( IN_MOVELEFT | IN_MOVERIGHT );
 		if ( lr == IN_MOVELEFT || lr == IN_MOVERIGHT ) {
@@ -377,7 +389,6 @@ void f_view::setup( )
 	} else {
 		MESSAGE_ERROR( "[f_view] render smoke hook failed ( pattern %p ): remove smoke off", smoke_call );
 	}
-	n_view::esp_preview_setup( );
 	n_vp_removals::setup( );
 
 	const CConVar* const vm_fov = convar( "viewmodel_fov" );
@@ -468,18 +479,28 @@ void f_view::on_render( ImDrawList* )
 {
 	g_render.m_overlay_stretch = !g_ctx.m_unloading && n_view::aspect_cheat_overlay( ) ? n_view::aspect_scale( ) : 1.f;
 	if ( g_ctx.m_unloading ) {
-		n_view::esp_preview_release( );
+		n_preview_model::release( );
+		n_inner_glow::release_preview( );
 		return;
 	}
 	n_view::screen_passes( );
 	n_view::overlays_render( );
 }
 
-void f_view::on_create_move( CUserCmd* cmd )
+void f_view::on_create_move( CUserCmd* ) { }
+
+/* create_move.cpp, before rec_begin_cmd + every module: movement features read your mirrored keys and their output goes out as written */
+void view_flip_cmd( CUserCmd* cmd )
 {
-	if ( g_ctx.m_unloading )
-		return;
-	flip_cmd( cmd );
+	if ( !g_ctx.m_unloading )
+		flip_cmd( cmd );
+}
+
+/* create_move.cpp, end of the hook: view turns our features made ( eb lock, aimbot, recorder ) are not mouse, flip_mouse must not mirror them */
+void view_flip_features_turned( const float from, const float to )
+{
+	if ( g_flip.m_active )
+		g_flip.m_yaw = std::remainder( g_flip.m_yaw + std::remainder( to - from, 360.f ), 360.f );
 }
 
 void f_view::on_event( void* event, const char* name )

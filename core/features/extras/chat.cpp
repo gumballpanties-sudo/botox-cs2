@@ -1,4 +1,6 @@
 #include "extras.h"
+#include "chat_send_core.h"
+#include "../misc/misc.h"
 
 #include "../../../ext/json/json.hpp"
 
@@ -29,11 +31,15 @@ namespace
 		std::string m_name;
 		std::string m_text;
 		std::string m_language;
+		bool m_own               = false; /* typed by you, answer goes to s_outbox */
+		bool m_team              = false;
+		std::uint64_t m_typed_ms = 0;
 	};
 
 	std::mutex s_lock;
 	std::deque< job_t > s_jobs;
 	std::deque< std::string > s_finished;
+	n_chat_send::outbox_t s_outbox; /* your translated lines, under s_lock */
 	std::atomic< bool > s_worker_alive{ false };
 
 	/* CHudChatDelegate vtable [11] SayText, [12] SayText2, [13] TextMsg: ( this, const CUserMessage*_t& ) */
@@ -273,10 +279,8 @@ namespace
 
 	constexpr auto k_cooldown = std::chrono::minutes( 10 );
 
-	bool translate( const job_t& job, std::string& out, std::string& source )
+	bool request( const job_t& job, std::string& out, std::string& source, double& conf )
 	{
-		double conf = 0.0;
-		bool got    = false;
 		for ( auto& backend : s_backends ) {
 			const auto now = std::chrono::steady_clock::now( );
 			if ( now < backend.m_cool_until || g_ctx.m_unloading )
@@ -288,8 +292,7 @@ namespace
 			unsigned long code = 0;
 			if ( backend.m_fn( job, out, source, conf, code ) ) {
 				n_extras::log( "TRN: %s ok src=%s conf=%.2f", backend.m_name, source.c_str( ), conf );
-				got = true;
-				break;
+				return true;
 			}
 			/* status 0 = winhttp transport error ( csgo: code >= 12000 ) */
 			if ( code == 429 || code == 403 || code == 0 ) {
@@ -297,7 +300,14 @@ namespace
 				n_extras::log( "TRN: %s cooling 10 min after %lu", backend.m_name, code );
 			}
 		}
-		if ( !got )
+		return false;
+	}
+
+	/* someone else's line: only when it is worth printing */
+	bool translate( const job_t& job, std::string& out, std::string& source )
+	{
+		double conf = 0.0;
+		if ( !request( job, out, source, conf ) )
 			return false;
 
 		const char* why = out.empty( )                                    ? "empty result"
@@ -328,6 +338,15 @@ namespace
 			}
 
 			std::string translated, source;
+			if ( job.m_own ) {
+				double conf = 0.0;
+				/* no answer: the plain text still goes out */
+				const bool ok = request( job, translated, source, conf ) && !translated.empty( );
+				n_extras::log( "TRN: own %s -> %s '%s'", ok ? "ok" : "FAILED, sent plain", job.m_language.c_str( ), job.m_text.substr( 0, 48 ).c_str( ) );
+				std::lock_guard< std::mutex > lock( s_lock );
+				s_outbox.push( ok ? translated : job.m_text, job.m_team, job.m_typed_ms );
+				continue;
+			}
 			if ( translate( job, translated, source ) ) {
 				std::lock_guard< std::mutex > lock( s_lock );
 				if ( s_finished.size( ) < k_max_lines )
@@ -430,6 +449,51 @@ namespace
 
 		if ( !s_worker_alive.exchange( true ) )
 			std::thread( worker ).detach( );
+	}
+
+	/* true = your prefixed say, swallowed, translation is sent later */
+	bool on_say( const char* command, const char* args )
+	{
+		const int kind = n_chat_send::say_kind( command );
+		if ( !kind || !args || !GET_VARIABLE( g_variables.m_chat_translator, bool ) || !GET_VARIABLE( g_variables.m_chat_translator_own, bool ) ||
+		     !Interfaces::pEngineClient || !Interfaces::pEngineClient->IsInGame( ) )
+			return false;
+
+		const int language = std::clamp( GET_VARIABLE( g_variables.m_chat_translator_own_language, int ), 0,
+		                                 static_cast< int >( std::size( k_language_codes ) ) - 1 );
+
+		std::lock_guard< std::mutex > lock( s_lock );
+		job_t job;
+		if ( !s_outbox.take( args, GET_VARIABLE( g_variables.m_chat_translator_own_prefix, std::string ), job.m_text ) )
+			return false;
+
+		job.m_language = k_language_codes[ language ];
+		job.m_own      = true;
+		job.m_team     = kind == 2;
+		job.m_typed_ms = GetTickCount64( );
+		/* before other players' lines, after your earlier ones */
+		s_jobs.insert( std::find_if( s_jobs.begin( ), s_jobs.end( ), []( const job_t& other ) { return !other.m_own; } ), std::move( job ) );
+
+		if ( !s_worker_alive.exchange( true ) )
+			std::thread( worker ).detach( );
+		return true;
+	}
+
+	/* engine2 0x1801c2200, console command executor: every say ends here ( chat box, console, bind ), forwards to the server inside.
+	   CCommand: argv0 size +0, ArgS buffer ptr +0x10, argc +0x438, argv +0x440 */
+	using execute_fn     = void( __fastcall* )( void*, int, int, std::uint64_t, const std::uint8_t* );
+	execute_fn s_execute = nullptr;
+
+	void __fastcall hk_execute( void* self, const int target, const int slot, const std::uint64_t ref, const std::uint8_t* command )
+	{
+		if ( !g_ctx.m_unloading && command && *reinterpret_cast< const int* >( command + 0x438 ) > 1 ) {
+			const int args_at        = *reinterpret_cast< const int* >( command );
+			const char* const line   = *reinterpret_cast< const char* const* >( command + 0x10 );
+			const char* const* const argv = *reinterpret_cast< const char* const* const* >( command + 0x440 );
+			if ( args_at > 0 && line && argv && on_say( argv[ 0 ], line + args_at ) )
+				return;
+		}
+		s_execute( self, target, slot, ref, command );
 	}
 
 	/* game thread. flags[ 0 ] = 1: line copied as is ( no color byte formatting ), ChatPrintf passes 0 */
@@ -546,6 +610,9 @@ namespace
 void n_extras_chat::setup( )
 {
 	resolve_print( );
+	HooksManager::CreateHook( "ExecuteConsoleCommand", "engine2.dll",
+	                          "48 89 5C 24 10 4C 89 4C 24 20 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 4C 8B B5", false,
+	                          &s_execute, reinterpret_cast< void* >( &hk_execute ) );
 	HooksManager::CreateHook( "CHudChatDelegate::SayText", "client.dll", "48 83 EC 58 8B 42 54 83 F8 FF 74 04 FF C8 EB 05 B8 FF FF FF FF 4C 8B 4A 48", false,
 	                          &s_say_text, reinterpret_cast< void* >( &hk_say_text ) );
 	HooksManager::CreateHook( "CHudChatDelegate::SayText2", "client.dll",
@@ -573,10 +640,15 @@ void n_extras_chat::on_frame_stage( int )
 		return;
 
 	std::deque< std::string > ready;
+	std::string command;
 	{
 		std::lock_guard< std::mutex > lock( s_lock );
 		ready.swap( s_finished );
+		if ( Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( ) )
+			command = s_outbox.pop( GetTickCount64( ) );
 	}
+	if ( !command.empty( ) )
+		n_misc_impl::exec_now( command.c_str( ) );
 	for ( const auto& html : ready )
 		print_raw( brand( ) + html );
 }

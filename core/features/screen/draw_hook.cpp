@@ -31,6 +31,7 @@ namespace
 		if ( !n_sheen_draw::replace( context, redraw ) )
 			draw( );
 		n_inner_glow::after_draw( context, redraw );
+		n_scene_depth::on_draw( context );
 	}
 
 	template< int k >

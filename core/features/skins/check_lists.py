@@ -71,6 +71,18 @@ agent_rows = set(re.findall(r'"([^"]+\.vmdl)"', open(os.path.join(here, "agent_m
 agents = sorted(m for n, m in item_defs.values() if n.startswith("customplayer_") and m)
 assert not set(agents) - agent_rows, "agents missing: %s" % sorted(set(agents) - agent_rows)
 
+# every agent menu row must have a model the game ships ( row 0 = off )
+def inc_rows(path):
+    return re.findall(r'^\s*(nullptr|"(?:[^"\\]|\\.)*"),', open(path).read(), re.M)
+titles = inc_rows(os.path.join(here, "..", "..", "menu", "agent_names.inc"))
+models = inc_rows(os.path.join(here, "agent_models.inc"))
+assert len(titles) == len(models), (len(titles), len(models))
+shown = [m.strip('"') for t, m in zip(titles[1:], models[1:]) if t != "nullptr"]
+for t, m in zip(titles[1:], models[1:]):
+    assert (t == "nullptr") == (m == "nullptr"), "agent row name / model mismatch: %s %s" % (t, m)
+dead = [m for m in shown if m + "_c" not in files]
+assert not dead, "agent models not in pak01: %s" % dead
+
 names = {d for d, _, _ in skins}
 assert "Asiimov (awp)" in names and "Dragon Lore (awp)" in names, "owner suffix broken"
 assert len(skins) > 1000 and len(gloves) > 80, (len(skins), len(gloves))

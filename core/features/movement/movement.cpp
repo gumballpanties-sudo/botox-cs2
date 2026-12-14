@@ -4,6 +4,7 @@
 #include "../../config/variables.h"
 #include "../practice/practice.h"
 #include "leg_surf/leg_surf.h"
+#include "../prediction/run_command_trial.h"
 
 namespace MovementInternal
 {
@@ -138,16 +139,19 @@ void Movement::Run(CUserCmd* pCommand)
 
 	pre.ViewAngles = viewAngles;
 
-	// the drawn origin trails the tick start by up to one tick; the last cmd's prediction ends exactly there
-	if (Prediction::Post.Valid && Prediction::PostCommand + 1 == pCommand->CommandNumber && (Prediction::Post.Origin - pre.Origin).Length() < 64.f)
+	// the drawn origin trails the tick start by up to one tick. Online Prediction::Post is gone by now (later passes wipe it), so
+	// the drawn one stood in, 0.3-1.8 u off (12-13): the node origin, where the engine predicted the last cmd to end
+	float start[3];
+	if (RunCommandTrial::PredictedOrigin(state.Pawn, start))
 	{
+		const Vector3D predicted(start[0], start[1], start[2]);
 		static ULONGLONG lastOriginLog = 0;
 		if (now - lastOriginLog > 2000)
 		{
 			lastOriginLog = now;
-			MESSAGE_INFO("[movement] tick start: drawn origin off by %.3f from the predicted one", (Prediction::Post.Origin - pre.Origin).Length());
+			MESSAGE_INFO("[movement] tick start: drawn origin off by %.3f from the predicted one", (predicted - pre.Origin).Length());
 		}
-		pre.Origin = Prediction::Post.Origin;
+		pre.Origin = predicted;
 	}
 
 	// the cmd as the game built it: the ragebot and anti-aim change its keys and angles later
@@ -216,8 +220,9 @@ void Movement::Run(CUserCmd* pCommand)
 	LegSurfHeadWanted = HeadEngineWanted(pCommand->CommandNumber);
 	HeadSurfActive = false;
 
-	// a ladder locked / ridden under the fireman bind goes first (log 12-09: head surf took the -600 u/s catch cmd)
-	const bool frFirst = frHeld && FiremanClaims();
+	// fireman bind held goes first (log 12-09: head surf took the -600 u/s catch cmd; 12-13 a5/a33/a36: head surf / seam
+	// owned the whole fall, fireman first ran 8u over the floor at -500 u/s). Nothing to catch = the chain goes on
+	const bool frFirst = frHeld;
 	if (frFirst)
 	{
 		Fireman(pCommand, frHeld, frSide, nullptr);

@@ -25,7 +25,6 @@ bool begin(const Options &,bool key_active,bool side_key_active,unsigned actor,u
 bool run(CUserCmd *,void *pawn,void *movement,CCSPlayerController *,unsigned sequence,const Options &);
 bool finish(CUserCmd *);
 void yield(const char *owner=nullptr);
-bool claims();
 void reset();
 }
 namespace movement::fireman
@@ -283,6 +282,30 @@ struct Probe
         out={h.fraction,start+(end-start)*h.fraction,{h.normal.x,h.normal.y,h.normal.z},h.start_solid,false};return true;
     }
 };
+// slice-0 ray outcomes of the last fan (log 12-13: "no candidates" right beside a ladder found before, cause unknown)
+struct FanMiss {unsigned solid{},blocked{},other{},open{};} fan_miss;
+// measured ladder faces of this map: a fan that misses one (narrow face between rays, start solid) still gets it
+std::vector<Target> known;std::string known_map;
+std::vector<Target> &known_here()
+{
+    const std::string level=native::map_key();
+    if(level!=known_map){known.clear();known_map=level;}
+    return known;
+}
+void remember(const Target &t)
+{
+    if(!t.has_face||t.side||!t.bottom_known)return;
+    auto &list=known_here();
+    for(auto &k:list)if(same_face(k,t)){k=t;return;}
+    if(list.size()>=16)list.erase(list.begin());
+    list.push_back(t);
+}
+void recall(const prediction::State &root,Vec half,std::vector<Target> &targets)
+{
+    for(const auto &k:known_here())
+        if(root.origin[2]+half.z>=k.bottom-.5f&&horizontal(target_origin(k,half)-position(root))<320&&
+           std::none_of(targets.begin(),targets.end(),[&](const Target &t){return same_face(t,k);}))targets.push_back(k);
+}
 // the ladder the player is on as a measured Target (normal = m_vecLadderNormal, bottom / width / floor by probes)
 bool ladder_target(const prediction::State &root,Vec half,Target &out)
 {
@@ -294,7 +317,7 @@ bool ladder_target(const prediction::State &root,Vec half,Target &out)
     t.has_face=t.native_ladder=true;
     Budget budget;budget.prior=used;Probe probe{host.pawn,host.movement,budget};
     if(!measure_target(probe,t,root,half))return false;
-    out=t;return true;
+    remember(t);out=t;return true;
 }
 bool collect_physics(void *pawn,void *movement,const prediction::State &root,Physics &out)
 {
@@ -315,7 +338,7 @@ void fallback_targets(Probe &probe,const prediction::State &root,Vec half,std::v
     // its bottom (9u left in the log); look-down slices: the same fan every 64u under the feet while the shaft
     // down to it is open, reach 320 (the geometry reach)
     constexpr float REACH=320,SLICE=64;constexpr int SLICES=5;
-    const Vec feet=position(root);
+    const Vec feet=position(root);fan_miss={};
     for(int slice=0;slice<SLICES&&probe.healthy()&&targets.size()<8;++slice)
     {
     Vec start=feet;start.z-=SLICE*float(slice);
@@ -324,16 +347,20 @@ void fallback_targets(Probe &probe,const prediction::State &root,Vec half,std::v
         ProbeHit shaft;if(!probe.solid(feet,start,half,shaft))break;
         if(shaft.start_solid||shaft.fraction<1)break;
     }
-    for(int i=0;i<16&&probe.healthy();++i)
+    // 12-13: 32 rays at the feet (16 left 117u gaps at 300u, a 32u face fits between)
+    const int rays=slice?16:32;
+    for(int i=0;i<rays&&probe.healthy();++i)
     {
-        const float yaw=float(i)*.3926990817f;
+        const float yaw=float(i)*6.283185307f/float(rays);
         const Vec direction{std::cos(yaw),std::sin(yaw),0};const Vec end=start+direction*REACH;ProbeHit hit;
-        if(!probe.ladder(start,end,half,hit)||hit.start_solid||!hit.ladder||hit.fraction>=1||std::abs(hit.normal.z)>.1f)continue;
-        const Vec normal{hit.normal.x,hit.normal.y,0};const float len=horizontal(normal);if(len<.8f)continue;
+        if(!probe.ladder(start,end,half,hit))continue;
+        if(hit.start_solid||!hit.ladder||hit.fraction>=1||std::abs(hit.normal.z)>.1f)
+        {if(!slice)++(hit.start_solid?fan_miss.solid:hit.fraction>=1?fan_miss.open:fan_miss.other);continue;}
+        const Vec normal{hit.normal.x,hit.normal.y,0};const float len=horizontal(normal);if(len<.8f){if(!slice)++fan_miss.other;continue;}
         // Ladder contents can be traced through solid walls. Reject an earlier
         // player-solid blocker instead of steering to an occluded ladder.
         ProbeHit blocker;if(!probe.solid(start,end,half,blocker))break;
-        if(blocker.start_solid||blocker.fraction+.01f<hit.fraction)continue;
+        if(blocker.start_solid||blocker.fraction+.01f<hit.fraction){if(!slice)++fan_miss.blocked;continue;}
         const Vec n=normal*(1/len);const float support=std::abs(n.x)*half.x+std::abs(n.y)*half.y;
         Target t;t.normal=n;t.tangent={-n.y,n.x,0};t.plane_slope=hit.normal.z/len;
         t.point=hit.point-n*support;
@@ -537,6 +564,17 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
                     trace_row.side_wrong_normal=sides.wrong_normal;trace_row.side_blocked=sides.blocked;trace_row.side_candidates=sides.accepted;
                     if(probe.healthy())trace_row.search_reason=sides.accepted?"Native side/edge candidates discovered":sides.fronts?"No native perpendicular side/edge with hull clearance":"No validated front face for side discovery";
                 }
+                else
+                {
+                    const size_t found=targets.size();recall(root,half,targets);
+                    static double fan_log{};
+                    if(!found&&targets.size()&&configured.diagnostics&&now()-fan_log>1)
+                    {
+                        fan_log=now();
+                        MESSAGE_INFO("[fireman] ray fan missed a known ladder %.0fu away (z %.1f, at the feet: %u start solid, %u blocked, %u not ladder, %u open, %u traces): recalled",
+                            horizontal(target_origin(targets[0],half)-position(root)),root.origin[2],fan_miss.solid,fan_miss.blocked,fan_miss.other,fan_miss.open,sample.traces);
+                    }
+                }
                 // Stable nearest-first ordering; no frame-dependent cursor.
                 std::stable_sort(targets.begin(),targets.end(),[&](const Target &a,const Target &b){
                     return horizontal(alignment_goal(root,a,half,false,true)-position(root))<horizontal(alignment_goal(root,b,half,false,true)-position(root));});
@@ -550,7 +588,7 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,CCSPlayerController *controller
                 if(side_active&&!target.side){++trace_row.skipped;continue;}
                 trace_row.target=target;trace_row.target_valid=true;
                 if(!target.bottom_known&&!measure_target(probe,target,root,half)){if(trace_row.search_reason.empty())trace_row.search_reason="Could not measure a finite ladder face, bottom and width";++trace_row.rejected;continue;}
-                ++trace_row.measured;trace_row.target=target;
+                ++trace_row.measured;trace_row.target=target;remember(target);
                 // 40 (rush range only) = the whole fall of a hop off the floor (a17: 28 cmds apex -> floor), so doomed is seen while
                 // it can be fixed; tall ladders keep 24
                 const bool can_rush=o.approach&&!target.side_path&&rush_drop(root,target,half,physics);const int reach=can_rush?40:24;
@@ -644,8 +682,6 @@ void yield(const char *owner)
     clear_plan();if(owner)decision={};
     if(configured.diagnostics&&active){trace_row.kind=diagnostic::Kind::Yield;trace_row.reason=owner?owner:sample.reason;diagnostic::journal.record(trace_row);}
 }
-// last cmd ended with a ladder locked / ridden under the bind: the next airborne cmd is the fireman's before the other tricks
-bool claims(){return active&&(engaged||target_locked);}
 void reset()
 {
     diagnostic::journal.end("Movement reset; attempt interrupted");have_published=false;decision={};exit_state={};republish={};
@@ -706,11 +742,6 @@ namespace MovementInternal
 
 		MoveRebuiltCommand = pCommand->CommandNumber;
 		return true;
-	}
-
-	bool FiremanClaims()
-	{
-		return movement::fireman::claims();
 	}
 
 	void ResetFireman()

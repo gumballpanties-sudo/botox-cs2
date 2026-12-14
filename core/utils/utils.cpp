@@ -40,6 +40,8 @@ namespace
 void Utils::Console::Attach()
 {
 	CreateDirectoryA("C:\\botox-cs2", nullptr);
+	// the last session's log survives a relaunch
+	MoveFileExA("C:\\botox-cs2\\botox_debug.log", "C:\\botox-cs2\\botox_debug_prev.log", MOVEFILE_REPLACE_EXISTING);
 	// shared read: log readable while game runs (fopen_s = exclusive)
 	log = _fsopen("C:\\botox-cs2\\botox_debug.log", "w", _SH_DENYWR);
 #ifdef _DEBUG

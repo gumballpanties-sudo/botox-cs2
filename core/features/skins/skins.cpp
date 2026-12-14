@@ -309,11 +309,16 @@ namespace
 	}
 
 	// m_nSubclassID = MurmurHash2LowerCase( "<def index>", 0x31415926 ), UpdateSubClass reloads VData from it
-	void set_subclass( void* weapon, std::uint16_t def )
+	std::uint32_t subclass_id( std::uint16_t def )
 	{
 		char text[ 16 ];
 		snprintf( text, sizeof( text ), "%u", static_cast< unsigned >( def ) );
-		field< std::uint32_t >( weapon, o.subclass ) = murmur2_lower( text, 0x31415926u );
+		return murmur2_lower( text, 0x31415926u );
+	}
+
+	void set_subclass( void* weapon, std::uint16_t def )
+	{
+		field< std::uint32_t >( weapon, o.subclass ) = subclass_id( def );
 		s_subclass( weapon );
 	}
 
@@ -761,6 +766,7 @@ namespace
 		bool m_log_children = false;
 		std::uint32_t m_hud = k_no_handle; // hud weapon last applied to: it spawns after the world weapon, often after our apply frames
 		std::uint64_t m_mesh = 1;
+		int m_subclass_fixes = 0;
 		want_t m_applied{ };
 	};
 
@@ -1418,6 +1424,17 @@ namespace
 				apply_item( weapon, hud_weapon_of( pawn, handle ), st, want );
 				st.m_applied = want;
 				continue;
+			}
+
+			// server resends m_nSubclassID ( join / full packet ): stock vdata back = stock knife clips. no regen needed, not drift capped
+			if ( knife && ( want.m_anim_def || want.m_def ) ) {
+				const std::uint32_t id = subclass_id( want.m_anim_def ? want.m_anim_def : want.m_def );
+				if ( field< std::uint32_t >( weapon, o.subclass ) != id ) {
+					if ( st.m_subclass_fixes++ < 3 )
+						MESSAGE_INFO( "[knife_anim] weapon %u subclass reset by game ( %08x ), set again", handle & 0x7FFF,
+						              field< std::uint32_t >( weapon, o.subclass ) );
+					seh( [ & ] { set_subclass( weapon, want.m_anim_def ? want.m_anim_def : want.m_def ); } );
+				}
 			}
 
 			auto* hud = hud_weapon_of( pawn, handle );

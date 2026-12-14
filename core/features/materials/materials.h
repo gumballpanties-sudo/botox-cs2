@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <string>
 
 namespace n_materials
 {
@@ -97,8 +98,15 @@ namespace n_materials
 
 	/* chams.cpp */
 	void chams_frame( bool restore );
-	// esp preview agent + occluded twin entity index ( -1 = none ), hidden = twin's weapon etc ( up to 4 )
-	void chams_set_preview( int vis, int occ, const int* hidden = nullptr, int n_hidden = 0 );
+	// menu esp preview ( own renderer ): enemy chams layers of one side, count 0 = enemy chams off / none. style 0 = original look recoloured,
+	// >= 1 = 1 + material style ( chams.cpp e_chams_mat_style order )
+	struct chams_layer_t {
+		int style;
+		std::uint32_t rgba; // r | g << 8 | b << 16 | a << 24
+	};
+	void chams_preview_layers( bool occluded, chams_layer_t* out, int& count );
+	// kv3 text the game gets for a material style ( e_chams_mat_style, not + 1 ), pure: any thread
+	std::string chams_preview_material( int style, bool occluded, bool opaque );
 	// esp players with internal glow ( game thread, every paint, n = 0 clears ): pawn entity index, esp visibility, distance fade
 	struct inner_glow_target_t {
 		int index;

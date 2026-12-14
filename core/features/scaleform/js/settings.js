@@ -37,11 +37,6 @@ var Setting = function (name) {
 	}
 };
 
-var SettingNumber = function (name, fallback) {
-	var value = parseFloat(Setting(name));
-	return isFinite(value) ? value : fallback;
-};
-
 var HudColorIndex = function () {
 	var fromConvar = parseInt(Setting('cl_hud_color'), 10);
 	if (isFinite(fromConvar))
@@ -160,17 +155,16 @@ var ApplyPlateAlpha = function (alpha) {
 			++painted;
 	};
 	var text = String(alpha);
-	var statusOpacity = StatusPlateAlpha(alpha);
 
 	repaint(contextPanel.FindChildTraverse('DashboardLabel'), 'topleft', {opacity: text});
 
 	var health = contextPanel.FindChildTraverse('HAHealth');
 	if (health && !health.BHasClass('ha-critical')) {
 		var hpSize = (typeof HaBox !== 'undefined' && HaBox && HaBox.hpBgSize) || undefined;
-		repaint(health, 'hpplate', hpSize ? {size: hpSize, opacity: statusOpacity} : {opacity: statusOpacity});
+		repaint(health, 'hpplate', hpSize ? {size: hpSize, opacity: text} : {opacity: text});
 	}
-	repaint(contextPanel.FindChildTraverse('HAArmor'), 'armorplate', {opacity: statusOpacity});
-	repaint(contextPanel.FindChildTraverse('Ammo'), 'ammoplate', {opacity: statusOpacity});
+	repaint(contextPanel.FindChildTraverse('HAArmor'), 'armorplate', {opacity: text});
+	repaint(contextPanel.FindChildTraverse('Ammo'), 'ammoplate', {opacity: text});
 	for (var row of contextPanel.FindChildrenWithClassTraverse('weapon-row-background'))
 		if (row.ArtStamp)
 			repaint(row, 'weaponplate', {size: '100% 100%', opacity: text});
@@ -188,7 +182,8 @@ var ApplySettings = function (why) {
 	var hex = HudColor(index);
 	var textHex = (TintNeutralText && index !== 0 && index !== TeammateColorIndex) ? hex : '#ffffff';
 	HudTextColor = textHex;
-	var alpha = SettingNumber('cl_hud_radar_background_alpha', PlateAlphaFallback);
+	/* SfBgAlpha = menu "background opacity", set by sf.cpp */
+	var alpha = (typeof SfBgAlpha === 'number' && isFinite(SfBgAlpha)) ? SfBgAlpha : PlateAlphaFallback;
 	alpha = Math.max(0, Math.min(1, alpha));
 
 	var stamp = hex + '|' + textHex;
@@ -205,7 +200,8 @@ var ApplySettings = function (why) {
 		} catch (error) {
 			if (!said[name]) {
 				said[name] = true;
-							}
+				$.Msg('[f_sf] settings ' + name + ': ' + error);
+			}
 			failed = failed ? failed + ',' + name : name;
 			return null;
 		}
@@ -246,6 +242,52 @@ var ApplySettings = function (why) {
 		LastPlateAlpha = alpha;
 	}
 
+	if (alphaChanged) {
+		var probe = function (id) {
+			var p = contextPanel.FindChildTraverse(id);
+			if (!p)
+				return id + '=none';
+			var s = p.style;
+			return id + '{stamp ' + p.ArtStamp + ', img ' + s.backgroundImage + ', imgop ' + s.backgroundImgOpacity
+				+ ', op ' + s.opacity + ', crit ' + p.BHasClass('ha-critical') + '}';
+		};
+		var roots = 0;
+		for (var kid of contextPanel.Children())
+			if (kid.id === 'HA')
+				++roots;
+		$.Msg('[f_sf] plates ' + why + ' alpha ' + alpha + ' SfBgAlpha ' + (typeof SfBgAlpha) + ' failed ' + failed
+			+ ' HA roots ' + roots + ' | ' + probe('HAHealth') + ' | ' + probe('HAArmor') + ' | ' + probe('HARow'));
+		SfProbeCorner();
+	}
+
+};
+
+/* probe: every panel whose rect covers the bottom-left health box ( screen x < 8 %, y > 96 % ), not full width */
+var SfProbeCorner = function () {
+	var W = contextPanel.actuallayoutwidth, H = contextPanel.actuallayoutheight, said = 0;
+	var walk = function (p, x, y, depth, path) {
+		if (!p || said >= 40)
+			return;
+		var px = x + (p.actualxoffset || 0), py = y + (p.actualyoffset || 0);
+		var w = p.actuallayoutwidth || 0, h = p.actuallayoutheight || 0;
+		var name = (p.id || '') + ':' + (p.paneltype || '?');
+		if (depth > 0 && w > 0 && h > 0 && w < 0.5 * W && px < 0.08 * W && px + w > 0 && py + h > 0.96 * H && py < H) {
+			var s = p.style;
+			++said;
+			$.Msg('[f_sf] corner ' + path + '/' + name + ' rect ' + Math.round(px) + ',' + Math.round(py) + ' ' + Math.round(w) + 'x'
+				+ Math.round(h) + ' vis ' + p.visible + ' op ' + s.opacity + ' bg ' + s.backgroundColor + ' img ' + s.backgroundImage
+				+ ' imgop ' + s.backgroundImgOpacity + ' blur ' + s.worldBlur + ' cls ' + (p.BHasClass('sf-mine') ? 'mine' : ''));
+		}
+		var kids = p.Children ? p.Children() : [];
+		for (var kid of kids)
+			walk(kid, px, py, depth + 1, depth < 2 ? path + '/' + name : path);
+	};
+	try {
+		$.Msg('[f_sf] corner probe ' + W + 'x' + H);
+		walk(contextPanel, -(contextPanel.actualxoffset || 0), -(contextPanel.actualyoffset || 0), 0, '');
+	} catch (error) {
+		$.Msg('[f_sf] corner probe: ' + error);
+	}
 };
 
 var SettingsGeneration = (typeof SettingsGeneration === 'undefined' ? 0 : SettingsGeneration) + 1;

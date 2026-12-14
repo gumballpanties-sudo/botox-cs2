@@ -66,7 +66,8 @@ namespace LegSurf
 				if (!r2.Ok || r2.Ended)
 					continue;
 				double g2 = GapOf(next, r2);
-				if (lo2 <= g2 && g2 <= hi2)
+				// deviation: still short of the target after the next tick = keep this speed (else a wide gap creeps in 0.18 u a tick, 0.47 here)
+				if (lo2 <= g2 && (g2 <= hi2 || SteerHold))
 				{
 					io.P = p;
 					io.R = r;
@@ -131,6 +132,51 @@ namespace LegSurf
 		}
 	}
 
+	bool SteerHold = false;
+
+	namespace
+	{
+		constexpr float HELD_VZ = -9.5f;
+
+		// the tick after a catch or a hold (vz still reset): stay on the edge. A coast whose next tick also stays, else steer the gap to
+		// a spot where it does (into-wall speed 0). Lab 12-12: engine-alone falls held 258 -> 537
+		bool HoldOn(const World& w, const Sit& s, const Body& start, Cand& io)
+		{
+			const float vz = start.P.Velocity.z;
+			if (!s.SlideOk || !(vz > HELD_VZ && vz < 0.f) || !(s.Gap < 0.0625f))
+				return false;
+			const auto held = [](const TickRec& r, float z) { return r.Ok && !r.Ended && r.Vz > HELD_VZ && r.Vz < 0.f && r.Origin.z > z - 0.0625f; };
+			const float yaw = 0.0174532924f * s.SlideYaw, cs = std::cos(yaw), sn = std::sin(yaw);
+			bool have = false;
+			const auto take = [&](const Plan& p) -> bool
+				{
+					Body end;
+					const TickRec r = SimPlan(w, start, p, &end);
+					if (!held(r, start.P.Origin.z) || !(s.VAlong * 0.5f <= cs * r.Vx + sn * r.Vy))
+						return false;
+					const bool stays = held(SimPlan(w, end, Plan{}), r.Origin.z);
+					if (stays || !have)
+					{
+						have = true;
+						io.P = p;
+						io.R = r;
+					}
+					return stays;
+				};
+			Plan p;
+			p.Type = 3;
+			if (take(p))
+				return true;
+			for (const double t : { static_cast<double>(s.Gap), 0.020, 0.016, 0.024, 0.012, 0.027, 0.008, 0.004 })
+			{
+				WishAngle(s, 32, t, 0.0, p, nullptr, nullptr);
+				if (take(p))
+					return true;
+			}
+			return have;
+		}
+	}
+
 	bool Commit(const World& w, const Sit& s, Cand& io)
 	{
 		if (!s.MeshPlane && !s.GroundFound)
@@ -143,6 +189,8 @@ namespace LegSurf
 		// deviation: a coast that holds (z kept) while the gap is still under the target stays; pushing out to 7/256 dropped deep catches
 		{
 			const Body& start = s.Base ? *s.Base : *s.S;
+			if (SteerHold && HoldOn(w, s, start, io))
+				return true;
 			if (s.GapAt(s.Pred.x, s.Pred.y) < T0)
 			{
 				TickRec r = SimPlan(w, start, Plan{});

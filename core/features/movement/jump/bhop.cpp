@@ -253,6 +253,15 @@ namespace
 			MESSAGE_INFO("[jump] hop press again: cmd %u at %.4f after the %s of cmd %u (vz %.1f here: air press; on the server a lost hop still jumps)", command, when,
 				BunnyHopCommand == hop ? "bhop" : "jumpbug", hop, pre.Velocity.z);
 	}
+
+	// 12-13 online: 0 bhop lines in 129 takeoffs, menu off or the server autohops? Silent gates name themselves.
+	void SkipLog(uint32_t command, const PreState& pre, const char* gate)
+	{
+		static ULONGLONG lastLog = 0;
+		if (pre.OnGround && (pre.Buttons & IN_JUMP) && LogEvery(lastLog, 2000))
+			MESSAGE_INFO("[jump] bhop skipped: cmd %u on the ground, jump held: %s (sv_autobunnyhopping %d, sv_enablebunnyhopping %d)", command, gate,
+				ConVarBool("sv_autobunnyhopping") ? 1 : 0, ConVarBool("sv_enablebunnyhopping") ? 1 : 0);
+	}
 }
 
 namespace MovementInternal
@@ -265,10 +274,12 @@ namespace MovementInternal
 	void Bhop(CUserCmd* pCommand, const PreState& pre)
 	{
 		RepressHop(pCommand, pre);
-		if (!GET_VARIABLE(g_variables.m_mv_bhop, bool))
-			return;
-
 		const uint32_t command = pCommand->CommandNumber;
+		if (!GET_VARIABLE(g_variables.m_mv_bhop, bool))
+		{
+			SkipLog(command, pre, "bunny hop off in the menu");
+			return;
+		}
 
 		static uint32_t resultCommand = 0;
 		static float pressSpeed = 0.f;
@@ -283,16 +294,24 @@ namespace MovementInternal
 					pre.OnGround ? "ON THE GROUND (no jump)" : "in the air", pre.Velocity.z, pressSpeed, Speed2D(pre.Velocity), pressDucked ? ", landing duck" : "");
 		}
 
-		if (ConVarBool("sv_autobunnyhopping"))
-			return;
+		// 12-13 online: held jump after a ride that dropped it = server autohopped, our prediction stayed on the ground (6 of 18
+		// landings). The game hops on per-step held jump, rebuilt unlike on the server; our release + press is the same on both.
+		const bool autohop = ConVarBool("sv_autobunnyhopping");
 
 		// a ladder's jump is its own (holding jump on it must stay a ladder jump)
 		if (!(pre.Buttons & IN_JUMP) || DelayHopCommand == command || MoveTypeNow() != MOVETYPE_WALK)
+		{
+			SkipLog(command, pre, DelayHopCommand == command ? "delay hop owns the jump" : "not walking");
 			return;
+		}
 
 		// jumpbug / edgebug / pixelsurf / texturebug own the cmd, or an edge / ladder jump pressed in it
 		if (JumpBugActive || EdgeBugActive || PixelSurfActive || TextureBugActive || JumpPressCommand == command || BunnyHopCommand == command)
+		{
+			SkipLog(command, pre, JumpBugActive ? "jumpbug owns the cmd" : EdgeBugActive ? "edgebug owns the cmd" : PixelSurfActive ? "pixelsurf owns the cmd" :
+				TextureBugActive ? "texturebug owns the cmd" : JumpPressCommand == command ? "an edge / ladder jump pressed in it" : "pressed already");
 			return;
+		}
 
 		TakeOver(pCommand, IN_JUMP, false);
 		const bool landingDuck = LandingDuck(pCommand, pre);
@@ -328,7 +347,7 @@ namespace MovementInternal
 		// legit: ~15% of the landings left out on purpose, rolled once per landing (a miss in the air tick = the ground tick
 		// presses at its start, a late hop)
 		static uint32_t legitRollCommand = 0;
-		if (GET_VARIABLE(g_variables.m_mv_bhop_legit, bool) && legitRollCommand + 1 != command)
+		if (!autohop && GET_VARIABLE(g_variables.m_mv_bhop_legit, bool) && legitRollCommand + 1 != command)
 		{
 			legitRollCommand = command;
 			static uint32_t rngState = 0xDEADBEEFu;
@@ -364,8 +383,8 @@ namespace MovementInternal
 
 		static ULONGLONG lastLog = 0;
 		if (LogEvery(lastLog, 250))
-			MESSAGE_INFO("[jump] bhop: cmd %u %s -> jump release + press at %.4f (window %.4f..%.4f, next allowed %.4f, %s; speed %.1f, vz %.1f)", command,
+			MESSAGE_INFO("[jump] bhop: cmd %u %s -> jump release + press at %.4f (window %.4f..%.4f, next allowed %.4f, %s; speed %.1f, vz %.1f%s)", command,
 				timing.Ground ? "on the ground at the start" : "lands in the tick", when, timing.WindowFirst, timing.WindowLast, timing.NextJumpFrac, timing.Source,
-				Speed2D(pre.Velocity), pre.Velocity.z);
+				Speed2D(pre.Velocity), pre.Velocity.z, autohop ? ", server autohops too" : "");
 	}
 }

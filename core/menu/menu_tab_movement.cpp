@@ -242,6 +242,10 @@ void n_menu::impl_t::tab_movement( )
 							/* cone on the PATH, not the push: max bend off the starting course; lips outside it are never picked. 180 = unclamped */
 							ImGui::SliderFloat( "max path bend##ebstrafemax", &GET_VARIABLE( g_variables.m_mv_edge_bug_autostrafe_max_angle, float ), 0.f, 180.f,
 							                    "%.0f deg" );
+							/* all the turning a plan may do, left + right added up: low = only small nudges, high = more catches but curvy paths */
+							ImGui::SliderFloat( "max turn##ebmaxturn", &GET_VARIABLE( g_variables.m_mv_edge_bug_max_turn, float ), 15.f, 360.f, "%.0f deg" );
+							/* steer shapes on the air model first ( ~20x cheaper than a game run ), finds confirmed by the game */
+							ImGui::Checkbox( "scout##ebscout", &GET_VARIABLE( g_variables.m_mv_edge_bug_scout, bool ) );
 							/* bisect a sideways push between a run that lands on the lip and one that misses it */
 							ImGui::Checkbox( "lip refine##ebrefine", &GET_VARIABLE( g_variables.m_mv_edge_bug_lip_refine, bool ) );
 							/* push off the lip late ( on it ) or hook in then out ( beside it ): leaves the edge faster = wider eb window */
@@ -472,8 +476,6 @@ void n_menu::impl_t::tab_movement( )
 		menu_columns_next( );
 
 		if ( menu_group_begin( "other" ) ) {
-			ImGui::Checkbox( "high ping buffer", &GET_VARIABLE( g_variables.m_mv_net_buffer, bool ) );
-
 			ImGui::Checkbox( "null strafes", &GET_VARIABLE( g_variables.m_mv_null_strafes, bool ) );
 
 			ImGui::Checkbox( "snap tap", &GET_VARIABLE( g_variables.m_mv_snap_tap, bool ) );

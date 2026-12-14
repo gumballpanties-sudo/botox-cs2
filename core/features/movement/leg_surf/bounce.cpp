@@ -32,13 +32,13 @@ namespace LegSurf
 			Result& R;
 			Result Rcopy;
 			int Status = -1;
-			int Cands = 0, Off = 0, Slow = 0, Pool = 0, Tries = 0;
+			int Cands = 0, Off = 0, Slow = 0, Pool = 0, Tries = 0, Near = 0, NearTries = 0, NearKept = 0;
 		};
 
 		// one line per rise beside a wall: where the bounce was lost (no line, gap gate, no candidate, game refused)
 		struct Rise
 		{
-			int Last = 0, Cmds = 0, Wall = 0, Lines = 0, Wide = 0, Windows = 0, Cands = 0, Off = 0, Slow = 0, Pool = 0, Tries = 0, WinAt = -1, KeptAt = -1;
+			int Last = 0, Cmds = 0, Wall = 0, Lines = 0, Wide = 0, Windows = 0, Cands = 0, Off = 0, Slow = 0, Pool = 0, Tries = 0, Near = 0, NearTries = 0, NearKept = 0, WinAt = -1, KeptAt = -1;
 			float Vz0 = 0.f, Gap0 = NAN, MinGap = FLT_MAX, WinGap = NAN, WinVz = 0.f;
 			bool WinDucked = false;
 		} rise;
@@ -46,9 +46,9 @@ namespace LegSurf
 		void RiseFlush()
 		{
 			if (rise.Cmds && rise.Wall)
-				MESSAGE_INFO("[bounce] rise over: %d cmds from vz %.1f, gap first %.4f min %.4f, wall %d, line %d (gap over gate %d), searched %d (first at cmd %d, vz %.1f, gap %.4f, ducked %d): cands %d, switched off %d, slower %d, pool %d, game tries %d, kept %s",
+				MESSAGE_INFO("[bounce] rise over: %d cmds from vz %.1f, gap first %.4f min %.4f, wall %d, line %d (gap over gate %d), searched %d (first at cmd %d, vz %.1f, gap %.4f, ducked %d): cands %d, switched off %d, slower %d, pool %d, game tries %d, near misses %d (game tries %d, kept %d), kept %s",
 					rise.Cmds, rise.Vz0, rise.Gap0, rise.MinGap == FLT_MAX ? NAN : rise.MinGap, rise.Wall, rise.Lines, rise.Wide, rise.Windows, rise.WinAt, rise.WinVz, rise.WinGap,
-					rise.WinDucked ? 1 : 0, rise.Cands, rise.Off, rise.Slow, rise.Pool, rise.Tries, rise.KeptAt >= 0 ? "yes" : "no");
+					rise.WinDucked ? 1 : 0, rise.Cands, rise.Off, rise.Slow, rise.Pool, rise.Tries, rise.Near, rise.NearTries, rise.NearKept, rise.KeptAt >= 0 ? "yes" : "no");
 			rise = Rise{};
 		}
 
@@ -203,6 +203,9 @@ namespace LegSurf
 			const float cs = cosf(DEG2RAD * p.SlideYaw), sn = sinf(DEG2RAD * p.SlideYaw);
 			const float ref = p.SlideOk ? p.VAlong : p.Speed2D;
 			std::vector<Entry> v;
+			std::vector<Cand> nearMiss;
+			const bool check = !next && BounceGameCheck;
+			RiseNearMisses = check ? &nearMiss : nullptr;
 			Budget b;
 			b.Limit[0] = budget;
 			b.Limit[1] = budget + budget / 2;
@@ -224,12 +227,12 @@ namespace LegSurf
 				v.push_back({ k.P, k.R, head, spd });
 				return false;
 			}, b, false);
+			RiseNearMisses = nullptr;
 			std::stable_sort(v.begin(), v.end(), [](const Entry& a, const Entry& e) { return a.Speed > e.Speed; });
 
 			std::vector<TickRec> tried;
 			bool altDone = false;
 			float altSpd = 0.f;
-			const bool check = !next && BounceGameCheck;
 
 			// game-checked: the game's float path flips fragile contacts, so robust catches get the trials first
 			struct Pooled
@@ -259,7 +262,7 @@ namespace LegSurf
 			}
 
 			int tries = 0, keptScore = -1;
-			bool found = false;
+			bool found = false, spent = false;
 			const size_t count = check ? pool.size() : v.size();
 			for (size_t i = 0; i < count; i++)
 			{
@@ -302,6 +305,7 @@ namespace LegSurf
 					found = game > 0;
 					if (found && check)
 						keptScore = pool[i].Score;
+					spent = game < 0;
 					if (game != 0)
 						break;
 					tried.push_back(e.R);
@@ -309,10 +313,50 @@ namespace LegSurf
 				}
 				tried.push_back(e.R);
 			}
+			// the model's edge contact is not always the game's: plans it saw touch without a bounce, the game judges them
+			int nearTries = 0;
+			if (check && !found && !spent && !nearMiss.empty())
+			{
+				std::stable_sort(nearMiss.begin(), nearMiss.end(), [](const Cand& a, const Cand& e) { return a.R.Vz < e.R.Vz; });
+				for (const Cand& k : nearMiss)
+				{
+					if (std::any_of(tried.begin(), tried.end(), [&](const TickRec& t) { return Same(t, k.R); }))
+						continue;
+					tried.push_back(k.R);
+					Result r = Result{};
+					r.Type = Kind::Bounce;
+					r.P = k.P;
+					r.Pred = k.R;
+					r.Head = HeadOrLeg(p, k.R);
+					r.Duck = p.S->P.Ducked;
+					r.LineValid = true;
+					r.Nx = p.Nx;
+					r.Ny = p.Ny;
+					r.Gap = p.Gap;
+					r.Why = "bounce, game judged";
+					if (r.Head ? !c.Sw.HeadBounce : !c.Sw.Bounce)
+						continue;
+					const int game = BounceGameCheck(r);
+					if (game < 0)
+						break;
+					++nearTries;
+					if (game == 0)
+						continue;
+					const float spd = p.SlideOk ? r.Pred.Vx * cs + r.Pred.Vy * sn : hypotf(r.Pred.Vx, r.Pred.Vy);
+					if (ref + -3.f > spd)
+						continue;
+					out = r;
+					found = true;
+					break;
+				}
+			}
 			if (!next)
 			{
 				c.Pool = static_cast<int>(count);
 				c.Tries = tries;
+				c.Near = static_cast<int>(nearMiss.size());
+				c.NearTries = nearTries;
+				c.NearKept = found && nearTries > 0;
 			}
 			if (check && !pool.empty())
 			{
@@ -338,7 +382,7 @@ namespace LegSurf
 		}
 	}
 
-	int (*BounceGameCheck)(const Result& r) = nullptr;
+	int (*BounceGameCheck)(Result& r) = nullptr;
 
 	// nearer line at the tick end: head line vs hull top, leg line vs feet (fused mul-adds and fmin / fmax as in a25e0)
 	bool HeadOrLeg(const Sit& s, const TickRec& r)
@@ -438,6 +482,9 @@ namespace LegSurf
 				rise.Slow += c.Slow;
 				rise.Pool += c.Pool;
 				rise.Tries += c.Tries;
+				rise.Near += c.Near;
+				rise.NearTries += c.NearTries;
+				rise.NearKept += c.NearKept;
 				if (found && rise.KeptAt < 0)
 					rise.KeptAt = rise.Cmds;
 			}

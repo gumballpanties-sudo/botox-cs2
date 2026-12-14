@@ -48,6 +48,8 @@ public:
 	static void NetTick(CUserCmd* pCmd, double workMs);
 	// level shutdown / eject: the queue length the user had
 	static void NetRestore();
+	// 1 = the server ran cmd as a substitute (late: no subtick moves / presses), 0 = it ran ours, -1 = not acked yet / too old
+	static int RanAsSubstitute(uint32_t cmd);
 	// movement: the last cmd with a hop press of ours (bhop / jumpbug) and the cmd that pressed again for it; NetTick logs
 	// when the server ran either as a substitute
 	static inline uint32_t HopCommand = 0, HopRepressCommand = 0;
@@ -74,6 +76,11 @@ public:
 	static void WatchTick(uint32_t cmd, int ride);
 	static void TickCompareSent(CUserCmd* pCmd);
 	static void TickCompareAirMove(void* pServices, const uint8_t* pMove, bool after);
+	// the game's walk-or-air move (client 0x1808dfa80, once per movement piece). Real predictions only: a piece run again from
+	// the rounded snapshot starts from where it did the first time (exact_start.h).
+	using WalkOrAirFn = void(__fastcall*)(void* pServices, uint8_t* pMove, bool checked);
+	static inline WalkOrAirFn oWalkOrAir = nullptr;
+	static void __fastcall hkWalkOrAir(void* pServices, uint8_t* pMove, bool checked);
 	// CheckFallingHook: calls seen [real, in a trial]; TrialFalling = the diag trial runs the game's CheckFalling too
 	static inline uint32_t FallingCalls[2] = {};
 	static inline bool TrialFalling = false;

@@ -9,6 +9,8 @@
 #include <thread>
 #include <unordered_map>
 
+namespace n_ambient_occlusion { void update( bool restore_only ); } // screen/ambient_occlusion.cpp
+
 float n_world::now( )
 {
 	static const auto start = std::chrono::steady_clock::now( );
@@ -109,6 +111,7 @@ void f_world::on_frame_stage( const int stage )
 		n_world::fog_update( true );
 		n_world::sun_update( true );
 		n_world::dof_update( true );
+		n_ambient_occlusion::update( true );
 		n_world::precip_reset( );
 		n_world::camera_restore( );
 		n_vp_world::restore( );
@@ -137,6 +140,7 @@ void f_world::on_paint( )
 		return;
 	n_world::sun_update( false );
 	n_world::dof_update( false );
+	n_ambient_occlusion::update( false );
 	n_world::bullets_frame( );
 	n_world::bullets_paint( );
 	n_world::precip_paint( );

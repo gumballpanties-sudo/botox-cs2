@@ -144,6 +144,8 @@ bool HooksManager::Setup()
 	CreateHook("LevelShutdown", "client.dll", "48 83 EC ? 48 8B 0D ? ? ? ? 48 8D 15 ? ? ? ? 45 33 C9 45 33 C0 48 8B 01 FF 50 ? 48 85 C0 74 ? 48 8B 0D ? ? ? ? 48 8B D0 4C 8B 01 41 FF 50 ? 48 83 C4 ? E9", false, &LevelShutdown::oLevelShutdown, LevelShutdown::hkLevelShutdown);
 	// the player's air move: many of them in one movement trial (AirProbe); the landing check, silent while a trial runs
 	CreateHook("AirMove", "client.dll", "48 8B C4 55 53 56 57 41 56 48 8D 68 C8 48 81 EC 10 01 00 00 0F 29 70 C8 4C 8D 05", false, &AirProbe::oAirMove, AirProbe::hkAirMove);
+	// walk or air move of every movement piece: a prediction run again from the rounded snapshot keeps its exact start
+	CreateHook("WalkOrAir", "client.dll", "48 89 5C 24 08 57 48 83 EC 20 48 8B FA 48 8B D9 45 84 C0 75 0D E8 ? ? ? ? 84 C0 0F 84 ? ? ? ? 48 8B D7", false, &Prediction::oWalkOrAir, Prediction::hkWalkOrAir);
 	CreateHook("CheckFalling", "client.dll", "40 55 57 48 81 EC C8 01 00 00 48 83 79 38 00 48 8B EA 48 8B", false, &CheckFallingHook::oCheckFalling, CheckFallingHook::hkCheckFalling);
 	CreateHook("FireEventClientSide", "client.dll", "40 53 56 41 54 48 83 EC 30 48 8B F2 48 8D 99 E0 00 00 00", false, &FireEventClientSide::oFireEventClientSide, FireEventClientSide::hkFireEventClientSide);
 	CreateHook("DrawGlow", "client.dll", "40 53 48 83 EC 20 48 8B 54 24 ? 48 8D 59 30 48 8B CB", false, &DrawGlow::oDrawGlow, DrawGlow::hkDrawGlow);

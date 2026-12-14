@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "aimbot.h"
+#include "aim_step.h"
 #include "grenade_aim.h"
 #include "nospread_solve.h"
 #include "../../cache/cache.h"
@@ -539,6 +540,31 @@ namespace
 	int g_aim_pending = -1;
 	std::chrono::steady_clock::time_point g_aim_pending_since{ }, g_aim_last_step{ };
 
+	// smooth 1: the angle your shot left with, kept for every later pass of its cmd
+	n_aim_step::shot_hold_t g_shot{ };
+
+	// every sample, the shot reads the one it started in
+	void write_history( CUserCmd* cmd, const Vector3D& ang )
+	{
+		auto& hist = cmd->CSGOUserCmd.InputHistoryEntry;
+		for ( int i = 0; hist.pRep && i < hist.nCurrentSize; ++i )
+			if ( auto* entry = hist.pRep->tElements[ i ]; entry && entry->ViewAngles ) {
+				entry->ViewAngles->Angle = ang;
+				entry->SetBits( INPUT_HISTORY_BITS_VIEWANGLES );
+			}
+	}
+
+	// true once per fresh click, first 64 for the log
+	bool log_click( CUserCmd* cmd )
+	{
+		static std::uint32_t s_cmd = 0;
+		static int s_count         = 0;
+		if ( !cmd->IsHeld( IN_ATTACK ) || !( cmd->ButtonState.ValueChanged & IN_ATTACK ) || s_cmd == cmd->CommandNumber )
+			return false;
+		s_cmd = cmd->CommandNumber;
+		return ++s_count <= 64;
+	}
+
 	void reset_aim_tracking( )
 	{
 		g_aim_target = g_aim_pending = -1;
@@ -664,6 +690,7 @@ static bool run_aim( CUserCmd* cmd, C_CSPlayerPawn* local_pawn, CCSPlayerControl
 	};
 	int& s_target = g_aim_target;
 	cand_t best{ }, tracked{ };
+	int blocked = 0; // in fov, behind a wall
 
 	const auto entities = Cache::GetEntitiesFromCache( );
 	for ( const auto& entry : entities ) {
@@ -706,6 +733,7 @@ static bool run_aim( CUserCmd* cmd, C_CSPlayerPawn* local_pawn, CCSPlayerControl
 			// botox csgo passes_gate: seen, else autowall + min damage through the wall ( autowall alone also gates )
 			const bool vis = is_visible( local_pawn, pawn, local_eye, pos );
 			if ( ( vis_check || autowall ) && !vis ) {
+				++blocked;
 				if ( !autowall )
 					return;
 				const float dmg = n_esp::wall_damage( local_pawn, local_eye, pos, id, k_hitgroups[ slot ] );
@@ -744,6 +772,8 @@ static bool run_aim( CUserCmd* cmd, C_CSPlayerPawn* local_pawn, CCSPlayerControl
 
 	static Vector3D s_old_punch{ };
 	if ( !found ) {
+		if ( log_click( cmd ) )
+			MESSAGE_INFO( "[aimbot] click: cmd %u no target, %d points in fov blocked, switch delay %d", cmd->CommandNumber, blocked, best.pawn != nullptr );
 		g_aim_last_step = { };
 		if ( rcs_scale > 0.f && cmd->IsHeld( IN_ATTACK ) && local_pawn->GetShotsFired( ) > 1 ) {
 			const Vector3D delta = ( punch - s_old_punch ) * rcs_scale;
@@ -769,12 +799,13 @@ static bool run_aim( CUserCmd* cmd, C_CSPlayerPawn* local_pawn, CCSPlayerControl
 	const bool silent  = GET_VARIABLE( g_variables.m_aimbot_silent, bool );
 	const float smooth = silent ? 1.f : ( std::max )( settings.smooth, 1.f );
 	Vector3D final_ang = *active_view;
+	const float off_before = angle_fov( *active_view, target ); // active_view is the live camera, SetViewAngles below moves it
 	if ( smooth > 1.f ) {
 		// time based ( Mori ): 1/smooth per 64 Hz tick, so 2-5 CreateMove passes / fps no longer speed it up
 		float dt = g_aim_last_step.time_since_epoch( ).count( ) ? std::chrono::duration< float >( now - g_aim_last_step ).count( ) : 1.f / 64.f;
 		dt              = std::clamp( dt, 0.f, 0.1f );
 		g_aim_last_step = now;
-		const float alpha = 1.f - std::pow( 1.f - 1.f / smooth, dt * 64.f );
+		const float alpha = n_aim_step::share( smooth, dt );
 		final_ang.x += ( target.x - active_view->x ) * alpha;
 		final_ang.y += normalize_yaw( target.y - active_view->y ) * alpha;
 		final_ang = normalize_angles( final_ang );
@@ -788,14 +819,14 @@ static bool run_aim( CUserCmd* cmd, C_CSPlayerPawn* local_pawn, CCSPlayerControl
 	if ( base_view )
 		*base_view = final_ang;
 
-	if ( cmd->CSGOUserCmd.InputHistoryEntry.pRep ) {
-		for ( int i = 0; i < cmd->CSGOUserCmd.InputHistoryEntry.nCurrentSize; ++i ) {
-			if ( auto* hist = cmd->CSGOUserCmd.InputHistoryEntry.pRep->tElements[ i ]; hist && hist->ViewAngles ) {
-				hist->ViewAngles->Angle = final_ang;
-				hist->SetBits( INPUT_HISTORY_BITS_VIEWANGLES );
-			}
-		}
-	}
+	write_history( cmd, final_ang );
+
+	const bool ready = cmd->IsHeld( IN_ATTACK ) && Globals::ActiveWeapon && Globals::ActiveWeapon->GetClip( ) > 0 &&
+	                   Globals::ActiveWeapon->GetNextPrimaryAttackTick( ) <= static_cast< int >( local_ctrl->GetTickBase( ) ) + 1;
+	g_shot.take( cmd->CommandNumber, smooth, ready, final_ang.x, final_ang.y );
+	if ( log_click( cmd ) )
+		MESSAGE_INFO( "[aimbot] click: cmd %u target %d was %.2f deg off, shot %.2f deg off, smooth %.1f ready %d", cmd->CommandNumber, sel->id, off_before,
+		              angle_fov( final_ang, target ), smooth, ready );
 
 	if ( !GET_VARIABLE( g_variables.m_aimbot_autoshoot, bool ) || !Globals::ActiveWeapon )
 		return false;
@@ -826,6 +857,9 @@ void f_aimbot::on_create_move( CUserCmd* cmd )
 	if ( Globals::ActiveWeapon )
 		weapon_def = reinterpret_cast< C_BaseEntity* >( Globals::ActiveWeapon )->GetAttributeManager( ).GetEconItemView( ).GetDefinitionIndex( );
 	bool fire = run_aim( cmd, local_pawn, local_ctrl, weapon_def );
+	// the game rebuilds the cmd 2-5 times: later passes have the shot's own recoil in, and may have lost the key or target
+	if ( g_shot.holds( cmd->CommandNumber ) )
+		write_history( cmd, Vector3D( g_shot.pitch, g_shot.yaw, 0.f ) );
 
 	// Mori: manual shots ( yours / triggerbot ) and autoshoot get the inverse; autoshoot never fires a shot without one
 	const bool manual = cmd->IsHeld( IN_ATTACK ) && !fire;
@@ -846,6 +880,7 @@ void f_aimbot::on_event( void*, const char* ) { }
 void f_aimbot::on_level_init( const char* )
 {
 	g_trigger_holding = false;
+	g_shot            = { };
 	reset_aim_tracking( );
 	n_grenade_aim::reset( );
 }

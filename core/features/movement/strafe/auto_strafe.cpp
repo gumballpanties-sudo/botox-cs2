@@ -445,8 +445,8 @@ namespace MovementInternal
 		Strafe.Type = Kind::None;
 		Strafe.Count = 0;
 
-		// ladder glide took the keys out of this cmd: a strafe wish would catch the ladder
-		if (GlideCommand == pCommand->CommandNumber)
+		// ladder glide / no regrab took the keys out of this cmd: a strafe wish would catch the ladder
+		if (GlideCommand == pCommand->CommandNumber || NoRegrabCommand == pCommand->CommandNumber)
 			return;
 
 		if (AirStuckVars::Type == 1)

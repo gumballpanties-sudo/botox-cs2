@@ -56,6 +56,10 @@ namespace RunCommandTrial
 	// trials run since the dll was loaded
 	uint64_t Trials();
 
+	// the running tick is the trial's first and runs from the live pawn (no reused replay start): the state the game's newest
+	// predicted piece left
+	bool LiveTick();
+
 	// debug ( eb camera bob 12-04 ): z of the node's abs / local / wrapped / rendered origin, the bytes at m_name + 4 / + 5 and
 	// the pawn's m_nInterpolationLatchDirtyFlags
 	bool DebugNode(C_CSPlayerPawn* pPawn, float z[4], uint8_t bytes[3]);

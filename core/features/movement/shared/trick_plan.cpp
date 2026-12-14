@@ -1,4 +1,5 @@
 #include "trick_plan.h"
+#include "step_yaw.h"
 #include "../../indicators/indicators.h"
 
 using namespace TrickCore;
@@ -83,9 +84,7 @@ namespace
 			return false;
 
 		// the change that gives exactly this yaw on top of the view's
-		float delta = yaw - viewYaw;
-		for (int i = 0; i < 8 && viewYaw + delta != yaw; ++i)
-			delta = std::nextafterf(delta, viewYaw + delta < yaw ? FLT_MAX : -FLT_MAX);
+		const float delta = StepYaw::Delta(viewYaw, yaw);
 
 		if (delta != 0.f)
 		{
@@ -543,7 +542,7 @@ namespace TrickCore
 			}
 
 			if (!done)
-				SetViewYaw(pBase, yaw);
+				SetViewYaw(pBase, WrapYaw(yaw));
 		}
 
 		// second piece turns. Piece moves with yaw of step it ENDS at (physics.cpp BuildSteps), so turn on closing step at 1, not cut
@@ -556,7 +555,7 @@ namespace TrickCore
 			{
 				SetAnalog(pLast, 0.f, 0.f);
 				pLast->SetBits(MOVESTEP_BITS_ANALOG_YAW_DELTA);
-				pLast->AnalogYawDelta = plan.CutTurn;
+				pLast->AnalogYawDelta = WrapYaw(plan.CutTurn);
 			}
 		}
 	}
@@ -669,14 +668,10 @@ namespace TrickCore
 
 	float ReachableYaw(float viewYaw, float yaw)
 	{
-		for (int i = 0; i < 4; ++i)
-		{
-			const float sum = viewYaw + (yaw - viewYaw);
-			if (sum == yaw)
-				break;
-			yaw = sum;
-		}
-		return yaw;
+		// no step yaw (cvar off): cmd sends this yaw as wrapped base yaw, probe must use same
+		if (!StepAnglesWork())
+			return yaw;
+		return StepYaw::Reachable(viewYaw, yaw);
 	}
 
 	void DetectionLine(int type, const char* event)

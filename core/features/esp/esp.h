@@ -120,16 +120,17 @@ namespace n_esp
 		Vector3D mins{ }, maxs{ };
 	};
 
-	// menu esp preview agent ( hidden MapPlayerPreviewPanel's C_CSGO_PreviewPlayer + its camera ), game thread snapshot
+	// menu esp preview agent ( preview_model.cpp, agent space at the origin facing +x ) + the camera it was drawn with
 	struct preview_agent_t {
-		Vector3D cam_origin{ }, cam_forward{ }, cam_right{ }, cam_up{ };
-		float tan_half_fov = 0.f;
+		float view_proj[ 4 ][ 4 ]{ }; // n_preview_proj, uv of the panel texture
+		Vector3D cam_origin{ };
 		Vector3D head{ }, forward{ };
 		Matrix3x4_t frame{ };
 		std::vector< esp_skeleton_edge_t > edges = { };
 		std::vector< esp_hitbox_t > hitboxes     = { };
 	};
-	bool preview_agent( preview_agent_t& out ); // false = no fresh snapshot
+	// agent-space bones ( game BONE_* order, at least BONE_ANKLE_R + 1 ) -> skeleton edges / head / frame; view_proj + cam_origin are the caller's
+	void preview_snapshot( const Vector3D* bones, preview_agent_t& out );
 	// preview: hitboxes ( live esp pushes these in collect_players, draw_player never does )
 	void draw_preview_extras( const esp_player_t& player, const preview_agent_t* live, const w2s_fn& w2s, std::vector< esp_draw_cmd_t >& out );
 	// preview: glow ring from the agent texture's alpha ( the panorama scene has no glow pass ), call before drawing the image itself

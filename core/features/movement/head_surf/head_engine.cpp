@@ -19,10 +19,10 @@ namespace MovementInternal
 			return Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive();
 		}
 
-		// a kept head catch / hold of the engine (any bind's call), named once per run of head cmds
+		// a kept head catch / hold of the engine with the hs bind held (any slot's call; without it the tb bind's own head = tb), named once per run of head cmds
 		void ReportHeadHit(uint32_t command)
 		{
-			if (LegSurfHitCommand + 1 != command || LegSurfHitType != 1 || !LegSurfLastHead)
+			if (!HeadBind() || LegSurfHitCommand + 1 != command || LegSurfHitType != 1 || !LegSurfLastHead)
 				return;
 			const bool fresh = HeadHitCommand + 1 != LegSurfHitCommand;
 			HeadHitCommand = LegSurfHitCommand;

@@ -531,307 +531,28 @@ namespace
 	std::vector< std::string > g_queue{ };
 }
 
-/* ---- esp preview agent: hidden MapPlayerPreviewPanel pair ( visible + occluded twin ), default T ( tm_phoenix ), game draws each
-        into a composition layer, GetResourceView hands us the srv. agent runs the live main-menu weapon idle ( no freeze ) ---- */
+/* the old panorama esp preview ( hidden MapPlayerPreviewPanel pair, before the own renderer ): a reinject without a game restart finds
+   its panels still rendering, delete them once per root */
 namespace
 {
-	const char k_esp_preview_ensure[] = R"js(
-(function() { try {
-    var root = $.GetContextPanel();
-    if ( !root ) return;
-    var ids = [ 'BotoxEspPreview', 'BotoxEspPreviewOccluded' ];
-    var c = root.FindChildTraverse( 'BotoxEspPreviewRoot' );
-    var p = c && c.IsValid() ? c.FindChildTraverse( ids[ 0 ] ) : null;
-    var o = c && c.IsValid() ? c.FindChildTraverse( ids[ 1 ] ) : null;
-    var make = function( id, tex, mark ) {
-        var q = $.CreatePanel( 'MapPlayerPreviewPanel', c, id, {
-            map: 'ui/buy_menu',
-            camera: 'cam_loadoutmenu_ct',
-            'require-composition-layer': true,
-            'composition-layer-texture-name': tex,
-            playermodel: 'agents/models/tm_phoenix/tm_phoenix.vmdl',
-            playername: 'vanity_character',
-            animgraphcharactermode: 'main-menu',
-            animgraphturns: false,
-            player: true,
-            mouse_rotate: false,
-            sync_spawn_addons: true,
-            'transparent-background': true,
-            'pin-fov': 'vertical',
-            csm_split_plane0_distance_override: '120.0',
-            hittest: false,
-            style: 'width: 100%; height: 100%;'
-        } );
-        if ( !q ) return null;
-        // ssg 08 in hand = main-menu graph plays its weapon idle ( hudwinpanel_background_map.ts equip )
-        try {
-            var wid = InventoryAPI.GetFauxItemIDFromDefAndPaintIndex( InventoryAPI.GetItemDefinitionIndexFromDefinitionName( 'weapon_ssg08' ), 0 );
-            if ( !wid && typeof BigInt === 'function' ) wid = BigInt( '0xF000000000000000' ) | BigInt( 40 );
-            q.EquipPlayerWithItem( wid );
-        } catch(e) { $.Msg( '[f_view] esp preview equip: ' + e ); }
-        var flip = false;
-        var keep = function() { try {
-            if ( !q || !q.IsValid() ) return;
-            flip = !flip;
-            q.style.opacity = flip ? '1.0' : '0.999';
-            // scene marker on this panel's own camera = how esp.cpp tells the worlds apart ( both far past the agent, same picture )
-            if ( q.FireEntityInput ) q.FireEntityInput( 'cam_loadoutmenu_ct', 'SetDOFFarBlurry', mark );
-            $.Schedule( 0.5, keep );
-        } catch(e) {} };
-        $.Schedule( 0.1, keep );
-        $.Msg( '[f_view] esp preview panel created ( ' + tex + ' )' );
-        return q;
-    };
-    // both born in one call: same spawn frame = idle in step
-    if ( ${fresh} || !p || !p.IsValid() || !o || !o.IsValid() ) {
-        if ( c && c.IsValid() ) { try { c.DeleteAsync( 0.0 ); } catch(e) {} }
-        c = $.CreatePanel( 'Panel', root, 'BotoxEspPreviewRoot', {
-            hittest: false,
-            style: 'width: 1024px; height: 1024px; opacity: 0.01; brightness: 0.0; wash-color: #00000000; position: 0px 0px 0px; z-index: -99999;'
-        } );
-        if ( !c ) return;
-        p = make( ids[ 0 ], '${tex}', '98000' );
-        o = make( ids[ 1 ], '${tex_occ}', '99000' );
-        if ( !p ) return;
-    }
-    [ p, o ].forEach( function( q ) {
-        if ( q && q.IsValid() && q.SetReadyForDisplay ) q.SetReadyForDisplay( true );
-    } );
-} catch(e) { $.Msg( '[f_view] esp preview ensure: ' + e ); } })();
-)js";
-
-	const char k_esp_preview_pause[] = R"js(
-(function() { try {
-    var root = $.GetContextPanel();
-    [ 'BotoxEspPreview', 'BotoxEspPreviewOccluded' ].forEach( function( id ) {
-        var p = root.FindChildTraverse( id );
-        if ( p && p.IsValid() && p.SetReadyForDisplay ) p.SetReadyForDisplay( false );
-    } );
-} catch(e) {} })();
-)js";
-
 	const char k_esp_preview_delete[] = R"js(
 (function() { try {
     var c = $.GetContextPanel().FindChildTraverse( 'BotoxEspPreviewRoot' );
-    if ( c && c.IsValid() ) c.DeleteAsync( 0.0 );
+    if ( c && c.IsValid() ) { c.DeleteAsync( 0.0 ); $.Msg( '[f_view] old esp preview panels deleted' ); }
 } catch(e) {} })();
 )js";
 
-	/* [ visible, occluded twin ][ root kind ]; no name may contain another ( hook matches with strstr ) */
-	constexpr const char* k_esp_preview_tex[ 2 ][ 2 ] = { { "botox_esp_preview_menu", "botox_esp_preview_hud" },
-		                                                  { "botox_esp_occluded_menu", "botox_esp_occluded_hud" } };
-	constexpr std::uint64_t k_esp_preview_want_ms  = 400;
-	constexpr std::uint64_t k_esp_preview_fresh_ms = 2000;
-
-	/* render thread stamps it every frame the preview window draws */
-	std::atomic< std::uint64_t > g_esp_preview_wanted{ 0 };
-	/* game thread: 0 = main menu root, 1 = hud root; hook takes only the live root's layer so a second panel can't flip-flop */
-	std::atomic< int > g_esp_preview_root_kind{ 0 };
-	std::atomic< std::uint64_t > g_esp_preview_seen[ 2 ]{ };
-	/* bumped per fresh panel set: esp drops its agent pairing ( esp.cpp update_preview ) */
-	std::atomic< std::uint32_t > g_esp_preview_gen{ 0 };
-	/* menu drag, degrees [ -180, 180 ] */
-	std::atomic< float > g_esp_preview_yaw{ 0.f };
-
-	/* game thread */
-	struct esp_preview_state_t {
-		void* m_root          = nullptr;
-		std::uint64_t m_next  = 0;
-		bool m_shown          = false;
-		bool m_cleaned        = false;
-	} g_esp_preview{ };
-
-	/* srv refs we own; replaced views retire ( render thread may still have them in this frame's draw data ), freed on unload */
-	std::mutex g_esp_srv_lock;
-	ID3D11ShaderResourceView* g_esp_srv[ 2 ]{ };
-	std::vector< ID3D11ShaderResourceView* > g_esp_srv_retired{ };
-	bool g_esp_srv_dead = false;
-
-	/* rendersystemdx11 CTextureManagerDx11::GetResourceView ( this, handle, dimension, srgb, parameter name ), 1.42.0.1 0x1800187c0;
-	   handle[0] = texture data ( +0x10 linear srv, +0x18 srgb srv ), *handle[1] = texture name */
-	using get_resource_view_fn = ID3D11ShaderResourceView*( __fastcall* )( void*, void**, char, char, const char* );
-	get_resource_view_fn o_get_resource_view = nullptr;
-
-	bool seh_preview_view( void** handle, const char* wanted, ID3D11ShaderResourceView*& view )
+	void old_preview_cleanup( )
 	{
-		__try {
-			const char* const* const name_slot = static_cast< const char* const* >( handle[ 1 ] );
-			const char* const name             = name_slot ? *name_slot : nullptr;
-			if ( !name || !std::strstr( name, wanted ) )
-				return false;
-			/* original's residency gate ( handle+0x20 > 0 ) before handle[0]: torn-down layer keeps a stale data pointer */
-			if ( *reinterpret_cast< const int* >( reinterpret_cast< const std::uint8_t* >( handle ) + 0x20 ) <= 0 )
-				return false;
-			const auto* const data = static_cast< const std::uint8_t* >( handle[ 0 ] );
-			view = data ? *reinterpret_cast< ID3D11ShaderResourceView* const* >( data + 0x10 ) : nullptr;
-			return true;
-		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
-			return false;
-		}
-	}
-
-	void esp_preview_store( ID3D11ShaderResourceView* view, const int which )
-	{
-		g_esp_preview_seen[ which ].store( GetTickCount64( ), std::memory_order_relaxed );
-		{
-			std::lock_guard lock( g_esp_srv_lock );
-			if ( g_esp_srv_dead || view == g_esp_srv[ which ] )
-				return;
-			view->AddRef( );
-			if ( g_esp_srv[ which ] )
-				g_esp_srv_retired.push_back( g_esp_srv[ which ] );
-			g_esp_srv[ which ] = view;
-			while ( g_esp_srv_retired.size( ) > 64 ) {
-				g_esp_srv_retired.front( )->Release( );
-				g_esp_srv_retired.erase( g_esp_srv_retired.begin( ) );
-			}
-		}
-
-		/* a flip-flop between two matching layers would log every call */
-		static std::atomic< int > s_logged{ 0 };
-		if ( s_logged.fetch_add( 1 ) >= 8 )
-			return;
-		D3D11_TEXTURE2D_DESC desc{ };
-		ID3D11Resource* resource = nullptr;
-		view->GetResource( &resource );
-		if ( resource ) {
-			ID3D11Texture2D* texture = nullptr;
-			if ( SUCCEEDED( resource->QueryInterface( __uuidof( ID3D11Texture2D ), reinterpret_cast< void** >( &texture ) ) ) && texture ) {
-				texture->GetDesc( &desc );
-				texture->Release( );
-			}
-			resource->Release( );
-		}
-		MESSAGE_INFO( "[f_view] esp preview: agent layer srv %p %ux%u fmt %d ( %s )", view, desc.Width, desc.Height, static_cast< int >( desc.Format ),
-		              k_esp_preview_tex[ which ][ g_esp_preview_root_kind.load( ) ] );
-	}
-
-	ID3D11ShaderResourceView* __fastcall hk_get_resource_view( void* manager, void** handle, const char dimension, const char srgb, const char* parameter )
-	{
-		ID3D11ShaderResourceView* const srv = o_get_resource_view( manager, handle, dimension, srgb, parameter );
-		if ( !srv || !handle || g_ctx.m_unloading ||
-		     GetTickCount64( ) - g_esp_preview_wanted.load( std::memory_order_relaxed ) > k_esp_preview_want_ms )
-			return srv;
-
-		const int kind = g_esp_preview_root_kind.load( std::memory_order_relaxed );
-		for ( int which = 0; which < 2; ++which ) {
-			ID3D11ShaderResourceView* view = nullptr;
-			if ( seh_preview_view( handle, k_esp_preview_tex[ which ][ kind ], view ) ) {
-				esp_preview_store( view ? view : srv, which );
-				break;
-			}
-		}
-		return srv;
-	}
-
-	/* game thread, every paint ( main menu too ) */
-	void esp_preview_frame( const bool off )
-	{
+		static void* s_done[ 2 ]{ };
 		resolve( );
 		if ( !g_ready )
 			return;
-
-		const bool in_game = Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( );
-
-		if ( off ) {
-			if ( !g_esp_preview.m_cleaned ) {
-				g_esp_preview.m_cleaned = true;
-				if ( void* const menu = menu_panel( ) )
-					run_on( menu, k_esp_preview_delete );
-				if ( void* const hud = in_game ? hud_panel( ) : nullptr )
-					run_on( hud, k_esp_preview_delete );
-			}
-			return;
-		}
-
-		void* const root          = in_game ? hud_panel( ) : menu_panel( );
-		const std::uint64_t now   = GetTickCount64( );
-		const bool wanted         = now - g_esp_preview_wanted.load( std::memory_order_relaxed ) < k_esp_preview_want_ms;
-
-		if ( !wanted || !root ) {
-			if ( g_esp_preview.m_shown && root && root == g_esp_preview.m_root )
-				run_on( root, k_esp_preview_pause );
-			g_esp_preview.m_shown = false;
-			return;
-		}
-
-		const bool root_changed = root != g_esp_preview.m_root;
-		if ( !root_changed && g_esp_preview.m_shown && now < g_esp_preview.m_next )
-			return;
-
-		/* esc menu in game is the main menu root: drop its copy ( its paused agents would confuse the pairing ), hud one renders */
-		if ( root_changed ) {
-			if ( in_game )
-				if ( void* const menu = menu_panel( ) )
-					run_on( menu, k_esp_preview_delete );
-			g_esp_preview_gen.fetch_add( 1, std::memory_order_relaxed );
-		}
-
-		const int kind = in_game ? 1 : 0;
-		g_esp_preview_root_kind.store( kind );
-		std::string js = k_esp_preview_ensure;
-		replace( js, "${tex}", k_esp_preview_tex[ 0 ][ kind ] );
-		replace( js, "${tex_occ}", k_esp_preview_tex[ 1 ][ kind ] );
-		replace( js, "${fresh}", root_changed ? "true" : "false" );
-		const bool ok = run_on( root, js.c_str( ) );
-		if ( root_changed )
-			MESSAGE_INFO( "[f_view] esp preview: ensure on %s root %p %s", in_game ? "hud" : "main menu", root, ok ? "ok" : "FAILED" );
-
-		g_esp_preview.m_root      = root;
-		g_esp_preview.m_shown     = ok;
-		g_esp_preview.m_next      = now + 2000;
+		void* const roots[ 2 ] = { menu_panel( ), hud_panel( ) };
+		for ( int i = 0; i < 2; ++i )
+			if ( roots[ i ] && roots[ i ] != s_done[ i ] && run_on( roots[ i ], k_esp_preview_delete ) )
+				s_done[ i ] = roots[ i ];
 	}
-}
-
-void n_view::esp_preview_setup( )
-{
-	/* unique: GetResourceViewForMipLevel ( +0x540 ) shares the prologue, splits at cmp r8b,-1 ( mip one loads r9 first ) */
-	if ( !HooksManager::CreateHook( "f_view GetResourceView", "rendersystemdx11.dll",
-	                                "48 89 5C 24 ? 48 89 74 24 ? 48 89 7C 24 ? 48 89 4C 24 ? 55 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? "
-	                                "33 FF 4D 0F BE F8 89 7D ? 45 0F B6 E1 4C 8B 2D ? ? ? ? 48 8B DA 48 85 D2 0F 84 ? ? ? ? 8B 42 20 85 C0 7E ? 4C 8B 32 "
-	                                "4D 85 F6 75 ? 48 85 D2 0F 84 ? ? ? ? 48 8D 35 ? ? ? ? 48 89 7D ? 48 8B D6 48 8D 4D ? FF 15 ? ? ? ? 48 8B 43 08 "
-	                                "48 8D 4C 24 ? 89 7C 24 ? 48 89 7C 24 ? C7 44 24 ? C8 00 00 C0 48 89 7D ? 48 89 7D ? 48 85 C0 0F 85 ? ? ? ? "
-	                                "E8 ? ? ? ? E9 ? ? ? ? 41 80 FF FF",
-	                                false, &o_get_resource_view, reinterpret_cast< void* >( hk_get_resource_view ) ) )
-		MESSAGE_ERROR( "[f_view] esp preview: GetResourceView hook failed, preview keeps the outline figure" );
-}
-
-/* render thread ( menu ): marks the preview wanted, nullptr until the agent layer is live */
-ID3D11ShaderResourceView* n_view::esp_preview_texture( const int which )
-{
-	const std::uint64_t now = GetTickCount64( );
-	g_esp_preview_wanted.store( now, std::memory_order_relaxed );
-	if ( now - g_esp_preview_seen[ which ].load( std::memory_order_relaxed ) > k_esp_preview_fresh_ms )
-		return nullptr;
-	std::lock_guard lock( g_esp_srv_lock );
-	return g_esp_srv_dead ? nullptr : g_esp_srv[ which ];
-}
-
-std::uint32_t n_view::esp_preview_generation( ) { return g_esp_preview_gen.load( std::memory_order_relaxed ); }
-
-void n_view::esp_preview_set_yaw( const float degrees )
-{
-	g_esp_preview_yaw.store( std::remainder( degrees, 360.f ), std::memory_order_relaxed );
-}
-
-float n_view::esp_preview_yaw( ) { return g_esp_preview_yaw.load( std::memory_order_relaxed ); }
-
-/* render thread while unloading: last reader of the srvs is this thread, so freeing here can't pull one out of queued draw data */
-void n_view::esp_preview_release( )
-{
-	n_inner_glow::release_preview( );
-	std::lock_guard lock( g_esp_srv_lock );
-	if ( g_esp_srv_dead )
-		return;
-	g_esp_srv_dead = true;
-	for ( ID3D11ShaderResourceView*& view : g_esp_srv ) {
-		if ( view )
-			view->Release( );
-		view = nullptr;
-	}
-	for ( ID3D11ShaderResourceView* const view : g_esp_srv_retired )
-		view->Release( );
-	g_esp_srv_retired.clear( );
 }
 
 /* any thread ( menu = render thread ): panorama is game thread only, queued for the next panorama_frame */
@@ -893,7 +614,8 @@ void n_view::panorama_frame( )
 		keep_killfeed( off );
 		hud_aspect( off );
 	}
-	esp_preview_frame( off );
+	if ( !off )
+		old_preview_cleanup( );
 
 	if ( off )
 		g_restored = true;

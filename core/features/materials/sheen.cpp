@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstring>
 
+namespace n_ambient_occlusion { float proxy_scale( ); } // screen/ambient_occlusion.cpp
+
 /* weapon sheen ( tf2 killstreak sheen, botox weapon_sheen.cpp ) on the own first person weapon only: the weapon's primitives are
    generated a second time with an additive material. sheen_draw.cpp swaps that material's shaders for model space ones ( band along
    the gun's longest axis, tf2 look ); without the draw hook the old mat pans a mask band across the gun's uv */
@@ -80,6 +82,8 @@ namespace
 	/* every C_CS2HudModelWeapon index: one per carried weapon, only the drawn one generates primitives ( log 12-05: first index
 	   17096 never drew, 17097 / 17098 did ). -1 = empty slot */
 	constexpr int k_weapons = 8;
+	/* carried world weapons ( knife, guns, 4 nades, c4, zeus ... ) */
+	constexpr int k_carried = 16;
 
 	struct shared_t {
 		std::atomic< int > m_weapon{ -1 };
@@ -87,6 +91,8 @@ namespace
 		std::atomic< std::uint32_t > m_rgba{ 0 };
 		std::atomic< void** > m_material{ nullptr };
 		std::atomic< int > m_hidden_pawn{ -1 };
+		std::atomic< int > m_hidden_weapons[ k_carried ]{ }; // index + 1, 0 = empty
+		std::atomic< void* > m_hidden_ao{ nullptr };
 	};
 	shared_t g_shared{ };
 
@@ -104,7 +110,10 @@ namespace
 	void** g_marker_material = nullptr;
 	bool g_marker_tried      = false;
 
-	n_materials::fn_generate_t o_generate = nullptr;
+	n_materials::fn_generate_t o_generate    = nullptr;
+	n_materials::fn_generate_t o_ao_generate = nullptr;
+	std::uint32_t g_ao_offset                = 0; // C_BaseModelEntity -> its CAmbientOcclusionProxySceneObject*
+	std::uint32_t g_my_weapons               = 0; // CPlayer_WeaponServices m_hMyWeapons
 
 	using fn_sort_t = void( __fastcall* )( void*, void*, void*, unsigned int );
 	fn_sort_t o_sort = nullptr;
@@ -204,10 +213,17 @@ namespace
 	/* CAnimatableSceneObjectDesc vtable[4] GeneratePrimitives ( scenesystem 0x18007d7c0, returns void, only appends to buffer ), render workers */
 	void* __fastcall hk_generate( void* desc, void* object, void* view, output_buffer_t* buffer )
 	{
-		/* first person legs = own pawn model: never generated, so no primitive in either array ( also takes its shadow ) */
-		const int owner = object && !g_ctx.m_unloading ? seh_owner_index( object ) : -1;
-		if ( owner >= 0 && owner == g_shared.m_hidden_pawn )
-			return nullptr;
+		/* first person legs = own pawn model + carried weapon world models: never generated, so no primitive in either array ( takes
+		   their shadows too ) */
+		const int owner  = object && !g_ctx.m_unloading ? seh_owner_index( object ) : -1;
+		const int hidden = g_shared.m_hidden_pawn;
+		if ( owner >= 0 && hidden >= 0 ) {
+			bool skip = owner == hidden;
+			for ( const auto& weapon : g_shared.m_hidden_weapons )
+				skip = skip || weapon.load( std::memory_order_relaxed ) == owner + 1;
+			if ( skip )
+				return nullptr;
+		}
 
 		void* result = nullptr;
 		if ( owner < 0 || !buffer || !n_materials::chams_generate( o_generate, desc, object, view, buffer, owner, result ) )
@@ -244,6 +260,74 @@ namespace
 		g_matched++;
 		n_sheen_draw::generated( owner );
 		return result;
+	}
+
+	/* CAmbientOcclusionProxySceneObjectDesc vtable[4] ( scenesystem 0x1800511f0 ): one prim per ao object, prim alpha = ao strength read
+	   by DrawArray vt[1]. no prim = no ao blob. object only compared, never followed */
+	/* prim alpha = proxy strength ( RE 12-14 ) */
+	void seh_scale_alpha( output_buffer_t* buffer, const int from, const int to, prim_vector_t* dispatch, const int dispatch_from, const float scale )
+	{
+		const auto scaled = [ scale ]( std::uint8_t& alpha ) {
+			const std::uint8_t before = alpha;
+			alpha                     = static_cast< std::uint8_t >( std::clamp( before * scale + 0.5f, 0.f, 255.f ) );
+			static std::atomic< bool > s_logged{ false };
+			if ( !s_logged.exchange( true ) )
+				MESSAGE_INFO( "[f_world] ao: proxy prim alpha %u -> %u", before, alpha );
+		};
+		__try {
+			for ( int i = from; i < to; i++ )
+				scaled( buffer->at( i )->m_rgba[ 3 ] );
+			for ( int i = dispatch_from; dispatch && i < dispatch->m_size; i++ )
+				scaled( dispatch->m_memory[ i ].m_rgba[ 3 ] );
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+		}
+	}
+
+	void* __fastcall hk_ao_generate( void* desc, void* object, void* view, output_buffer_t* buffer )
+	{
+		if ( object && !g_ctx.m_unloading && object == g_shared.m_hidden_ao.load( std::memory_order_relaxed ) )
+			return nullptr;
+		const float scale = n_ambient_occlusion::proxy_scale( );
+		const int before  = scale != 1.f && buffer && !g_ctx.m_unloading ? n_materials::buffer_count( buffer ) : -1;
+		if ( before < 0 )
+			return o_ao_generate( desc, object, view, buffer );
+
+		prim_vector_t* const dispatch = n_materials::dispatch_prims( buffer );
+		const int dispatch_before     = dispatch ? dispatch->m_size : 0;
+		void* const result            = o_ao_generate( desc, object, view, buffer );
+		const int after               = n_materials::buffer_count( buffer );
+		seh_scale_alpha( buffer, before, after, dispatch, dispatch_before, scale );
+		return result;
+	}
+
+	void* seh_ao_object( void* entity )
+	{
+		__try {
+			return *reinterpret_cast< void** >( static_cast< std::uint8_t* >( entity ) + g_ao_offset );
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return nullptr;
+		}
+	}
+
+	/* m_hMyWeapons ( CNetworkUtlVectorBase: int count +0, handle array +8 ) -> entity index + 1 */
+	void seh_hidden_weapons( C_CSPlayerPawn* pawn, const bool hide )
+	{
+		int found = 0;
+		if ( hide ) {
+			__try {
+				auto* const services = reinterpret_cast< std::uint8_t* >( pawn->GetWeaponServices( ) );
+				if ( services && g_my_weapons ) {
+					const int count              = *reinterpret_cast< const int* >( services + g_my_weapons );
+					const std::uint32_t* handles = *reinterpret_cast< const std::uint32_t* const* >( services + g_my_weapons + 8 );
+					for ( int i = 0; handles && i < count && i < 64 && found < k_carried; i++ )
+						if ( handles[ i ] != 0xffffffffu )
+							g_shared.m_hidden_weapons[ found++ ].store( static_cast< int >( handles[ i ] & 0x7fff ) + 1, std::memory_order_relaxed );
+				}
+			} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			}
+		}
+		for ( int i = found; i < k_carried; i++ )
+			g_shared.m_hidden_weapons[ i ].store( 0, std::memory_order_relaxed );
 	}
 
 	/* the own first person weapons: C_CS2HudModelWeapon exists only for the local view. returns how many, -1 none */
@@ -293,6 +377,18 @@ void n_materials::sheen_setup( )
 	                          false, &o_generate, reinterpret_cast< void* >( hk_generate ) );
 	HooksManager::CreateHook( "SortScenePrimitives", "scenesystem.dll", "45 85 C9 0F 84 ? ? ? ? 55 56 57 48 83 EC 30", false, &o_sort,
 	                          reinterpret_cast< void* >( hk_sort ) );
+	HooksManager::CreateHook( "GenerateAoProxyPrimitives", "scenesystem.dll",
+	                          "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 20 48 8B F2 49 8B C9 33 D2 49 8B F8 E8 ? ? ? ? F3 0F 10 4F", false,
+	                          &o_ao_generate, reinterpret_cast< void* >( hk_ao_generate ) );
+
+	/* client 0x180957ea9: mov rdx, [rdi + ao object]; call [r11 + 0x4f8] ( scenesystem UpdateAOProxySceneObject ) */
+	if ( const std::uint8_t* hit = Utils::Memory::SignatureScan( "client.dll", "48 8B 97 ? ? ? ? 41 FF 93 F8 04 00 00" ) ) {
+		const std::uint32_t offset = *reinterpret_cast< const std::uint32_t* >( hit + 3 );
+		g_ao_offset                = offset > 0x400 && offset < 0x4000 ? offset : 0;
+	}
+	g_my_weapons = SchemaManager::GetOffset( "CPlayer_WeaponServices", "m_hMyWeapons" );
+	MESSAGE_INFO( "[f_materials] legs removal: ao hook %p, ao object at entity +0x%x, m_hMyWeapons +0x%x", reinterpret_cast< void* >( o_ao_generate ), g_ao_offset,
+	              g_my_weapons );
 }
 
 void n_materials::sheen_frame( const bool restore )
@@ -304,6 +400,8 @@ void n_materials::sheen_frame( const bool restore )
 	     !Interfaces::pCSGOInput->IsInThirdPerson( ) )
 		if ( CCSPlayerController* controller = CCSPlayerController::GetLocalPlayer( ) )
 			hidden = controller->GetPawnHandle( ).GetEntryIndex( );
+	seh_hidden_weapons( pawn, hidden >= 0 );
+	g_shared.m_hidden_ao   = hidden >= 0 && g_ao_offset ? seh_ao_object( pawn ) : nullptr;
 	g_shared.m_hidden_pawn = hidden;
 
 	if ( !pawn || !pawn->IsEntityAlive( ) || !GET_VARIABLE( g_variables.m_weapon_sheen, bool ) ) {

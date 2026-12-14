@@ -315,6 +315,9 @@
     <ClCompile Include="core\features\esp\inner_glow.cpp">
       <Filter>core\features\esp</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\esp\preview_model.cpp">
+      <Filter>core\features\esp</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\esp\vp_grenade.cpp">
       <Filter>core\features\esp</Filter>
     </ClCompile>
@@ -654,6 +657,9 @@
     <ClCompile Include="core\features\scaleform\sf.cpp">
       <Filter>core\features\scaleform</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\screen\ambient_occlusion.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\screen\bloom.cpp">
       <Filter>core\features\screen</Filter>
     </ClCompile>
@@ -664,6 +670,15 @@
       <Filter>core\features\screen</Filter>
     </ClCompile>
     <ClCompile Include="core\features\screen\fx.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\screen\hud_point.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\screen\motion_blur.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\screen\scene_depth.cpp">
       <Filter>core\features\screen</Filter>
     </ClCompile>
     <ClCompile Include="core\features\screen\screen.cpp">
@@ -1044,11 +1059,29 @@
     <ClInclude Include="core\features\esp\inner_glow_vtex.h">
       <Filter>core\features\esp</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\esp\preview_anim_data.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\esp\preview_model.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\esp\preview_model_data.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\esp\preview_pose.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\esp\preview_projection.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\esp\vp_grenade.h">
       <Filter>core\features\esp</Filter>
     </ClInclude>
     <ClInclude Include="core\features\esp\vp_items.h">
       <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\extras\chat_send_core.h">
+      <Filter>core\features\extras</Filter>
     </ClInclude>
     <ClInclude Include="core\features\extras\extras.h">
       <Filter>core\features\extras</Filter>
@@ -1141,6 +1174,9 @@
       <Filter>core\features\movement\air_stuck</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\edgebug\eb_logic.h">
+      <Filter>core\features\movement\edgebug</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\edgebug\eb_scout.h">
       <Filter>core\features\movement\edgebug</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\fireman\command.h">
@@ -1236,6 +1272,9 @@
     <ClInclude Include="core\features\movement\shared\trick_common.h">
       <Filter>core\features\movement\shared</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\movement\shared\step_yaw.h">
+      <Filter>core\features\movement\shared</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\movement\shared\trick_plan.h">
       <Filter>core\features\movement\shared</Filter>
     </ClInclude>
@@ -1317,6 +1356,9 @@
     <ClInclude Include="core\features\prediction\air_probe.h">
       <Filter>core\features\prediction</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\prediction\exact_start.h">
+      <Filter>core\features\prediction</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\prediction\net_queue.h">
       <Filter>core\features\prediction</Filter>
     </ClInclude>
@@ -1336,6 +1378,9 @@
       <Filter>core\features\screen</Filter>
     </ClInclude>
     <ClInclude Include="core\features\screen\fx.h">
+      <Filter>core\features\screen</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\screen\motion_blur_math.h">
       <Filter>core\features\screen</Filter>
     </ClInclude>
     <ClInclude Include="core\features\skins\agent_models.inc">
