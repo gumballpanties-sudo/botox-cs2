@@ -2,6 +2,10 @@
 #include "../../menu/menu.h"
 #include "map_geo/view.h"
 #include "vp_surface.h"
+#include "vp_sky.h"
+#include "vp_lights.h"
+#include "vp_rain.h"
+#include "vp_grenadefx.h"
 #include "../hud/vp_impacts.h"
 
 #include <chrono>
@@ -90,6 +94,7 @@ void f_world::setup( )
 	n_world::camera_setup( );
 	n_world::scene_setup( );
 	n_vp_surface::setup( );
+	n_vp_grenadefx::setup( );
 	n_vp_world::setup( );
 }
 
@@ -101,20 +106,26 @@ void f_world::shutdown( )
 	n_world::camera_restore( );
 	n_vp_mapgeo::shutdown( );
 	n_vp_surface::shutdown( );
+	n_vp_grenadefx::shutdown( );
 	n_vp_impacts::shutdown( );
+	n_vp_rain::shutdown( );
 }
 
 void f_world::on_frame_stage( const int stage )
 {
 	n_vp_surface::on_frame_stage( stage );
+	n_vp_lights::on_frame_stage( stage );
+	n_vp_grenadefx::on_frame_stage( stage );
 	if ( g_ctx.m_unloading ) {
 		n_world::fog_update( true );
 		n_world::sun_update( true );
 		n_world::dof_update( true );
 		n_ambient_occlusion::update( true );
 		n_world::precip_reset( );
+		n_vp_rain::restore( );
 		n_world::camera_restore( );
 		n_vp_world::restore( );
+		n_vp_sky::restore( );
 		n_world::g_restored = true;
 		return;
 	}
@@ -139,11 +150,13 @@ void f_world::on_paint( )
 	if ( g_ctx.m_unloading )
 		return;
 	n_world::sun_update( false );
+	n_vp_sky::on_paint( );
 	n_world::dof_update( false );
 	n_ambient_occlusion::update( false );
 	n_world::bullets_frame( );
 	n_world::bullets_paint( );
 	n_world::precip_paint( );
+	n_vp_rain::on_paint( );
 }
 
 void f_world::on_render( ImDrawList* list )
@@ -158,11 +171,13 @@ void f_world::on_event( void* event, const char* name )
 	if ( g_ctx.m_unloading || !event || !name )
 		return;
 	n_world::bullets_event( event, name );
-	if ( !std::strcmp( name, "round_start" ) )
+	if ( !std::strcmp( name, "round_start" ) ) {
 		n_world::precip_round_start( );
+		n_vp_rain::on_round_start( );
+	}
 }
 
-void f_world::on_level_init( const char* map ) { n_world::bullets_reset( ); n_vp_mapgeo::on_level_init( map ); n_vp_surface::on_level_init( map ); }
+void f_world::on_level_init( const char* map ) { n_world::bullets_reset( ); n_vp_mapgeo::on_level_init( map ); n_vp_surface::on_level_init( map ); n_vp_lights::on_level_init( map ); }
 
 void f_world::on_level_shutdown( )
 {
@@ -170,8 +185,12 @@ void f_world::on_level_shutdown( )
 	n_world::sun_level_shutdown( );
 	n_world::scene_level_shutdown( );
 	n_vp_world::level_shutdown( );
+	n_vp_sky::on_level_shutdown( );
 	n_world::precip_reset( );
+	n_vp_rain::restore( );
 	n_world::bullets_reset( );
 	n_vp_mapgeo::on_level_shutdown( );
 	n_vp_surface::on_level_shutdown( );
+	n_vp_lights::on_level_shutdown( );
+	n_vp_grenadefx::on_level_shutdown( );
 }

@@ -39,6 +39,7 @@ namespace LegSurf
 		struct Rise
 		{
 			int Last = 0, Cmds = 0, Wall = 0, Lines = 0, Wide = 0, Windows = 0, Cands = 0, Off = 0, Slow = 0, Pool = 0, Tries = 0, Near = 0, NearTries = 0, NearKept = 0, WinAt = -1, KeptAt = -1;
+			int PoseWindows = 0, PoseCands = 0, PoseKept = 0, PoseLater = 0;
 			float Vz0 = 0.f, Gap0 = NAN, MinGap = FLT_MAX, WinGap = NAN, WinVz = 0.f;
 			bool WinDucked = false;
 		} rise;
@@ -46,9 +47,10 @@ namespace LegSurf
 		void RiseFlush()
 		{
 			if (rise.Cmds && rise.Wall)
-				MESSAGE_INFO("[bounce] rise over: %d cmds from vz %.1f, gap first %.4f min %.4f, wall %d, line %d (gap over gate %d), searched %d (first at cmd %d, vz %.1f, gap %.4f, ducked %d): cands %d, switched off %d, slower %d, pool %d, game tries %d, near misses %d (game tries %d, kept %d), kept %s",
+				MESSAGE_INFO("[bounce] rise over: %d cmds from vz %.1f, gap first %.4f min %.4f, wall %d, line %d (gap over gate %d), searched %d (first at cmd %d, vz %.1f, gap %.4f, ducked %d): cands %d, switched off %d, slower %d, pool %d, game tries %d, near misses %d (game tries %d, kept %d), duck pose searched %d (cands %d, kept %d, waited for a later bounce %d), kept %s",
 					rise.Cmds, rise.Vz0, rise.Gap0, rise.MinGap == FLT_MAX ? NAN : rise.MinGap, rise.Wall, rise.Lines, rise.Wide, rise.Windows, rise.WinAt, rise.WinVz, rise.WinGap,
-					rise.WinDucked ? 1 : 0, rise.Cands, rise.Off, rise.Slow, rise.Pool, rise.Tries, rise.Near, rise.NearTries, rise.NearKept, rise.KeptAt >= 0 ? "yes" : "no");
+					rise.WinDucked ? 1 : 0, rise.Cands, rise.Off, rise.Slow, rise.Pool, rise.Tries, rise.Near, rise.NearTries, rise.NearKept, rise.PoseWindows, rise.PoseCands, rise.PoseKept,
+					rise.PoseLater, rise.KeptAt >= 0 ? "yes" : "no");
 			rise = Rise{};
 		}
 
@@ -82,7 +84,7 @@ namespace LegSurf
 
 		TickRec Run(const World& w, const Sit& s, Plan p, Body* end)
 		{
-			const Body& start = s.Base ? *s.Base : *s.S;
+			const Body& start = *s.S;
 			p.Duck = (start.Held & IN_DUCK) != 0 || s.S->P.Ducked;
 			return SimPlan(w, start, p, end);
 		}
@@ -380,6 +382,30 @@ namespace LegSurf
 			if (MovementInternal::LogEvery(last, 300))
 				MESSAGE_INFO("[bounce] %s type=%d%s vz=%.2f a=%.2f b=%.2f work=%d", what, (int)r.Type, r.Head ? " head" : " leg", r.Pred.Vz, a, b, r.Work);
 		}
+
+		// a4b00: the Use Duck Pose alternative of this tick. No duck change (standing, duck not held): a forced duck, leg lines only.
+		// Duck change: the live body keeping the duck the user lets go of, head lines too
+		bool DuckPoseGate(const World& w, const Body& live, bool transition, const Switches& sw, bool dpAlt, Body& twin, Sit& out, int& work)
+		{
+			if (!dpAlt)
+				return false;
+			const Body* prim = &live;
+			const Body* sec = nullptr;
+			if (!transition)
+			{
+				if (!DuckTwin(w, live, twin))
+					return false;
+				prim = &twin;
+				sec = &live;
+			}
+			out = MakeSit(prim, sec, live.Tick);
+			work += transition ? 1 : 2;
+			if (!Acquire(w, out) || !out.Rising)
+				return false;
+			out.LegFlag = sw.Bounce && out.HasLeg;
+			out.HeadFlag = transition && sw.HeadBounce && out.HasHead;
+			return (out.LegFlag || out.HeadFlag) && GATE_GAP > out.Gap;
+		}
 	}
 
 	int (*BounceGameCheck)(Result& r) = nullptr;
@@ -415,12 +441,11 @@ namespace LegSurf
 		return leg > head;
 	}
 
-	bool Bounce(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out)
+	bool Bounce(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out, bool dpAlt)
 	{
 		const Body& live = sec ? *sec : prim;
 		out = Result{};
 		out.Duck = live.P.Ducked;
-		// unsure: the Duck Pose alternatives (a4b00) are not ported
 		if (!sw.AnyBounce())
 			return false;
 
@@ -531,20 +556,26 @@ namespace LegSurf
 			}
 		}
 
-		// no bounce this tick: walk the rest of the rise on the approach plan, gates only
+		// no bounce this tick: walk the rest of the rise on the approach plan, gates only (d440 L651-1142)
 		const bool status = CommitLazy(c);
+		Body twin;
+		Sit PA;
+		const bool gateAlt = DuckPoseGate(w, live, transition, sw, dpAlt, twin, PA, out.Work);
 		const bool surfOn = sw.Leg || sw.Head;
 		// unsure: gravity scale is not on Body, sign of sv_gravity alone decides
 		const bool gravity = w.Rules.Gravity > 0.f;
-		const bool look = gravity && status && !surfOn;
-		bool found = !gravity;
+		// with a duck pose bounce now the walk always runs: a bounce later in the main pose wins over it
+		const bool look = gateAlt ? gravity : gravity && status && !surfOn;
+		bool found = !gravity, altFound = false;
 		if (look)
 		{
 			Body body = prim;
 			Sit PL = P;
-			Plan cur = c.Rcopy.P;
+			Plan cur = status ? c.Rcopy.P : Coast();
 			for (int i = 1; i < LOOK_CAP; i++)
 			{
+				if (altFound && !gateAlt)
+					break;
 				Body end;
 				const TickRec t = Run(w, PL, cur, &end);
 				out.Work++;
@@ -563,6 +594,14 @@ namespace LegSurf
 					break;
 				}
 				found = ok && ((sw.Bounce && PL.HasLeg) || (sw.HeadBounce && PL.HasHead)) && GATE_GAP > PL.Gap;
+				// a leg bounce of that tick in the other pose (asm 9e2fe-9e3c0)
+				Body other;
+				if (!found && !altFound && dpAlt && DuckTwin(w, body, other))
+				{
+					Sit PD = MakeSit(&other, &body, PL.Tick);
+					out.Work += 2;
+					altFound = Acquire(w, PD) && PD.Rising && sw.Bounce && PD.HasLeg && GATE_GAP > PD.Gap;
+				}
 				cur = Coast();
 				Cand io;
 				if (ok && !found && PL.MeshPlane && PL.SlideOk && Commit(w, PL, io))
@@ -571,7 +610,30 @@ namespace LegSurf
 					break;
 			}
 		}
-		if (status && (found || surfOn))
+		if (gateAlt && found && fresh)
+			++rise.PoseLater;
+		if (!found && gateAlt)
+		{
+			// bounce now in the duck pose (asm 9e6f9-9e77e); the no-bounce alternative stays the main pose's (CloAlt1 is shared)
+			Result bres;
+			const int cands = c.Cands;
+			const bool kept = Search(c, PA, 2000, false, bres);
+			if (fresh)
+			{
+				++rise.PoseWindows;
+				rise.PoseCands += c.Cands - cands;
+				rise.PoseKept += kept;
+				if (kept && rise.KeptAt < 0)
+					rise.KeptAt = rise.Cmds;
+			}
+			if (kept)
+			{
+				Take(out, bres);
+				Log("bounce, duck pose", out, PA.Gap, transition ? 1.f : 0.f);
+				return true;
+			}
+		}
+		if (status && (found || altFound || surfOn))
 		{
 			Take(out, c.Rcopy);
 			Log("approach", out, P.Gap, found ? 1.f : 0.f);

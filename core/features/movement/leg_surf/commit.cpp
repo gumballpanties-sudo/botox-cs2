@@ -80,7 +80,7 @@ namespace LegSurf
 		// T0 = the commit's first target: the coast accept bound moves with T - T0 on the fallback calls
 		bool GapSolve(const World& w, const Sit& s, double T, double T0, Cand& io)
 		{
-			const Body& start = s.Base ? *s.Base : *s.S;
+			const Body& start = *s.S;
 			const double g0 = s.GapAt(s.Pred.x, s.Pred.y);
 			const double hi = T + WINDOW;
 
@@ -188,7 +188,7 @@ namespace LegSurf
 
 		// deviation: a coast that holds (z kept) while the gap is still under the target stays; pushing out to 7/256 dropped deep catches
 		{
-			const Body& start = s.Base ? *s.Base : *s.S;
+			const Body& start = *s.S;
 			if (SteerHold && HoldOn(w, s, start, io))
 				return true;
 			if (s.GapAt(s.Pred.x, s.Pred.y) < T0)

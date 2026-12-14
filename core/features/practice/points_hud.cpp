@@ -17,7 +17,7 @@ namespace
 	std::atomic< unsigned > points_events{ 0 };
 
 	constexpr int k_rows                = static_cast< int >( e_points_trick::pixel_surf_ride );
-	constexpr const char* k_row_names[] = { "edgebug", "fireman", "jumpbug", "headbounce", "pixelsurf", "texturebug", "airstuck", "wallclimb", "edgesurf" };
+	constexpr const char* k_row_names[] = { "edgebug", "fireman", "jumpbug", "headbounce", "pixelsurf", "texturebug", "surf glue", "wallclimb", "edgesurf" };
 	static_assert( std::size( k_row_names ) == k_rows, "readout name per trick" );
 
 	struct readout_row_t {

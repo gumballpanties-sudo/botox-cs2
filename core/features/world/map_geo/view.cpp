@@ -192,6 +192,10 @@ namespace n_vp_mapgeo
 		const bool enabled = GET_VARIABLE( g_variables.m_map_geo_collision, bool ) || GET_VARIABLE( g_variables.m_map_geo_clips, bool ) ||
 		                     GET_VARIABLE( g_variables.m_map_geo_seams, bool );
 		const bool in_game = Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( );
+		/* injected mid-map: level init never ran */
+		if ( in_game && g_level.empty( ) )
+			if ( const char* name = Interfaces::pEngineClient->GetLevelNameShort( ); name && *name )
+				on_level_init( name );
 		/* head surf reads the hull lips ( props, pipes, beams ) from the same decoded world_physics */
 		UpdateResourceRuntime( in_game ? g_level : std::string( ), enabled || Variables::Misc::HeadSurf, enabled );
 

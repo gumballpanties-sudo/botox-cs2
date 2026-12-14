@@ -3,7 +3,6 @@
 #include "texturebug.h"
 #include "knobs.h"
 #include "../air_stuck/air_stuck.h"
-#include "../air_stuck/air_log.h"
 #include "edge_surf.h"
 #include "../leg_surf/leg_surf.h"
 #include <cmath>
@@ -95,44 +94,6 @@ void track_miss(bool owns,bool entered,const char* reason)
     for(int i=0;i<m.count;++i)text+=(i?"; ":"")+std::string(m.reason[i])+" x"+std::to_string(m.times[i]);
     MESSAGE_INFO("[texturebug] not caught (%d airborne cmds): %s",m.total,text.c_str());
     const ULONGLONG last=m.last;m={};m.last=last;
-}
-
-air_log::Miss air_miss;air_log::Hold air_hold;ULONGLONG air_miss_last{},air_hold_last{};
-// a hold that flaps every cmd: 6 lines a second at most
-bool air_say()
-{
-    static ULONGLONG second{};static int lines{};
-    const ULONGLONG now=GetTickCount64()/1000;
-    if(now!=second){second=now;lines=0;}
-    return ++lines<=6;
-}
-void air_end(const char* why)
-{
-    if(air_hold.cmds&&air_say())MESSAGE_INFO("[airstuck] %s: %s",air_hold.caught()?"hold over":"approach over, never caught",air_hold.line(why).c_str());
-    air_hold={};
-}
-void track_air(bool owns,bool entered,const char* reason,double ms)
-{
-    const auto& d=command_work;const auto& st=d.stationary;const auto& head=d.head_wallbug;
-    air_log::Sample s;
-    s.owns=owns;s.ground=!entered||(d.root_flags&FL_ONGROUND)!=0;s.reason=reason;s.ms=ms;
-    s.wall=d.contact;s.gap=d.gap;s.target=st.braking?st.gap_target:d.hold_gap;
-    s.head_asked=head.requested;s.head_starved=head.requested&&!(head.allowance>0);s.head_proposed=head.proposed;s.head_owns=owns&&head.owns;s.head_reason=head.reason;
-    s.rise_asked=d.rise.requested;s.rise_proposed=d.rise.proposed;s.rise_owns=owns&&d.rise.selected&&!head.owns;s.rise_reason=d.rise.reason;
-    s.caught=owns&&(head.owns||d.selected.quality>=2);
-    s.stopped=st.predicted_stopped;s.confirmed=st.confirmed;s.better=st.improved;s.brakes=st.trials;
-    s.out_of_time=(d.search_limit.causes&limit_time)!=0;
-    s.z=d.origin[2];s.speed=std::hypot(double(d.velocity[0]),double(d.velocity[1]));
-    if(!owns) {
-        air_end(reason);
-        if(air_miss.add(s)&&TrickCore::Every(air_miss_last,1000)){MESSAGE_INFO("[airstuck] not caught %s",air_miss.line().c_str());air_miss={};}
-        return;
-    }
-    const bool first=!air_hold.cmds,caught=air_hold.caught(),stuck=air_hold.confirmed>0;
-    air_hold.add(s);
-    if((first||(s.caught&&!caught)||(s.confirmed&&!stuck)||TrickCore::Every(air_hold_last,1000))&&air_say())
-        MESSAGE_INFO("[airstuck] cmd %d of the hold: %s | z %.3f, %.1f u/s, gap %.5f (target %.5f), brake trials %d, head lip %s, %.2f ms",
-            air_hold.cmds,air_log::stage(s),s.z,s.speed,s.gap,s.target,s.brakes,!s.head_asked?"not asked":s.head_reason,ms);
 }
 
 auto start_identity() -> std::array<std::uint32_t,43>
@@ -236,7 +197,6 @@ bool run(CUserCmd *cmd,void *pawn,void *movement,void *controller,unsigned id,un
     if(!owns)have_published=false;
     track_ride(owns,command_work.root_valid,command_work.velocity,work.reason);
     track_miss(owns,entered,work.reason);
-    if(o.stationary)track_air(owns,entered,work.reason,work.milliseconds);else air_end("airstuck bind released");
     if(!entered)
     {
         static ULONGLONG last=0;
@@ -444,28 +404,27 @@ namespace MovementInternal
 		TextureBugActive = false;
 
 		// the tb bind = the leg surf engine, lines at the bottom AND top of the hull (Interium Leg Surf + Head Surf; user 12-13),
-		// only with a wall beside the body (user 12-09: no edge lock). Bounce / air stuck = own binds, join this call
+		// only with a wall beside the body (user 12-09: no edge lock). Bounce / surf glue = own binds, join this call
 		const bool texture_active = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive() && WallNear(pre);
-		const bool airstuck_active = AirStuckVars::Enabled && AirStuckVars::Key.IsActive();
-		// hs bind without the tb / air stuck bind: the head surf slot makes this cmd's engine call
+		const bool surf_glue_active = SurfGlueVars::Enabled && SurfGlueVars::Key.IsActive();
+		// hs bind without the tb / surf glue bind: the head surf slot makes this cmd's engine call
 		const bool head_bind = Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive();
-		if (pCommand && LegSurfRanCommand != pCommand->CommandNumber && (texture_active || airstuck_active || !head_bind))
+		if (pCommand && LegSurfRanCommand != pCommand->CommandNumber && (texture_active || surf_glue_active || !head_bind))
 		{
-			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, texture_active || (airstuck_active && LegSurfHeadWanted), true, texture_active);
+			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, texture_active || (surf_glue_active && LegSurfHeadWanted), true, texture_active);
 			if (TextureBugActive)
 				TextureBugEngineCommand = pCommand->CommandNumber;
 			// a head surf hit without the hs bind = the tb bind's own
 			if (LegSurfHitCommand + 1 == pCommand->CommandNumber && (!LegSurfLastHead || LegSurfHitType == 5 || (LegSurfHitType == 1 && !head_bind)))
 				TextureBugHitAt = GetTickCount64();
 		}
-		tb::air_end("airstuck bind released");
 		tb::reset();
 	}
 
 	// the published input again over what ran after the texturebug (later frames of a command: ReplayCurrent)
 	bool WriteTextureBug(CUserCmd* pCommand)
 	{
-		if (!TextureBugActive || !pCommand || !(Variables::Misc::TextureBug || Variables::Misc::Bounce || AirStuckVars::Enabled))
+		if (!TextureBugActive || !pCommand || !(Variables::Misc::TextureBug || Variables::Misc::Bounce || SurfGlueVars::Enabled))
 			return false;
 		if (LegSurfWrite(pCommand))
 			return true;

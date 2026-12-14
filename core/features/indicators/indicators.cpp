@@ -25,6 +25,8 @@ namespace MovementInternal
 {
 	extern bool JumpBugActive, EdgeBugActive, PixelSurfActive, HeadSurfActive, TextureBugActive, EdgeSkipActive;
 	extern int EdgeSkipFired;
+	extern bool CornerStuckHolding;
+	extern int CornerStuckFired;
 	extern bool LegSurfActive, LegSurfLastHead;
 	extern std::uint32_t LegSurfHitCommand, ClassicHeldCommand;
 	extern int LegSurfHitType;
@@ -365,7 +367,7 @@ namespace
 		int m_cand_tick = 0;
 		float m_cand_vz = 0.f;
 		int m_last_bug_tick = 0, m_chain = 0, m_ground_ticks = 0;
-		int m_tb_off = INT_MAX, m_as_off = INT_MAX, m_ps_off = INT_MAX, m_bounce_off = INT_MAX;
+		int m_tb_off = INT_MAX, m_as_off = INT_MAX, m_ps_off = INT_MAX, m_bounce_off = INT_MAX, m_cs_off = INT_MAX;
 
 		bool m_ps_now = false, m_tb_now = false, m_as_now = false, m_ladder_now = false;
 		float m_eb_at = -1.f, m_bounce_at = -1.f;
@@ -458,7 +460,7 @@ namespace
 	static_assert( surf_owner( true, false, true, false ) == 1 );
 	static_assert( surf_owner( false, true, false, false ) == 2 );
 	static_assert( surf_owner( false, false, true, true ) == 2 );
-	static_assert( surf_owner( false, false, true, false ) == 0 ); /* air stuck bind's engine surf: neither */
+	static_assert( surf_owner( false, false, true, false ) == 0 ); /* surf glue bind's engine surf: neither */
 	static_assert( surf_owner( true, false, false, false ) == 0 );
 
 	void units_land( det_t& d, const int tick, const Vector3D& at )
@@ -652,11 +654,20 @@ namespace
 		}
 
 		/* the engine's hang ends every tick at v (0,0,0) (game stop dead), not pinned: its kept type 5 names it */
+		/* corner stuck hang: hull put mid-air at a wall corner while the bind's trial holds it ( owns the hang, not surfglued ) */
+		const bool cs_phys = MovementInternal::CornerStuckHolding && air && prev_ok && origin.z == d.m_prev_origin.z &&
+		                     std::hypot( origin.x - d.m_prev_origin.x, origin.y - d.m_prev_origin.y ) < 0.01f;
+		if ( fresh( cs_phys, d.m_cs_off ) ) {
+			print_detection( detect_cs, "cornerstucked", pick_prefix( ) );
+			if ( mvfx_due( 7 ) )
+				MESSAGE_INFO( "[mvfx] cs vz=%.3f tick=%d", vz, tick );
+		}
+
 		const bool ls_as   = ls_hit && MovementInternal::LegSurfHitType == 5;
-		const bool as_phys = ( pinned && vel.x == 0.f && vel.y == 0.f ) || ls_as;
+		const bool as_phys = ( ( pinned && vel.x == 0.f && vel.y == 0.f ) || ls_as ) && !cs_phys;
 		if ( fresh( as_phys, d.m_as_off ) ) {
 			d.m_fired_as++;
-			print_detection( detect_as, "airstucked", pick_prefix( ) );
+			print_detection( detect_sg, "surfglued", pick_prefix( ) );
 			if ( mvfx_due( 2 ) )
 				MESSAGE_INFO( "[mvfx] as vz=%.3f tick=%d", vz, tick );
 		}
@@ -847,8 +858,9 @@ void f_indicators::on_paint( )
 	snap.m_eb_at                  = d.m_eb_at;
 	snap.m_success[ label_tb ]    = d.m_tb_now;
 	snap.m_success[ label_esurf ] = d.m_tb_now;
-	snap.m_success[ label_air ]   = d.m_as_now;
+	snap.m_success[ label_sg ]   = d.m_as_now;
 	snap.m_success[ label_bounce ] = pulse( d.m_bounce_at );
+	snap.m_success[ label_cs ]    = MovementInternal::CornerStuckHolding;
 	snap.m_success[ label_fr ]    = d.m_ladder_now;
 
 	std::fill( std::begin( snap.m_fired ), std::end( snap.m_fired ), -1 );
@@ -859,9 +871,10 @@ void f_indicators::on_paint( )
 	snap.m_fired[ label_tung ] = d.m_fired_ps;
 	snap.m_fired[ label_jb ]   = d.m_fired_jb;
 	snap.m_fired[ label_tb ]   = d.m_fired_tb;
-	snap.m_fired[ label_air ]  = d.m_fired_as;
+	snap.m_fired[ label_sg ]  = d.m_fired_as;
 	snap.m_fired[ label_fr ]   = d.m_fired_fr;
 	snap.m_fired[ label_bounce ] = d.m_fired_bounce;
+	snap.m_fired[ label_cs ]     = MovementInternal::CornerStuckFired;
 
 	snap.m_units      = d.m_units;
 	snap.m_units_vert = d.m_units_vert;

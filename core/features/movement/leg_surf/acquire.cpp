@@ -192,10 +192,11 @@ namespace LegSurf
 		}
 
 		const AirModel::Player& S = s.S->P;
-		const Body& start = s.Base ? *s.Base : *s.S;
+		// a duck twin (Base = the body before the duck) is the game's tick after its duck step: the move starts from it
+		const Body& start = *s.S;
 		const float h = S.Ducked ? 54.f : 72.f;
 		const float feet = S.Origin.z, head = feet + h;
-		const float G1 = w.Rules.AirAccelerate, G2 = w.Rules.AirWishSpeed, maxSpeed = w.Rules.MaxSpeed;
+		const float G1 = w.Rules.AirAccelerate, G2 = w.Rules.AirWishSpeed, maxSpeed = S.Ducked ? w.Rules.MaxSpeed * DUCK_WISH : w.Rules.MaxSpeed;
 		const float f140 = w.AccelMult;
 
 		// 2.1 one coast tick
@@ -205,8 +206,6 @@ namespace LegSurf
 		Body end = start;
 		const TickRec r = SimPlan(w, start, coast, &end);
 		if (!TrickCore::Finite(r.Origin))
-			return false;
-		if (s.Base && end.P.Ducked != S.Ducked)
 			return false;
 
 		s.Pred = r.Origin;

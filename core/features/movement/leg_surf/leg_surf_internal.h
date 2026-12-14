@@ -17,6 +17,8 @@ namespace LegSurf
 	constexpr float HOLD_GAP = 0.02734375f;
 	constexpr float BAND = 0.03125f;
 	constexpr float RISE_VZ = 9.5f;
+	// client 0xb00bd0: a ducked step's wish and max speed scale by (amount * 0.34 + 1) - amount, amount 1, in the air too
+	constexpr float DUCK_WISH = (1.f * 0.34f + 1.f) - 1.f;
 
 	struct Switches
 	{
@@ -24,7 +26,7 @@ namespace LegSurf
 		bool Head = false;
 		bool Bounce = false;     // Leg Bounce (sw[2])
 		bool HeadBounce = false; // Head Bounce (sw[3])
-		bool AirStuck = false;   // sw[4]: brake to a stop on a line and hang there; the surf path then runs leg | head
+		bool SurfGlue = false;   // sw[4]: brake to a stop on a line and hang there; the surf path then runs leg | head
 		bool DuckPose = false;
 		bool Accel = false;
 		float AssistFov = 0.f;
@@ -134,7 +136,7 @@ namespace LegSurf
 		bool Head = false;
 	};
 
-	enum class Kind : int { None = 0, Surf = 1, Approach = 3, Bounce = 4, AirStuck = 5, Assist = 6 };
+	enum class Kind : int { None = 0, Surf = 1, Approach = 3, Bounce = 4, SurfGlue = 5, Assist = 6 };
 
 	struct Result
 	{
@@ -151,13 +153,23 @@ namespace LegSurf
 		float ParkedVx = 0.f, ParkedVy = 0.f;
 	};
 
+	// deviation: a cmd's search ends at this AirModel::Clock ms (0 = none); the work budgets alone let one cmd take 25 ms live
+	inline double SearchUntilMs = 0.0;
+	inline bool PastSearchTime() { return SearchUntilMs > 0.0 && AirModel::Clock() > SearchUntilMs; }
+
 	struct Budget
 	{
 		int Limit[2] = { 2000, 3000 };
 		int Used[2] = {};
 		int Pool = 0;
-		bool Stop = false;
-		bool Out() const { return Stop || Used[Pool] >= Limit[Pool]; }
+		// the deadline sets Stop: loops that skip only on Used >= Limit (Scheduler) end on Stop, else they spin (12-14 freeze)
+		mutable bool Stop = false;
+		bool Out() const
+		{
+			if (!Stop && PastSearchTime())
+				Stop = true;
+			return Stop || Used[Pool] >= Limit[Pool];
+		}
 	};
 
 	using Emit = std::function<bool(const Cand&)>;
@@ -174,6 +186,8 @@ namespace LegSurf
 
 	// sim.cpp (481a60 / 4934b0 / 96070 / 96330 / 487020)
 	TickRec SimPlan(const World& w, const Body& start, const Plan& p, Body* end = nullptr, std::vector<Vector3D>* pieces = nullptr);
+	// the velocity as a tick starts with it: the network lattice per axis (SetupMove, every tick; Mori StartVelocity 0xaff7c0)
+	Vector3D NetVelocity(const World& w, Vector3D v);
 	// the plan's pieces of positive length: end (fraction of the tick), yaw, forward
 	int Pieces(const Plan& p, float end[16], float yaw[16], bool fwd[16]);
 	bool LegAccept(const Sit& s, const TickRec& r);
@@ -190,12 +204,12 @@ namespace LegSurf
 
 	// candidates.cpp (487b50 + records 4939f0 / 4924b0)
 	void Candidates(const World& w, const Sit& s, const Plan* prev, const Emit& emit, Budget& b, bool nested, double* prepass = nullptr);
-	// st+0x288: on while AirStuck() runs its candidates and its verify loop (zero-velocity results, brake twins, type 2 head arcs)
-	extern bool AsMode;
+	// st+0x288: on while SurfGlue() runs its candidates and its verify loop (zero-velocity results, brake twins, type 2 head arcs)
+	extern bool GlueMode;
 
 	// commit.cpp (486bf0, 49c6a0)
 	bool Commit(const World& w, const Sit& s, Cand& io);
-	// full-speed approach + stay-on steering in Commit; off while the air stuck bind is held (it brakes instead)
+	// full-speed approach + stay-on steering in Commit; off while the surf glue bind is held (it brakes instead)
 	extern bool SteerHold;
 
 	// solver.cpp (4a4ce0, adb80, ad870, 487170, 482060, 4823b0)
@@ -205,6 +219,17 @@ namespace LegSurf
 	bool GateKeep(const World& w, const Result& r, const Sit& so, const Switches& sw, int& work);
 	// the kept-check rejected the tick: no seed from it
 	void DropSeed();
+	// assist ea30 SaveP / RestoreP: the seed + the surf glue prev (0x1b8 / 0x1b9 / 0x290..0x2af) kept, off for the nested search
+	struct NestedSearch
+	{
+		NestedSearch();
+		~NestedSearch();
+		NestedSearch(const NestedSearch&) = delete;
+		NestedSearch& operator=(const NestedSearch&) = delete;
+		bool Valid = false, Prev = false;
+		int Tick = 0;
+		Plan P;
+	};
 	struct SolveStats
 	{
 		int Cands = 0, Evals = 0, Queued = 0, Skipped = 0, CatchIn = 0;
@@ -222,25 +247,26 @@ namespace LegSurf
 	extern SolveLine LastLine;
 
 	// bounce.cpp (49d440 + a2980 / a3da0 / a4b00 / a3d20)
-	bool Bounce(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out);
+	// dpAlt = pre-check's Use Duck Pose alternative (transition ? stable : want alt): the other pose is searched when this one has no bounce
+	bool Bounce(const World& w, const Body& prim, const Body* sec, const Switches& sw, Result& out, bool dpAlt = false);
 	// a25e0: true = the result's hull top is nearer a head line than its bottom is to a leg line
 	bool HeadOrLeg(const Sit& s, const TickRec& r);
 
-	// solver.cpp, search ec80 L488-954: acquire, gate, candidates in AsMode into the 4 slowest, the first whose next tick still
-	// catches wins -> out.Type = AirStuck. untilMs: AirModel::Clock() deadline (0 = none). Fills LastAirStuck either way.
-	bool AirStuck(const World& w, const Body& prim, const Body* sec, Result& out, double untilMs);
+	// solver.cpp, Interium Air Stuck (search 0x1807c425730, dump 28392): acquire, gate, candidates in GlueMode into the 4 slowest,
+	// the first whose next tick still catches wins -> out.Type = SurfGlue. Fills LastSurfGlue either way.
+	bool SurfGlue(const World& w, const Body& prim, const Body* sec, Result& out);
 	// search L972: a searched tick without a type 5 result
-	void AirStuckPrevOff();
-	struct AirStuckStats
+	void SurfGluePrevOff();
+	struct SurfGlueStats
 	{
 		const char* Why = "";
-		bool Rising = false, Leg = false, Head = false, Prev = false, OutOfTime = false;
+		bool Rising = false, Leg = false, Head = false, Prev = false;
 		bool HasLeg = false, HasHead = false;   // acquire's lines (Leg / Head = the gate's flags)
 		float Gap = 0.f, Speed0 = 0.f, PickSpeed = 0.f;
 		float FeetZ = 0.f, LegZ = 0.f, HeadZ = 0.f;
 		int Cands = 0, Kept = 0, Tried = 0, Pick = -1, BudgetLeft = 0;
 	};
-	extern AirStuckStats LastAirStuck;
+	extern SurfGlueStats LastSurfGlue;
 	// live tick only (null otherwise): the bounce candidate through the game's own movement, false = the game does not bounce it
 	// 1 = game keeps it, 0 = game refuses, -1 = no trials left. Kept = the game's own tick is a bounce; r.Pred becomes the game's tick
 	extern int (*BounceGameCheck)(Result& r);

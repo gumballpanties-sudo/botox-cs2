@@ -5,6 +5,7 @@
 #include "../esp/preview_model.h"
 #include "../misc/misc.h"
 #include "../hud/hud.h"
+#include "../world/vp_grenadefx.h"
 
 #include "../../../valve/structs/c_view_setup.h"
 #include "../../../valve/structs/c_csgo_input.h"
@@ -221,14 +222,18 @@ namespace
 
 	void __fastcall hk_draw_flash( void* a, int b, void* c, void* d, void* e )
 	{
-		if ( !GET_VARIABLE( g_variables.m_remove_flash, bool ) || g_ctx.m_unloading || !EntitySystem::pEntitySystem )
+		if ( !GET_VARIABLE( g_variables.m_remove_flash, bool ) || g_ctx.m_unloading || !EntitySystem::pEntitySystem ) {
+			n_vp_grenadefx::on_draw_flash( );
 			return o_draw_flash( a, b, c, d, e );
+		}
 
 		const float opacity = std::clamp( GET_VARIABLE( g_variables.m_remove_flash_opacity, float ), 0.f, 100.f );
 		if ( opacity <= 0.f )
 			return;
-		if ( opacity >= 100.f )
+		if ( opacity >= 100.f ) {
+			n_vp_grenadefx::on_draw_flash( );
 			return o_draw_flash( a, b, c, d, e );
+		}
 
 		C_CSPlayerPawn* const pawn  = C_CSPlayerPawn::GetLocalPlayer( );
 		void** const services       = n_view::field< void* >( pawn, "C_BasePlayerPawn", "m_pObserverServices" );
@@ -254,6 +259,7 @@ namespace
 			MESSAGE_INFO( "[f_view] flash pre: max %.0f overlay %.0f shot %.0f k %.2f", slots[ 0 ].saved, slots[ 1 ].saved, slots[ 2 ].saved, k );
 		}
 
+		n_vp_grenadefx::on_draw_flash( );
 		o_draw_flash( a, b, c, d, e );
 
 		/* game rewrote it in the draw = keep game value ( client-only, recomputed next frame ), else restore */

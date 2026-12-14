@@ -24,7 +24,8 @@ void Movement::RunPost(CUserCmd* pCommand)
 	}
 
 	// the risebug / head surf / texturebug / pixelsurf recode / fireman has the movement (RunLast writes it)
-	if (RiseBugActive || HeadSurfActive || TextureBugActive || PixelRecodeActive || FiremanActive || EdgeAssistMoves(pCommand->CommandNumber))
+	if (RiseBugActive || HeadSurfActive || TextureBugActive || PixelRecodeActive || FiremanActive || EdgeAssistMoves(pCommand->CommandNumber) ||
+		CornerStuckCommand == pCommand->CommandNumber)
 	{
 		if (TricksActive && Record.StepCount)
 			SortSubtickSteps(pCommand);
@@ -53,7 +54,7 @@ void Movement::RunLast(CUserCmd* pCommand)
 		return;
 
 	// the edgebug's / risebug's / head surf's command exactly as its trial ran it
-	if (!UI::Toggled && (WriteEdgeAssist(pCommand) || WritePixelSurfRide(pCommand) || WriteRiseBug(pCommand) || WriteHeadSurfRide(pCommand) || WriteTextureBug(pCommand) || WriteFireman(pCommand) || WriteInstantDescent(pCommand)))
+	if (!UI::Toggled && (WriteEdgeAssist(pCommand) || WritePixelSurfRide(pCommand) || WriteRiseBug(pCommand) || WriteHeadSurfRide(pCommand) || WriteTextureBug(pCommand) || WriteFireman(pCommand) || WriteInstantDescent(pCommand) || WriteCornerStuck(pCommand)))
 		return;
 
 	if (!UI::Toggled)
@@ -111,6 +112,7 @@ void Movement::Run(CUserCmd* pCommand)
 		EdgeSkipActive = false;
 		ResetFireman();
 		ResetAutoBounce();
+		ResetCornerStuck();
 		return;
 	}
 
@@ -192,6 +194,7 @@ void Movement::Run(CUserCmd* pCommand)
 	{
 		HeadSurfActive = false;
 		ResetAutoBounce();
+		ResetCornerStuck();
 
 		// only the fireman writes in ladder movement while it owns it
 		Fireman(pCommand, frHeld, frSide, nullptr);
@@ -234,6 +237,15 @@ void Movement::Run(CUserCmd* pCommand)
 				SortSubtickSteps(pCommand);
 			return;
 		}
+	}
+
+	// corner stuck bind held goes before the rides (live 12-14 17:18: steered / locked into the pocket at the jump apex, the leg surf
+	// commit / approach ride took the same cmd with no leg line and slid off, every jump). Nothing to do = the chain goes on
+	if (CornerStuck(pCommand, Pre))
+	{
+		if (Record.StepCount)
+			SortSubtickSteps(pCommand);
+		return;
 	}
 
 	// pixelsurf / texturebug binds: the leg surf engine (ps slot first; the tb slot only if the ps slot did not search)
@@ -295,4 +307,5 @@ void Movement::Paint()
 	DrawHeadSurf();
 	DrawEdgeBug();
 	DrawAutoBounce();
+	DrawCornerStuck();
 }

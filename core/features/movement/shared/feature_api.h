@@ -107,6 +107,17 @@ namespace MovementInternal
 	// the bounce owes a jump on its landing: the bhop presses it in this cmd as if jump were held
 	extern uint32_t AutoBounceJumpCommand;
 
+	// ---- corner_stuck\corner_stuck.cpp ----
+
+	// bind held in the air near a wall's outer corner, before the rides (fireman-first only goes earlier): true = it wrote this cmd's move
+	bool CornerStuck(CUserCmd* pCommand, const PreState& pre);
+	// RunLast: the kept plan written again
+	bool WriteCornerStuck(CUserCmd* pCommand);
+	void ResetCornerStuck();
+	void DrawCornerStuck();
+	// the cmd corner stuck wrote (RunPost leaves it alone)
+	extern uint32_t CornerStuckCommand;
+
 	// "performed" signals: the cmd number the trick was actually written into (indicators / sounds read these)
 	extern uint32_t EdgeJumpCommand;
 	extern uint32_t LadderJumpCommand;

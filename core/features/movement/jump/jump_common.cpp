@@ -43,15 +43,18 @@ namespace MovementInternal::Jump
 			uint32_t Rva;
 			unsigned char Bytes[16];
 		};
-		// movement filter(pawn, mask, 11), TracePlayerBBox on services + 0x7b0, GetTraceMask, the world-group tick conversion
+		// movement filter(pawn, mask, 11), GetTraceMask, the world-group tick conversion. TracePlayerBBox (0x8e0b20) on services + 0x7b0
+		// is hooked by trick_common's recorder: no byte check, called via TrickCore::GameTrace
 		constexpr Function FILTER{ 0x8bdac0, { 0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x20,0x0f } };
-		constexpr Function HULL{ 0x8e0b20, { 0x48,0x89,0x74,0x24,0x18,0x55,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x48,0x8d,0xac } };
 		constexpr Function MASK{ 0x8e11e0, { 0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x83,0x79,0x38,0x00,0x48,0x8b,0xd9,0x75,0x05 } };
 		constexpr Function FROM_GLOBAL{ 0x75a720, { 0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0x45,0x85,0xc0,0x74,0x0b,0x89,0x11 } };
-		constexpr Function FUNCTIONS[] = { FILTER, HULL, MASK, FROM_GLOBAL };
+		constexpr Function FUNCTIONS[] = { FILTER, MASK, FROM_GLOBAL };
+		using HullFn = void (*)(void*, void*, const Vector3D*, const Vector3D*, const Vector3D*, void*);
 
 		uintptr_t Identify()
 		{
+			if (!TrickCore::GameTrace())
+				return 0;
 			__try
 			{
 				const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(L"client.dll"));
@@ -83,6 +86,9 @@ namespace MovementInternal::Jump
 
 		bool Trace(uintptr_t base, uintptr_t movement, uintptr_t pawn, const Vector3D* start, const Vector3D* end, const Vector3D* bounds, float& fraction, float normal[3], bool& startSolid)
 		{
+			const auto hull = reinterpret_cast<HullFn>(TrickCore::GameTrace());
+			if (!hull)
+				return false;
 			__try
 			{
 				if (*reinterpret_cast<uintptr_t*>(movement) != base + MOVEMENT_TABLE || *reinterpret_cast<uintptr_t*>(movement + 0x38) != pawn)
@@ -92,8 +98,7 @@ namespace MovementInternal::Jump
 				alignas(16) unsigned char result[0x110]{};
 				const uint64_t mask = reinterpret_cast<uint64_t (*)(void*)>(base + MASK.Rva)(reinterpret_cast<void*>(movement));
 				reinterpret_cast<void (*)(void*, void*, uint64_t, int)>(base + FILTER.Rva)(filter, reinterpret_cast<void*>(pawn), mask, 11);
-				reinterpret_cast<void (*)(void*, void*, const Vector3D*, const Vector3D*, const Vector3D*, void*)>(base + HULL.Rva)(
-					reinterpret_cast<void*>(movement + 0x7b0), result, start, end, bounds, filter);
+				hull(reinterpret_cast<void*>(movement + 0x7b0), result, start, end, bounds, filter);
 				std::memcpy(&fraction, result + 0xac, 4);
 				std::memcpy(normal, result + 0x90, 12);
 				std::memcpy(&startSolid, result + 0xbb, 1);

@@ -482,15 +482,29 @@ void n_menu::impl_t::tab_movement( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "airstuck", &GET_VARIABLE( g_variables.m_mv_air_stuck, bool ) );
-			if ( GET_VARIABLE( g_variables.m_mv_air_stuck, bool ) ) {
+			ImGui::Checkbox( "surf glue", &GET_VARIABLE( g_variables.m_mv_surf_glue, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_surf_glue, bool ) ) {
 				ImGui::OptionPopup(
-					"airstuck settings",
+					"surf glue settings",
 					[ & ]( ) {
-						ImGui::Label( "airstuck keybind" );
-						ImGui::Keybind( "airstuck key", &GET_VARIABLE( g_variables.m_mv_air_stuck_key, key_bind_t ) );
-						ImGui::Checkbox( "silent##mvassilent", &GET_VARIABLE( g_variables.m_mv_air_stuck_silent, bool ) );
-						ImGui::SliderFloat( "search allowance##mvasms", &GET_VARIABLE( g_variables.m_mv_air_stuck_search_ms, float ), 0.5f, 50.f, "%.1f ms" );
+						ImGui::Label( "surf glue keybind" );
+						ImGui::Keybind( "surf glue key", &GET_VARIABLE( g_variables.m_mv_surf_glue_key, key_bind_t ) );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "corner stuck", &GET_VARIABLE( g_variables.m_mv_corner_stuck, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_corner_stuck, bool ) ) {
+				ImGui::OptionPopup(
+					"corner stuck settings",
+					[ & ]( ) {
+						ImGui::Label( "corner stuck keybind" );
+						ImGui::Keybind( "corner stuck key", &GET_VARIABLE( g_variables.m_mv_corner_stuck_key, key_bind_t ) );
+						ImGui::SliderFloat( "search allowance##mvcsms", &GET_VARIABLE( g_variables.m_mv_corner_stuck_search_ms, float ), 0.5f, 50.f, "%.1f ms" );
+						ImGui::Checkbox( "steer to edges##mvcssteer", &GET_VARIABLE( g_variables.m_mv_corner_stuck_steer, bool ) );
+						if ( GET_VARIABLE( g_variables.m_mv_corner_stuck_steer, bool ) )
+							ImGui::SliderFloat( "steer range##mvcssr", &GET_VARIABLE( g_variables.m_mv_corner_stuck_steer_range, float ), 4.f, 64.f, "%.0f u" );
+						ImGui::Checkbox( "visualize##mvcsviz", &GET_VARIABLE( g_variables.m_mv_corner_stuck_visualize, bool ) );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
@@ -1026,8 +1040,8 @@ void n_menu::impl_t::tab_movement( )
 
 						/* only lamps of live features; config indices stay e_keybind_indicators */
 						static const std::vector< const char* > key_names = { "edgebug", "edge skip", "pixelsurf", "edgejump", "longjump", "minijump", "jumpbug",
-						                                                      "texturebug", "headsurf", "bounce", "auto bounce", "airstuck", "air strafe", "fast ladder", "fireman", "ladder glide" };
-						static const std::vector< int > key_map = { key_eb, key_es, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_hs, key_bounce, key_ab, key_as, key_st, key_fl, key_fr, key_lg };
+						                                                      "texturebug", "headsurf", "bounce", "auto bounce", "surf glue", "corner stuck", "air strafe", "fast ladder", "fireman", "ladder glide" };
+						static const std::vector< int > key_map = { key_eb, key_es, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_hs, key_bounce, key_ab, key_sg, key_cs, key_st, key_fl, key_fr, key_lg };
 						auto& key_items = GET_VARIABLE( g_variables.m_key_indicators, std::vector< bool > );
 						std::vector< bool > key_shown;
 						for ( const int index : key_map )
@@ -1053,7 +1067,7 @@ void n_menu::impl_t::tab_movement( )
 
 							for ( int i = 0; i < label_max && i < static_cast< int >( labels.size( ) ); i++ ) {
 								if ( i != label_eb && i != label_es && i != label_ps && i != label_ej && i != label_lj && i != label_mj && i != label_jb && i != label_tb &&
-								     i != label_hs && i != label_bounce && i != label_ab && i != label_air && i != label_as && i != label_fl && i != label_fr && i != label_lg )
+								     i != label_hs && i != label_bounce && i != label_ab && i != label_sg && i != label_cs && i != label_as && i != label_fl && i != label_fr && i != label_lg )
 									continue;
 								ImGui::PushID( i );
 								ImGui::SetCursorPosY( ImGui::GetCursorPosY( ) - 7.f - ( i > 0 ? ImGui::GetStyle( ).ItemSpacing.y : 0.f ) );
@@ -1130,8 +1144,11 @@ void n_menu::impl_t::tab_movement( )
 				ImGui::OptionPopup(
 					"detection settings",
 					[ & ]( ) {
+						/* configs saved before a type was added load a shorter list */
+						if ( auto& types = GET_VARIABLE( g_variables.m_detection_types, std::vector< bool > ); types.size( ) < detect_max )
+							types.resize( detect_max, false );
 						ImGui::MultiCombo( "detections", GET_VARIABLE( g_variables.m_detection_types, std::vector< bool > ),
-					                       { "edgebug", "texturebug", "airstuck", "pixelsurf", "edgesurf", "headsurf", "risebug", "bounce" },
+					                       { "edgebug", "texturebug", "surf glue", "pixelsurf", "headsurf", "risebug", "bounce", "corner stuck" },
 					                       GET_VARIABLE( g_variables.m_detection_types, std::vector< bool > ).size( ) );
 						ImGui::Checkbox( "stack edgebugs##detstack", &GET_VARIABLE( g_variables.m_detection_stack_eb, bool ) );
 

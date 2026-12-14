@@ -19,8 +19,8 @@
 /* botox csgo e_points_trick order: points_on_trick( trick ) from the movement detectors ( shared, see report ) */
 enum class e_points_trick : int {
 	edge_bug, fireman, jump_bug, head_ceiling,
-	pixel_surf, texture_bug, air_stuck, wall_climb, edge_surf,
-	pixel_surf_ride, texture_bug_ride, air_stuck_ride, wall_climb_ride, edge_surf_ride
+	pixel_surf, texture_bug, surf_glue, wall_climb, edge_surf,
+	pixel_surf_ride, texture_bug_ride, surf_glue_ride, wall_climb_ride, edge_surf_ride
 };
 inline int g_trick_fired[ static_cast< int >( e_points_trick::pixel_surf_ride ) ]{ };
 
@@ -28,7 +28,7 @@ namespace n_practice
 {
 	/* public: movement module calls these ( any game thread hook ) */
 	void points_on_trick( e_points_trick trick );
-	/* a performed eb / tb / air stuck / wall climb / ps this tick: the jump in progress is no jumpstat */
+	/* a performed eb / tb / surf glue / wall climb / ps this tick: the jump in progress is no jumpstat */
 	void jump_stats_void( );
 
 	/* ---- shared helpers ( practice.cpp ) ---- */

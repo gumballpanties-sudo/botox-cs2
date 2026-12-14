@@ -1,5 +1,6 @@
 #pragma once
 #include "geometry.h"
+#include "../shared/physics/native.h"
 #include <Windows.h>
 #include <array>
 #include <cmath>
@@ -23,16 +24,17 @@ struct Bounds { Vector mins,maxs; };
 struct Hit { float fraction{};Vector normal;bool start_solid{}; };
 // Build 14201. Verified against current native callers: GetTraceMask,
 // movement-filter(pawn,mask,11), then six-argument TracePlayerBBox on +0x7B0.
+// TracePlayerBBox (0x8e0b20) is hooked by trick_common's recorder: no byte check, call TrickCore::GameTrace.
 inline constexpr contract::Function filter{0x8bdac0, {0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x20,0x0f}};
-inline constexpr contract::Function hull{0x8e0b20, {0x48,0x89,0x74,0x24,0x18,0x55,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x48,0x8d,0xac}};
 inline constexpr contract::Function mask{0x8e11e0, {0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x83,0x79,0x38,0x00,0x48,0x8b,0xd9,0x75,0x05}};
 inline std::uintptr_t identify()
 {
+    if(!::movement::shared::trace_api().hull)return 0;
     __try
     {
         const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(L"client.dll"));
         if(!base)return 0;
-        for(const auto &fn:{filter,hull,mask})
+        for(const auto &fn:{filter,mask})
             if(std::memcmp(reinterpret_cast<const void *>(base+fn.rva),fn.bytes.data(),fn.bytes.size()))return 0;
         return base;
     }
@@ -40,7 +42,8 @@ inline std::uintptr_t identify()
 }
 inline bool trace_at(std::uintptr_t base,void *movement,void *pawn,const Vector &start,const Vector &end,const Bounds &bounds,Hit &out)
 {
-    if(!base || !movement || !pawn)return false;
+    const auto hull=::movement::shared::trace_api().hull;
+    if(!base || !hull || !movement || !pawn)return false;
     __try
     {
         if(*static_cast<std::uintptr_t *>(movement)!=base+contract::movement_table ||
@@ -49,8 +52,7 @@ inline bool trace_at(std::uintptr_t base,void *movement,void *pawn,const Vector 
         alignas(16) unsigned char result[0x110]{};
         const auto collision_mask=reinterpret_cast<std::uint64_t (*)(void *)>(base+mask.rva)(movement);
         reinterpret_cast<void (*)(void *,void *,std::uint64_t,int)>(base+filter.rva)(filter_data,pawn,collision_mask,11);
-        reinterpret_cast<void (*)(void *,void *,const Vector *,const Vector *,const Bounds *,void *)>(base+hull.rva)(
-            static_cast<char *>(movement)+0x7b0,result,&start,&end,&bounds,filter_data);
+        hull(static_cast<char *>(movement)+0x7b0,result,&start,&end,&bounds,filter_data);
         std::memcpy(&out.fraction,result+0xac,4);std::memcpy(&out.normal,result+0x90,12);
         std::memcpy(&out.start_solid,result+0xbb,1);
         return std::isfinite(out.fraction) && out.fraction>=0 && out.fraction<=1 &&
@@ -96,7 +98,8 @@ inline std::uintptr_t identify()
 inline bool trace_at(std::uintptr_t base,void *movement,void *pawn,Vec start,Vec end,Vec half,Hit &out)
 {
     out={};
-    if(!base||!movement||!pawn||!finite(start)||!finite(end)||!finite(half)||
+    const auto hull=::movement::shared::trace_api().hull;
+    if(!base||!hull||!movement||!pawn||!finite(start)||!finite(end)||!finite(half)||
         half.x<0||half.y<0||half.z<0)return false;
     __try
     {
@@ -108,9 +111,7 @@ inline bool trace_at(std::uintptr_t base,void *movement,void *pawn,Vec start,Vec
         const nt::Bounds bounds{{-half.x,-half.y,0},{half.x,half.y,half.z}};
         reinterpret_cast<void (*)(void *,void *,std::uint64_t,int)>(base+nt::filter.rva)(
             filter_data,pawn,0x100,11);
-        reinterpret_cast<void (*)(void *,void *,const nt::Vector *,const nt::Vector *,
-            const nt::Bounds *,void *)>(base+nt::hull.rva)(
-                static_cast<char *>(movement)+0x7b0,result,&from,&to,&bounds,filter_data);
+        hull(static_cast<char *>(movement)+0x7b0,result,&from,&to,&bounds,filter_data);
         Hit hit{};
         std::memcpy(&hit.fraction,result+0xac,4);
         std::memcpy(&hit.normal,result+0x90,12);

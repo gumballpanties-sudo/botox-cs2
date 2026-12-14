@@ -215,12 +215,16 @@ namespace MovementInternal
 	// edge skip ( edgebug.cpp ): a plan flies this cmd, lips it landed on, cmds the eb / es sounds last rang
 	extern bool EdgeSkipActive;
 	extern int EdgeSkipFired;
+	// corner stuck ( corner_stuck.cpp ): the game's own trial held the hull this cmd; hangs started so far (indicators)
+	extern bool CornerStuckHolding;
+	extern int CornerStuckFired;
 	extern uint32_t EdgeBugSoundCommand, EdgeSkipSoundCommand;
 	// every search in a cmd shares 0.3 tick from here
 	inline std::chrono::steady_clock::time_point CmdClockStart{};
 	extern bool PixelSurfActive;
 	extern bool TextureBugActive;
 	extern bool PixelRecodeActive; // pixelsurf.cpp has the movement (PixelSurfActive is set with it)
+	bool PixelSurfHoldsLanding(uint32_t command); // pixelsurf.cpp: ps bind held, its ride owned a cmd just now (jumpbug stands down)
 	CSubtickMoveStep* AddStep(CUserCmd* pCommand, uint64_t button, bool pressed, float when, float forward, float left, bool hasButton, bool hasAnalog, bool record = true);
 	void TakeOver(CUserCmd* pCommand, uint64_t buttons, bool analog);
 	void AddButtonStep(CUserCmd* pCommand, uint64_t button, bool pressed, float when);

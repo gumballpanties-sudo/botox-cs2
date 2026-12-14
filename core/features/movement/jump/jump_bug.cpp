@@ -48,6 +48,18 @@ namespace
 			std::isfinite(hit.Normal[2]) && hit.Normal[2] >= ConVarFloat("sv_standable_normal", 0.7f);
 	}
 
+	// a thin probe down the hull's middle along this tick: no standable floor within the fall + 4 (+ the duck delta, the unduck drops
+	// the feet) = the hull lands on an edge. Probe failed = false (jumpbug goes on)
+	bool MiddleOverDrop(const MovementInternal::PreState& pre, const Vector3D& velocity, float standable)
+	{
+		const float reach = 2.f + 4.f + (pre.DuckAmount > 0.f ? (std::max)(MovementInternal::STANDING_HEIGHT - pre.Maxs.z, 0.f) : 0.f);
+		const Vector3D end(pre.Origin.x + velocity.x / 64.f, pre.Origin.y + velocity.y / 64.f, pre.Origin.z + velocity.z / 64.f - reach);
+		JumpBugHit hit;
+		if (!JumpBugTrace(pre.Origin, end, Vector3D(-1.f, -1.f, 0.f), Vector3D(1.f, 1.f, 1.f), hit) || hit.StartSolid || !std::isfinite(hit.Fraction))
+			return false;
+		return hit.Fraction >= 1.f || !std::isfinite(hit.Normal[2]) || hit.Normal[2] < standable;
+	}
+
 	// the cmd's jump / duck edges out (the rest of each step stays), the duck pressed at 0 and let go at `when`, the jump let
 	// go and pressed again there; the button words rebuilt from what the last cmd left held
 	void PublishJumpBug(CUserCmd* pCommand, float when, uint64_t previous)
@@ -103,6 +115,15 @@ namespace MovementInternal
 			if (LogEvery(lastResult, 250))
 				MESSAGE_INFO("[jump] jumpbug result: cmd %u starts %s, vz %.1f (fell at %.1f), speed %.1f", pCommand->CommandNumber,
 					pre.OnGround ? "ON THE GROUND (no jump)" : "in the air", pre.Velocity.z, fallSpeed, Speed2D(pre.Velocity));
+			// 12-14: trials said jump, the game (== server, 0 real mispredictions) landed: what the server holds that we do not
+			if (pre.OnGround)
+			{
+				char diff[768] = {};
+				uint32_t serverCommand = 0;
+				const int n = Prediction::ServerDiff(Globals::LocalPlayerPawn, serverCommand, diff, sizeof(diff));
+				if (n >= 0)
+					MESSAGE_INFO("[jump] jumpbug result: cmd %u server (ran cmd %u) differs in %d fields: %s", pCommand->CommandNumber, serverCommand, n, diff);
+			}
 		}
 
 		if (!GET_VARIABLE(g_variables.m_mv_jump_bug, bool) || !BindActive(g_variables.m_mv_jump_bug_key))
@@ -139,6 +160,15 @@ namespace MovementInternal
 		const bool traced = JumpBugTrace(start, end, pre.Mins, maxs, hit) && !hit.StartSolid && std::isfinite(hit.Fraction) && hit.Fraction > 0.f && hit.Fraction < 1.f &&
 			std::isfinite(hit.Normal[2]);
 
+		// ps wins only on its spots (lip / ledge corner, the middle over a drop); a floor beside a wall stays a jumpbug
+		if (PixelSurfHoldsLanding(pCommand->CommandNumber) && MiddleOverDrop(pre, velocity, standable))
+		{
+			static ULONGLONG lastPs = 0;
+			if (LogEvery(lastPs, 1000))
+				MESSAGE_INFO("[jump] jumpbug skipped: cmd %u, ps bind held, ps rode within 8 cmds, hull middle over a drop (ps wins), vz %.1f", pCommand->CommandNumber, pre.Velocity.z);
+			return;
+		}
+
 		// the moment off the game's movement: the hull sweep runs 2 units past the tick, its fraction is no time (a hit past ~0.75
 		// lands early next tick: the pulse went off in the air and its press spent the jump's spam window before the landing)
 		const LandingTick& landing = FindLanding(pCommand);
@@ -155,6 +185,30 @@ namespace MovementInternal
 
 			if (!landing.Found && !reach)
 			{
+				// the tick ends on the ground with no landing in it (snapped down at its end): no press here jumps. Duck through it
+				// if the game keeps us in the air then; the next cmd's jumpbug lands on the unduck
+				bool landed = false;
+				float z = 0.f;
+				const bool duckHeld = (pre.HeldBefore & IN_DUCK) != 0;
+				if (TrialFall(pCommand, true, duckHeld, 1, landed, z) && !landed)
+				{
+					TakeOver(pCommand, IN_DUCK, false);
+					if (!duckHeld)
+						AddStep(pCommand, IN_DUCK, true, 0.f, 0.f, 0.f, true, false);
+					HoldRecorded(pCommand, IN_DUCK, !duckHeld);
+					JumpBugActive = true;
+					JumpBugCommand = pCommand->CommandNumber;
+
+					TrialPlayer sentStart, sent;
+					const bool checked = TrialTick(pCommand, sentStart, sent);
+					static ULONGLONG lastThrough = 0;
+					if (LogEvery(lastThrough, 250))
+						MESSAGE_INFO("[jump] jumpbug: cmd %u ends on the ground with no landing (landed tick %d), ducks through it (%s) -> next cmd lands on the unduck%s",
+							pCommand->CommandNumber, landing.LandedAfter, duckHeld ? "duck held" : "duck pressed at 0",
+							!checked ? ", check trial did not run" : (sent.Flags & FL_ONGROUND) ? ", CHECK: published cmd still lands" : "");
+					return;
+				}
+
 				static ULONGLONG lastMiss = 0;
 				if (LogEvery(lastMiss, 250))
 					MESSAGE_INFO("[jump] jumpbug miss: cmd %u lands, but %s (landed tick %d -> %d, next press allowed %.4f)", pCommand->CommandNumber, landing.How,
@@ -217,6 +271,9 @@ namespace MovementInternal
 		Prediction::HopCommand = pCommand->CommandNumber;
 		resultCommand = pCommand->CommandNumber + 1;
 		fallSpeed = pre.Velocity.z;
+		// 12-14 diag: trials jump, the real tick sometimes lands; `[ps] trial vs real cmd N (ride -1, ...)` splits trial path vs
+		// game path vs cmd changed after pass 1
+		Prediction::WatchTick(pCommand->CommandNumber, -1);
 
 		// the cmd as it goes out, once through the game's movement: a miss here = the publish differs from the trials
 		TrialPlayer sentStart, sent;

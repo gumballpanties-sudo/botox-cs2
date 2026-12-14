@@ -39,6 +39,8 @@ namespace EdgeBugLogic
 		bool course_valid = false;
 		int runs = 0, ticks = 0;
 		int touch_tick = -1;               // latest landing that met its lip
+		// mouse rate ( murky extended paths ): your keys held toward rate_yaw, turning s x rate_turn a tick. 0 = shapes
+		float rate_turn = 0.f, rate_yaw = 0.f;
 
 		std::array< ScoutStep, 129 > steps{ };
 
@@ -57,6 +59,13 @@ namespace EdgeBugLogic
 			ScoutStep& step   = steps[ i ];
 			step              = { };
 			x = y             = 0.f;
+			if ( rate_turn != 0.f ) {
+				step.yaw  = std::remainder( rate_yaw + std::clamp( rate_turn * s * static_cast< float >( i + 1 ), -179.f, 179.f ), 360.f );
+				step.push = true;
+				x         = std::cos( step.yaw / k_rad2deg );
+				y         = std::sin( step.yaw / k_rad2deg );
+				return;
+			}
 			const float speed = std::sqrt( p.Velocity.x * p.Velocity.x + p.Velocity.y * p.Velocity.y );
 			const float push  = shape_push( shape, side, s, horizon, i, rules.AirWishSpeed );
 			if ( std::fabs( push ) < 0.01f || speed < 1.f )

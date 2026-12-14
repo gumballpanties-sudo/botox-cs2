@@ -781,7 +781,7 @@ void f_materials::on_frame_stage( const int stage )
 		g_force_crosshair = GET_VARIABLE( g_variables.m_force_crosshair, bool ) && pawn && pawn->IsEntityAlive( ) && !scoped;
 	}
 
-	smoke_frame( false );
+	smoke_frame( true );
 	footstep_frame( );
 	n_materials::textures_frame( false );
 	n_materials::sheen_frame( false );

@@ -77,10 +77,9 @@ const TraceApi &trace_api()
     static TraceApi api;static bool resolved{};
     if(resolved)return api;
     resolved=true;
-    // trick_common.cpp's signatures (TracePlayerBBox, the movement filter call, lea rcx,[rbx+0x7b0]) and
-    // GetTraceMask's (0x8e11e0) prologue widened to a unique pattern; all four checked against client.dll build 14201
-    api.hull=reinterpret_cast<TraceApi::Hull>(Utils::Memory::SignatureScan("client.dll",
-        "48 89 74 24 18 55 57 41 54 41 55 41 56 48 8D AC 24 60 FF FF FF 48 81 EC A0 01 00 00 4C 8B B5 F0 00 00 00"));
+    // hull = trick_common's TracePlayerBBox past its recorder hook (a sig scan of the hooked prologue finds nothing);
+    // filter call, lea rcx,[rbx+0x7b0] and GetTraceMask's (0x8e11e0) prologue checked against client.dll build 14201
+    api.hull=reinterpret_cast<TraceApi::Hull>(TrickCore::GameTrace());
     if(auto *call=Utils::Memory::SignatureScan("client.dll","00 00 41 B8 00 01 00 00 E8 ? ? ? ? 4C 39 7F 38"))
         api.filter=reinterpret_cast<TraceApi::Filter>(Utils::Memory::RelativeAddress(call+8,1,5));
     api.mask=reinterpret_cast<TraceApi::Mask>(Utils::Memory::SignatureScan("client.dll",

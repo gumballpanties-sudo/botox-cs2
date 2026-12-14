@@ -81,7 +81,7 @@ namespace LegSurf
 
 			Accel(const World& w, const Sit& c, const Plan& rp, const TickRec& rr) : W(w), C(c), Rp(rp), Rr(rr) {}
 
-			const Body& Start() const { return C.Base ? *C.Base : *C.S; }
+			const Body& Start() const { return *C.S; }
 
 			float GapOf(float x, float y) const
 			{

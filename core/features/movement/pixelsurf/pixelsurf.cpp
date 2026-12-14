@@ -11,18 +11,18 @@ namespace MovementInternal
 
 	bool LegSurfBindRun(CUserCmd* pCommand, const PreState& pre, bool leg, bool head, bool bounce, bool tb)
 	{
-		// the bounce and air stuck binds ride along on whichever slot makes the cmd's engine call
+		// the bounce and surf glue binds ride along on whichever slot makes the cmd's engine call
 		const bool bounceBind = bounce && Variables::Misc::Bounce && Variables::Misc::BounceKey.IsActive();
 		LegSurf::Switches sw;
 		sw.Leg = leg;
 		sw.Head = head;
 		sw.Bounce = bounceBind && Variables::Misc::BounceLeg;
 		sw.HeadBounce = bounceBind && Variables::Misc::BounceHead;
-		sw.AirStuck = bounce && AirStuckVars::Enabled && AirStuckVars::Key.IsActive();
+		sw.SurfGlue = bounce && SurfGlueVars::Enabled && SurfGlueVars::Key.IsActive();
 		// the engine's boost flips its lean inside the tick: never legit
 		sw.Accel = LegSurfVars::Accel && !LegSurfVars::AccelLegit;
 		// a rising tick only searches bounces: the bounce bind's own duck pose / assist
-		if (sw.AnyBounce() && (pre.Velocity.z > LegSurf::RISE_VZ || (!leg && !head && !sw.AirStuck)))
+		if (sw.AnyBounce() && (pre.Velocity.z > LegSurf::RISE_VZ || (!leg && !head && !sw.SurfGlue)))
 		{
 			sw.DuckPose = Variables::Misc::BounceDuckPose;
 			sw.AssistFov = Variables::Misc::BounceAssistFov;
@@ -38,8 +38,9 @@ namespace MovementInternal
 			sw.AssistFov = tb ? Variables::Misc::TextureBugAssistFov : LegSurfVars::AssistFov;
 			sw.MaxTicks = tb ? Variables::Misc::TextureBugAssistTicks : LegSurfVars::AssistTicks;
 		}
-		// the air stuck bind alone: no duck pose; the assist steers to a line like the ps bind's
-		if (sw.AirStuck && !leg && !head && !sw.AnyBounce())
+		// the surf glue bind alone: ps assist knobs. Deviation: no duck pose (Interium passes its one Use Duck Pose, J1 L39);
+		// never a forced duck, and lab 12-14 hangs halve with it (air 14.0 -> 7.2 %)
+		if (sw.SurfGlue && !leg && !head && !sw.AnyBounce())
 			sw.DuckPose = false;
 		bool owns = false;
 		LegSurfRun(pCommand, pre, sw, owns);
@@ -49,10 +50,13 @@ namespace MovementInternal
 
 	void PixelSurfClassic(CUserCmd* pCommand, const PreState& pre);
 	bool WritePixelSurfClassic(CUserCmd* pCommand);
+	extern uint32_t ClassicUnderCommand; // pixelsurf_classic.cpp
+	extern uint32_t LegSurfRideCommand;  // leg_surf.cpp
 
 	namespace
 	{
 		uint32_t ClassicCommand = 0;
+		uint32_t OwnedCommand = 0; // last cmd the ps bind's ride (classic or engine) owned
 
 		// pinned = airborne cmds in a row that moved under PIN_MOVE u, z flat; cleared PIN_DROP u under it, PIN_AWAY u off it, or landed
 		constexpr int PIN_CMDS = 8;
@@ -70,8 +74,8 @@ namespace MovementInternal
 
 	bool SurfLetGo(uint32_t command, const PreState& pre)
 	{
-		// the air stuck bind's hang is the point of it
-		if (AirStuckVars::Enabled && AirStuckVars::Key.IsActive())
+		// the surf glue bind's hang is the point of it
+		if (SurfGlueVars::Enabled && SurfGlueVars::Key.IsActive())
 		{
 			pin = Pin{};
 			return false;
@@ -115,10 +119,10 @@ namespace MovementInternal
 		return true;
 	}
 
-	// the ledge ride = ps bind only (user 12-09: tb must not lock onto edges). Not while the air stuck bind is held
+	// the ledge ride = ps bind only (user 12-09: tb must not lock onto edges). Not while the surf glue bind is held
 	bool ClassicBindHeld()
 	{
-		return !(AirStuckVars::Enabled && AirStuckVars::Key.IsActive()) &&
+		return !(SurfGlueVars::Enabled && SurfGlueVars::Key.IsActive()) &&
 			Variables::Misc::PixelSurf && Variables::Misc::PixelSurfKey.IsActive();
 	}
 
@@ -128,18 +132,52 @@ namespace MovementInternal
 	{
 		if (!pCommand)
 			return;
+		const uint32_t command = pCommand->CommandNumber;
+		const bool bind = Variables::Misc::PixelSurf && Variables::Misc::PixelSurfKey.IsActive();
 
-		PixelSurfClassic(pCommand, pre);
-		if (PixelRecodeActive)
+		// an engine ride (commit or hold) last cmd keeps the cmd, like the tb bind (lab 12-14: the classic ride broke commit plans and landed the box on the clip lip)
+		if (bind && LegSurfRideCommand != 0 && LegSurfRideCommand + 1 == command && LegSurfBindRun(pCommand, pre, true, LegSurfHeadWanted))
 		{
-			ClassicCommand = pCommand->CommandNumber;
+			PixelSurfActive = PixelRecodeActive = true;
+			OwnedCommand = command;
 			return;
 		}
 
-		if (!Variables::Misc::PixelSurf || !Variables::Misc::PixelSurfKey.IsActive())
+		PixelSurfClassic(pCommand, pre);
+		// user 12-14 "ps catches it like tb, no crouch": no ride and the ride's ledge is over the falling feet (nuke clip lip -96 under the
+		// -92 cap): the engine and its duck pose catch get the cmd first (it refuses to run while the ride's flags are up), the ride's
+		// wall search stays in the cmd when the engine owns none. One engine search a cmd
+		if (PixelRecodeActive && ClassicUnderCommand == command && bind && LegSurfRanCommand != command)
+		{
+			PixelSurfActive = PixelRecodeActive = false;
+			if (LegSurfBindRun(pCommand, pre, true, LegSurfHeadWanted))
+			{
+				PixelSurfActive = PixelRecodeActive = true;
+				OwnedCommand = pCommand->CommandNumber;
+				return;
+			}
+			PixelSurfActive = PixelRecodeActive = true;
+		}
+		if (PixelRecodeActive)
+		{
+			ClassicCommand = OwnedCommand = pCommand->CommandNumber;
+			return;
+		}
+
+		if (!bind || LegSurfRanCommand == command)
 			return;
 		if (LegSurfBindRun(pCommand, pre, true, LegSurfHeadWanted))
+		{
 			PixelSurfActive = PixelRecodeActive = true;
+			OwnedCommand = command;
+		}
+	}
+
+	// user 12-14: jb + ps binds both on = ps wins. A landing within 8 cmds of a ps ride is the ps spot's, not a jumpbug's
+	bool PixelSurfHoldsLanding(uint32_t command)
+	{
+		constexpr uint32_t PS_LANDING_CMDS = 8;
+		return Variables::Misc::PixelSurf && Variables::Misc::PixelSurfKey.IsActive() && OwnedCommand != 0 && command - OwnedCommand <= PS_LANDING_CMDS;
 	}
 
 	// the kept plan once more, as the last thing that touches the cmd. True: this cmd is the pixelsurf's

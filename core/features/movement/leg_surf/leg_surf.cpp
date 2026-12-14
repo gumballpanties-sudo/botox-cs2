@@ -17,6 +17,7 @@ namespace MovementInternal
 	int LegSurfHitType = 0;
 	bool LegSurfLastHead = false;
 	int LegSurfRideCmds = 0;
+	uint32_t LegSurfRideCommand = 0; // pixelsurf.cpp: last cmd the engine rode (commit or hold)
 }
 
 namespace LegSurf
@@ -32,7 +33,7 @@ namespace LegSurf
 			uint32_t Command = 0;
 			Kind Type = Kind::None;
 			bool Head = false;
-			bool Forced = false;    // a surf kept while its line's own bind was off: the air stuck bind's (top L128-139)
+			bool Forced = false;    // a surf kept while its line's own bind was off: the surf glue bind's (top L128-139)
 			Plan P;
 			float Forward = 0.f, Left = 0.f, ViewYaw = 0.f, ViewPitch = NAN;
 			uint64_t FirstButtons[3] = {};  // value / changed / scroll as the kept check's trial ran them
@@ -124,7 +125,7 @@ namespace LegSurf
 		{
 			if (hang.On)
 			{
-				MESSAGE_INFO("[airstuck] engine hang over: %d cmds (%d type 5, %d commit, %d surf, %d held z, %d stopped), z %.3f -> %.3f, %.1f -> %.1f u/s: %s", hang.Cmds, hang.Hangs,
+				MESSAGE_INFO("[surf glue] engine hang over: %d cmds (%d type 5, %d commit, %d surf, %d held z, %d stopped), z %.3f -> %.3f, %.1f -> %.1f u/s: %s", hang.Cmds, hang.Hangs,
 					hang.Commits, hang.Surfs, hang.Held, hang.Stopped, hang.Z0, hang.Z1, hang.S0, hang.S1, why);
 			}
 			hang = Hang{};
@@ -197,7 +198,7 @@ namespace LegSurf
 
 		void HangAdd(const Result& r, const Body& body, const After& a, double ms)
 		{
-			const bool parked = r.Type == Kind::AirStuck && r.Parked;
+			const bool parked = r.Type == Kind::SurfGlue && r.Parked;
 			if (!hang.On && !parked)
 				return;
 			const float speed = hypotf(a.Velocity.x, a.Velocity.y);
@@ -207,7 +208,7 @@ namespace LegSurf
 				hang.Z0 = body.P.Origin.z;
 				hang.S0 = hypotf(body.P.Velocity.x, body.P.Velocity.y);
 				hang.Log = GetTickCount64();
-				MESSAGE_INFO("[airstuck] engine hang start: %s%s, z %.3f, %.1f -> %.1f u/s predicted, vz %.2f -> %.2f, gap %.5f, wall %.3f %.3f", r.Why, r.Head ? " head" : "", body.P.Origin.z,
+				MESSAGE_INFO("[surf glue] engine hang start: %s%s, z %.3f, %.1f -> %.1f u/s predicted, vz %.2f -> %.2f, gap %.5f, wall %.3f %.3f", r.Why, r.Head ? " head" : "", body.P.Origin.z,
 					hang.S0, hypotf(r.Pred.Vx, r.Pred.Vy), body.P.Velocity.z, r.Pred.Vz, r.Gap, r.Nx, r.Ny);
 			}
 			const bool commit = r.Type == Kind::Surf && std::strcmp(r.Why, "commit") == 0;
@@ -220,12 +221,12 @@ namespace LegSurf
 			hang.Z1 = a.Origin.z;
 			hang.S1 = speed;
 			if (TrickCore::Every(hang.Log, 1000))
-				MESSAGE_INFO("[airstuck] engine hang: cmd %d, held z %d, stopped %d (live 2D < 1), live 2D %.3f, z %.4f, kept by type 5 %d / commit %d / surf %d, %.2f ms", hang.Cmds,
+				MESSAGE_INFO("[surf glue] engine hang: cmd %d, held z %d, stopped %d (live 2D < 1), live 2D %.3f, z %.4f, kept by type 5 %d / commit %d / surf %d, %.2f ms", hang.Cmds,
 					hang.Held, hang.Stopped, speed, a.Origin.z, hang.Hangs, hang.Commits, hang.Surfs, ms);
 		}
 
-		// one airborne stretch with the air stuck bind: why the hang search said no at the apex and where the feet came nearest a leg line
-		struct AsJump
+		// one airborne stretch with the surf glue bind: why the hang search said no at the apex and where the feet came nearest a leg line
+		struct GlueJump
 		{
 			bool On = false;
 			uint32_t Last = 0;
@@ -238,29 +239,29 @@ namespace LegSurf
 			float ApexZ = 0.f, ApexSpeed = 0.f, ApexGap = 0.f, ApexDz = NAN;
 			float NearDz = NAN, NearZ = 0.f, NearVz = 0.f, NearSpeed = 0.f, NearGap = 0.f;
 			const char *ApexWhy = "", *NearWhy = "";
-		} asJump;
+		} glueJump;
 
-		void AsJumpEnd(const char* why)
+		void GlueJumpEnd(const char* why)
 		{
-			AsJump& j = asJump;
+			GlueJump& j = glueJump;
 			if (j.On && j.Cmds > 0)
 			{
 				std::string reasons;
 				for (int i = 0; i < j.Count; ++i)
 					reasons += (i ? "; " : "") + std::string(j.Reason[i]) + " x" + std::to_string(j.Times[i]);
-				MESSAGE_INFO("[airstuck] engine jump over (%s): %d cmds, type 5 picked %d / kept %d / refused %d%s%s | apex at cmd %d: z %.3f, %.1f u/s, gap %.4f, feet - leg line %+.3f, %s | nearest leg line at cmd %d: feet %+.3f, z %.3f, vz %.1f, %.1f u/s, gap %.4f, %s | %s",
+				MESSAGE_INFO("[surf glue] engine jump over (%s): %d cmds, type 5 picked %d / kept %d / refused %d%s%s | apex at cmd %d: z %.3f, %.1f u/s, gap %.4f, feet - leg line %+.3f, %s | nearest leg line at cmd %d: feet %+.3f, z %.3f, vz %.1f, %.1f u/s, gap %.4f, %s | %s",
 					why, j.Cmds, j.Picks, j.Kept, j.Refused, j.Refused ? ", last " : "", j.Refused ? j.Refusal : "", j.ApexAt, j.ApexZ, j.ApexSpeed, j.ApexGap, j.ApexDz, j.ApexWhy,
 					j.NearAt, j.NearDz, j.NearZ, j.NearVz, j.NearSpeed, j.NearGap, j.NearWhy, reasons.c_str());
 			}
-			j = AsJump{};
+			j = GlueJump{};
 		}
 
-		void AsJumpAdd(uint32_t command, const Body& body, const char* why)
+		void GlueJumpAdd(uint32_t command, const Body& body, const char* why)
 		{
-			AsJump& j = asJump;
+			GlueJump& j = glueJump;
 			if (j.On && j.Last + 1 != command)
-				AsJumpEnd("cmds skipped");
-			const AirStuckStats& s = LastAirStuck;
+				GlueJumpEnd("cmds skipped");
+			const SurfGlueStats& s = LastSurfGlue;
 			const float speed = hypotf(body.P.Velocity.x, body.P.Velocity.y), vz = body.P.Velocity.z;
 			if (!j.On)
 			{
@@ -395,6 +396,25 @@ namespace LegSurf
 			return out.Ok;
 		}
 
+		// the game's duck / unduck in the air (client 0xb00bd0, done before the air move): at once, the origin moves by half the
+		// height change (0xb008c0, 9 u: feet up, top down); unduck only when the standing hull sweeps down that far clear (0xb009d0)
+		bool Toggle(const World& w, const Body& body, Body& alt)
+		{
+			constexpr float SHIFT = (72.f - 54.f) * 0.5f;
+			alt = body;
+			if (!body.P.Ducked)
+			{
+				alt.P.Ducked = true;
+				alt.P.Origin.z = SHIFT + alt.P.Origin.z;
+				return true;
+			}
+
+			alt.P.Ducked = false;
+			alt.P.Origin.z = alt.P.Origin.z - SHIFT;
+			CGameTrace tr{};
+			return TraceHull(w, body.P.Origin, alt.P.Origin, w.Rules.Mins, w.Rules.Maxs, tr) && !TrickCore::StartSolid(tr) && tr.Fraction == 1.f;
+		}
+
 		// pre-check a1a30: does the duck state flip this tick
 		Check PreCheck(CUserCmd* pCommand, const World& w, const Body& body, bool inDuck, bool duckPose, int& work)
 		{
@@ -403,17 +423,11 @@ namespace LegSurf
 			if (inDuck || before)
 			{
 				After t;
+				Body twin;
 				if (pCommand && Trial(pCommand, t))
 					after = t.Ducked;
-				else
-				{
-					Plan p;
-					p.Yaw0 = p.Yaw1 = FLT_MIN;
-					p.Duck = inDuck;
-					Body end = body;
-					SimPlan(w, body, p, &end);
-					after = end.P.Ducked;
-				}
+				else if (inDuck != before)
+					after = inDuck || !Toggle(w, body, twin);   // SimPlan never changes the duck: Toggle's air rule
 				++work;
 			}
 
@@ -423,25 +437,6 @@ namespace LegSurf
 			c.Stable = !c.Transition || (dp && before);
 			c.WantAlt = (!before && dp) || c.Transition;
 			return c;
-		}
-
-		// unsure: the game's forced duck / unduck in the air read as the sdk rule (feet move by 72 - 54, the hull top stays)
-		bool Toggle(const World& w, const Body& body, Body& alt)
-		{
-			constexpr float SHIFT = 18.f;
-			alt = body;
-			if (!body.P.Ducked)
-			{
-				alt.P.Ducked = true;
-				alt.P.Origin.z += SHIFT;
-				return true;
-			}
-
-			alt.P.Ducked = false;
-			alt.P.Origin.z -= SHIFT;
-			CGameTrace tr{};
-			const Vector3D up(alt.P.Origin.x, alt.P.Origin.y, alt.P.Origin.z + BAND);
-			return TraceHull(w, alt.P.Origin, up, w.Rules.Mins, w.Rules.Maxs, tr) && !TrickCore::StartSolid(tr);
 		}
 
 		void SetLine(Result& r, const Sit& s)
@@ -529,36 +524,46 @@ namespace LegSurf
 			Body alt;
 			const Body* prim = &body;
 			const Body* sec = nullptr;
-			if (!pc.Stable)
+			// d440 L154-186: the duck change of this tick picks the hull; a released duck the duck pose keeps is the alternative
+			if (pc.Transition)
 			{
 				if (!Toggle(w, body, alt))
 					return "no room to stand";
 				prim = &alt;
 				sec = &body;
 			}
-			if (!Bounce(w, *prim, sec, sw, r))
+			if (!Bounce(w, *prim, sec, sw, r, pc.Transition ? pc.Stable : pc.WantAlt))
 				return "rising, no bounce";
 			r.Work += work;
 			return nullptr;
 		}
 
-		// search L497-573, any vz, then the hang search (null = type 5). The duck alternative is left out: Acquire's coast from the
-		// live body keeps its duck, so a toggled twin never gets a line (same for SurfPath's)
-		const char* AirStuckPath(CUserCmd* pCommand, const World& w, const Body& body, const Switches& sw, bool inDuck, double untilMs, Result& r)
+		// search 0x1807c425730 Air Stuck entry, any vz (null = type 5): a duck change this tick searches from the toggled hull
+		// (prim = twin, sec = live). Its twin exits: unduck without room = fail; the twin-on-ground exit (J1 fa83) cannot fire here,
+		// Toggle never lands the twin (vt 0x208 before the toggle not modelled)
+		const char* SurfGluePath(CUserCmd* pCommand, const World& w, const Body& body, const Switches& sw, bool inDuck, Result& r)
 		{
 			const Check pc = PreCheck(pCommand, w, body, inDuck, sw.DuckPose, r.Work);
+			Body alt;
+			const Body* prim = &body;
+			const Body* sec = nullptr;
 			if (!pc.Stable)
 			{
-				LastAirStuck = AirStuckStats{};
-				LastAirStuck.Why = "as: duck transition";
-				return LastAirStuck.Why;
+				if (!Toggle(w, body, alt))
+				{
+					LastSurfGlue = SurfGlueStats{};
+					return LastSurfGlue.Why = "sg: no room to stand";
+				}
+				prim = &alt;
+				sec = &body;
 			}
-			if (AirStuck(w, body, nullptr, r, untilMs))
+			if (SurfGlue(w, *prim, sec, r))
 				return nullptr;
-			return LastAirStuck.Why && *LastAirStuck.Why ? LastAirStuck.Why : "as: nothing found";
+			return LastSurfGlue.Why && *LastSurfGlue.Why ? LastSurfGlue.Why : "sg: nothing found";
 		}
 
-		// top 2: bit-exact, else still in the air, same duck and (hold types) z / vz near the prediction
+		// top 2: bit-exact, else still in the air, same duck and (hold types) z / vz near the prediction. vz: the top de-quantizes
+		// the live vz (371d70) like its predictions; here both sides are raw. Deviation: the poseDuck duck tolerance below
 		const char* KeepRule(const Result& r, const After& a, bool& exact, bool poseDuck)
 		{
 			const TickRec& q = r.Pred;
@@ -573,11 +578,11 @@ namespace LegSurf
 			// button alone (game mid duck, pose the sim ran unducked) is no mismatch, z / vz below judge the hull
 			if (a.Ducked != r.Duck && a.Ducked != poseDuck && r.Type != Kind::Approach)
 				return "kept check: duck differs";
-			const bool holdType = r.Type == Kind::Surf || r.Type == Kind::Bounce || r.Type == Kind::AirStuck;
+			const bool holdType = r.Type == Kind::Surf || r.Type == Kind::Bounce || r.Type == Kind::SurfGlue;
 			if (holdType && !(std::fabs(a.Velocity.z - q.Vz) < 1.f && std::fabs(a.Origin.z - q.Origin.z) < 0.02f))
 				return "kept check: z / vz off";
 			// top L446-449
-			if (r.Type == Kind::AirStuck && !(hypotf(q.Vx, q.Vy) + 1.f > hypotf(a.Velocity.x, a.Velocity.y)))
+			if (r.Type == Kind::SurfGlue && !(hypotf(q.Vx, q.Vy) + 1.f > hypotf(a.Velocity.x, a.Velocity.y)))
 				return "kept check: faster than the hang";
 			return nullptr;
 		}
@@ -600,6 +605,303 @@ namespace LegSurf
 		constexpr int BOUNCE_TRIALS = 20;
 		constexpr double BOUNCE_TRIAL_MS = 2.5;
 
+		// surf glue: the last cmd ended stopped on the line (game's own tick: 2D < 1, z kept or stop dead)
+		struct GlueHold
+		{
+			uint32_t Command = 0;
+			float Nx = 0.f, Ny = 0.f, Gap = 0.f;
+			bool Head = false;
+			ULONGLONG Log = 0;
+			// the last glue bind cmds kept with z held on a line, any speed (lab head hangs cycle: stop, ~30 u/s push, stop)
+			struct Rec
+			{
+				Plan P;
+				float End = 0.f, Nx = 0.f, Ny = 0.f, Gap = 0.f;
+				bool Head = false;
+			} Ring[4];
+			int Count = 0, Next = 0, Replayed = 0;
+			uint32_t RingCommand = 0;
+		} glueHold;
+
+		bool SamePlan(const Plan& a, const Plan& b)
+		{
+			return a.Count == 0 && b.Count == 0 && a.Type == b.Type && a.N == b.N && a.Fwd0 == b.Fwd0 && a.Fwd1 == b.Fwd1 && a.Yaw0 == b.Yaw0 && a.Yaw1 == b.Yaw1;
+		}
+
+		// deviation (user 12-14 "stop mid surf and stay stuck, never fall off"): while hung, the keeper press is the one the game's own
+		// movement holds (live keep checks refused model holds 1/32 off the wall). First the last kept z-held plans again, ending no faster
+		// than they did (one trial each instead of the engine search, 2..7 ms a lab head hang tick); then from rest k/64 into the wall and
+		// coast. Cmd restored
+		bool GlueKeep(CUserCmd* pCommand, CBaseUserCmdPB* pBase, const Body& body, bool inDuck, Result& r)
+		{
+			const uint32_t command = pCommand->CommandNumber;
+			const bool ring = glueHold.RingCommand + 1 == command && glueHold.Count > 0;
+			const bool rest = glueHold.Command + 1 == command && hypotf(body.P.Velocity.x, body.P.Velocity.y) < 1.f;
+			if (!ring && !rest)
+				return false;
+			const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : body.ViewYaw;
+			struct Try
+			{
+				Plan P;
+				float Limit = 1.f;
+				const GlueHold::Rec* From = nullptr;
+			} list[14];
+			int count = 0;
+			for (int j = 0; ring && j < glueHold.Count; ++j)
+			{
+				const GlueHold::Rec& e = glueHold.Ring[(glueHold.Next + 3 - j) % 4];
+				list[count++] = { e.P, (std::max)(e.End + 1.f, 1.f), &e };
+			}
+			const float into = atan2f(-glueHold.Ny, -glueHold.Nx) * 57.29578f;
+			for (const int k : { 1, 2 })
+				for (const float lean : { 0.f, 30.f, -30.f, 60.f, -60.f })
+					if (rest)
+					{
+						Plan& p = list[count++].P;
+						p.Type = 2;
+						p.N = k;
+						p.Fwd0 = true;
+						p.Fwd1 = false;
+						p.Yaw0 = p.Yaw1 = Norm180(into + lean);
+					}
+			int tries = 0;
+			for (int i = 0; i < count; ++i)
+			{
+				Plan p = list[i].P;
+				p.Duck = body.P.Ducked || inDuck;
+				TrickCore::CommandSave save;
+				if (!save.Save(pCommand, viewYaw))
+					return false;
+				const CommandRecord record = Record;
+				After a;
+				++tries;
+				const bool held = WritePlan(pCommand, p, viewYaw, body.FwdNow, body.LeftNow) && Trial(pCommand, a) && !a.Ground && a.Walk &&
+					a.Origin.z == body.P.Origin.z && hypotf(a.Velocity.x, a.Velocity.y) < list[i].Limit;
+				save.Restore(pCommand);
+				Record = record;
+				if (!held)
+					continue;
+				const GlueHold::Rec* e = list[i].From;
+				const int work = r.Work;
+				r = Result{};
+				r.Type = Kind::SurfGlue;
+				r.P = p;
+				r.Pred.Ok = true;
+				r.Pred.Ended = false;
+				r.Pred.Origin = a.Origin;
+				r.Pred.Vx = a.Velocity.x;
+				r.Pred.Vy = a.Velocity.y;
+				r.Pred.Vz = a.Velocity.z;
+				r.Head = e ? e->Head : glueHold.Head;
+				r.Duck = body.P.Ducked;
+				r.LineValid = true;
+				r.Nx = e ? e->Nx : glueHold.Nx;
+				r.Ny = e ? e->Ny : glueHold.Ny;
+				r.Gap = e ? e->Gap : glueHold.Gap;
+				r.Parked = hypotf(a.Velocity.x, a.Velocity.y) < 1.f;
+				r.Work = work + tries;
+				r.Why = "surf glue keeper";
+				glueHold.Replayed += e != nullptr;
+				return true;
+			}
+			if (TrickCore::Every(glueHold.Log, 1000))
+				MESSAGE_INFO("[surf glue] keeper: the game held none of %d presses (z %.3f, %.2f u/s, vz %.2f, wall %.3f %.3f, gap %.5f, %d kept plans, %d replayed), back to the search",
+					tries, body.P.Origin.z, hypotf(body.P.Velocity.x, body.P.Velocity.y), body.P.Velocity.z, glueHold.Nx, glueHold.Ny, glueHold.Gap, ring ? glueHold.Count : 0,
+					glueHold.Replayed);
+			return false;
+		}
+
+		// a surf the game held last cmd (z kept or vz reset on this wall)
+		struct SurfHold
+		{
+			uint32_t Command = 0;
+			float Nx = 0.f, Ny = 0.f, Gap = 0.f;
+			bool Head = false;
+			int Kept = 0;
+			ULONGLONG Log = 0, MissLog = 0;
+		} surfHold;
+
+		// lab 12-14 (tb engine rows): 6 ms lost 5-60 rides to the end, 10 ms up to 3, 14 ms none; worst cmd 31-40 -> 18 ms
+		constexpr double SEARCH_MS = 14.0;
+		// while a surf is held (user 12-14 "every surf on it lags"): held ticks searched the full 14 ms. Lab 5 ms: avg cmd about half,
+		// ps rows same, tb engine rows -6..9 % to the end (3 ms: -13..15 %)
+		constexpr double HOLD_SEARCH_MS = 5.0;
+		constexpr double KEEP_MS = 1.5;
+		const char* const KEEPER_WHY = "surf keeper";
+
+		// deviation (user 12-14 "surf longer", nuke clip lip: held 30 ticks, then the one planned cmd failed the kept check or the search
+		// lost the line and the ride ended): presses through the game's own movement, the first one the game holds again takes the tick.
+		// Small pushes into the wall first, leaning the way it slides; then coast and bigger ones. Cmd restored after each.
+		bool SurfKeep(CUserCmd* pCommand, CBaseUserCmdPB* pBase, const Body& body, bool inDuck, Result& r, const char* after)
+		{
+			static constexpr struct { int K; float Lean; } ORDER[] = {
+				{ 1, 0.f }, { 2, 0.f }, { 1, 15.f }, { 2, 15.f }, { 4, 0.f }, { 0, 0.f }, { 1, -15.f }, { 4, 15.f }, { 2, -15.f }, { 8, 0.f }, { 1, 30.f },
+				{ 2, 30.f }, { 4, 30.f }, { 8, 15.f }, { 16, 0.f }, { 4, -15.f }, { 8, 30.f }, { 16, 15.f }, { 1, 45.f }, { 4, 45.f }, { 32, 0.f },
+				{ 64, 0.f }, { 16, 30.f }, { 8, -30.f }, { 64, 30.f }, { 1, 60.f }, { 4, 60.f }, { 16, 45.f }, { 64, 45.f }, { 8, 60.f } };
+			const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : body.ViewYaw;
+			const float into = atan2f(-surfHold.Ny, -surfHold.Nx) * 57.29578f;
+			// the tangent (-ny, nx) is into - 90: lean that way when it slides that way
+			const float slide = -surfHold.Ny * body.P.Velocity.x + surfHold.Nx * body.P.Velocity.y;
+			const float sign = slide >= 0.f ? -1.f : 1.f;
+			const Stopwatch clock;
+			int tries = 0;
+			for (const auto& o : ORDER)
+			{
+				if (tries > 0 && clock.Ms() > KEEP_MS)
+					break;
+				Plan p;
+				p.Type = o.K > 0 && o.K < 64 ? 2 : 1;
+				p.N = o.K;
+				p.Fwd0 = o.K > 0;
+				p.Fwd1 = false;
+				p.Yaw0 = p.Yaw1 = Norm180(into + sign * o.Lean);
+				p.Duck = body.P.Ducked || inDuck;
+				TrickCore::CommandSave save;
+				if (!save.Save(pCommand, viewYaw))
+					return false;
+				const CommandRecord record = Record;
+				After a;
+				++tries;
+				const bool held = WritePlan(pCommand, p, viewYaw, body.FwdNow, body.LeftNow) && Trial(pCommand, a) && !a.Ground && a.Walk &&
+					a.Velocity.z > -9.5f && a.Velocity.z <= RISE_VZ && a.Origin.z > body.P.Origin.z - 0.1f && hypotf(a.Velocity.x, a.Velocity.y) >= 1.f;
+				save.Restore(pCommand);
+				Record = record;
+				if (!held)
+					continue;
+				const int work = r.Work;
+				r = Result{};
+				r.Type = Kind::Surf;
+				r.P = p;
+				r.Pred.Ok = true;
+				r.Pred.Ended = false;
+				r.Pred.Origin = a.Origin;
+				r.Pred.Vx = a.Velocity.x;
+				r.Pred.Vy = a.Velocity.y;
+				r.Pred.Vz = a.Velocity.z;
+				r.Head = surfHold.Head;
+				r.Duck = p.Duck;
+				r.LineValid = true;
+				r.Nx = surfHold.Nx;
+				r.Ny = surfHold.Ny;
+				r.Gap = surfHold.Gap;
+				r.Work = work + tries;
+				r.Why = KEEPER_WHY;
+				++surfHold.Kept;
+				if (TrickCore::Every(surfHold.Log, 500))
+					MESSAGE_INFO("[leg surf] surf keeper: held after \"%s\" with a %d/64 press, lean %+.0f (%d tries, %.2f ms), z %.4f -> %.4f, vz %.3f, %.1f u/s, %d kept this ride", after,
+						o.K, o.Lean, tries, clock.Ms(), body.P.Origin.z, a.Origin.z, a.Velocity.z, hypotf(a.Velocity.x, a.Velocity.y), surfHold.Kept);
+				return true;
+			}
+			if (TrickCore::Every(surfHold.MissLog, 500))
+				MESSAGE_INFO("[leg surf] surf keeper: the game held none of %d presses after \"%s\" (z %.4f, vz %.3f, %.1f u/s, wall %.3f %.3f, gap %.5f, %.2f ms)", tries, after,
+					body.P.Origin.z, body.P.Velocity.z, hypotf(body.P.Velocity.x, body.P.Velocity.y), surfHold.Nx, surfHold.Ny, surfHold.Gap, clock.Ms());
+			return false;
+		}
+
+		// deviation (user 12-14 "stop you mid surf"; lab: mid-ride the ported families emit no catch at all, the ride is commit ticks, so the
+		// glue search has nothing to brake with): flush on a wall, whole-tick pushes back along the wall (+ into it) through the game's own
+		// movement; the one that ends slowest while the game still catches the hull (vz reset, no fall, no landing) takes the tick
+		struct GlueBrakeLog
+		{
+			ULONGLONG Log = 0;
+			int Ticks = 0, Fails = 0;
+			float From = 0.f, To = 0.f;
+		} glueBrake;
+
+		const char* const GLUE_BRAKE_WHY = "surf glue brake";
+		// last cmd kept with a glue brake: the next one brakes first, the engine search only behind it
+		uint32_t glueBrakeCommand = 0;
+
+		bool GlueBrake(CUserCmd* pCommand, CBaseUserCmdPB* pBase, const World& w, const Body& body, bool inDuck, Result& r, float beat = FLT_MAX)
+		{
+			const float s0 = hypotf(body.P.Velocity.x, body.P.Velocity.y);
+			if (!(s0 >= 1.f) || body.P.Velocity.z > RISE_VZ)
+				return false;
+			Sit k;
+			k.S = &body;
+			k.Tick = body.Tick;
+			r.Work += 2;
+			if (!Acquire(w, k) || !k.Hit || !(k.Gap < 0.25f))
+				return false;
+			const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : body.ViewYaw;
+			// frame: d = travel along the wall, i = into the wall
+			float tx = -k.Ny, ty = k.Nx;
+			if (tx * body.P.Velocity.x + ty * body.P.Velocity.y < 0.f)
+				tx = -tx, ty = -ty;
+			const float ix = -k.Nx, iy = -k.Ny;
+			const float coastVz = body.P.Velocity.z - w.Rules.Gravity * (1.f / 64.f);
+			Plan best;
+			After bestA;
+			float bestS = (std::min)(s0 - 1.f, beat);
+			int tries = 0;
+			for (const float theta : { 180.f, 170.f, 160.f, 150.f, 135.f, 120.f, 105.f })
+			{
+				const float c = cosf(theta * 0.0174532924f), sn = sinf(theta * 0.0174532924f);
+				Plan p;
+				p.Fwd0 = true;
+				p.Yaw0 = p.Yaw1 = atan2f(ty * c + iy * sn, tx * c + ix * sn) * 57.29578f;
+				p.Duck = body.P.Ducked || inDuck;
+				TrickCore::CommandSave save;
+				if (!save.Save(pCommand, viewYaw))
+					return false;
+				const CommandRecord record = Record;
+				After a;
+				++tries;
+				const bool ran = WritePlan(pCommand, p, viewYaw, body.FwdNow, body.LeftNow) && Trial(pCommand, a);
+				save.Restore(pCommand);
+				Record = record;
+				if (!ran || a.Ground || !a.Walk || !(a.Velocity.z > coastVz + 3.f) || a.Velocity.z > RISE_VZ || !(body.P.Origin.z - a.Origin.z < 2.f))
+					continue;
+				const float s = hypotf(a.Velocity.x, a.Velocity.y);
+				if (s < bestS || (s == bestS && a.Origin.z > bestA.Origin.z))
+				{
+					bestS = s;
+					best = p;
+					bestA = a;
+				}
+			}
+			r.Work += tries;
+			if (!bestA.Ok)
+			{
+				++glueBrake.Fails;
+				static ULONGLONG failLog = 0;
+				if (TrickCore::Every(failLog, 1000))
+					MESSAGE_INFO("[surf glue] brake: the game caught none of %d pushes back along the wall (%.1f u/s, vz %.2f, z %.3f, gap %.5f, wall %.3f %.3f, head %d leg %d)", tries, s0,
+						body.P.Velocity.z, body.P.Origin.z, k.Gap, k.Nx, k.Ny, k.HasHead ? 1 : 0, k.HasLeg ? 1 : 0);
+				return false;
+			}
+			const int work = r.Work;
+			r = Result{};
+			r.Type = Kind::SurfGlue;
+			r.P = best;
+			r.Pred.Ok = true;
+			r.Pred.Ended = false;
+			r.Pred.Origin = bestA.Origin;
+			r.Pred.Vx = bestA.Velocity.x;
+			r.Pred.Vy = bestA.Velocity.y;
+			r.Pred.Vz = bestA.Velocity.z;
+			r.Duck = body.P.Ducked;
+			r.LineValid = true;
+			r.Nx = k.Nx;
+			r.Ny = k.Ny;
+			r.Gap = k.Gap;
+			r.Parked = bestS < 1.f;
+			r.Work = work;
+			r.Why = GLUE_BRAKE_WHY;
+			if (!glueBrake.Ticks)
+				glueBrake.From = s0;
+			++glueBrake.Ticks;
+			glueBrake.To = bestS;
+			if (TrickCore::Every(glueBrake.Log, 1000))
+			{
+				MESSAGE_INFO("[surf glue] brake: %d ticks %.1f -> %.1f u/s held by the game (%d found nothing), last %.1f -> %.1f, z %.3f -> %.3f, vz %.2f, gap %.5f, head %d leg %d",
+					glueBrake.Ticks, glueBrake.From, glueBrake.To, glueBrake.Fails, s0, bestS, body.P.Origin.z, bestA.Origin.z, bestA.Velocity.z, k.Gap, k.HasHead ? 1 : 0,
+					k.HasLeg ? 1 : 0);
+				glueBrake = GlueBrakeLog{ glueBrake.Log };
+			}
+			return true;
+		}
+
 		int GameKeepsBounce(Result& r)
 		{
 			if (!live.Cmd || live.Budget <= 0 || trialMs > BOUNCE_TRIAL_MS)
@@ -619,11 +921,32 @@ namespace LegSurf
 			After a;
 			bool exact = false;
 			const char* why = nullptr;
-			if (!WritePlan(live.Cmd, plan, live.ViewYaw, live.Fwd, live.Left))
-				why = "not writable";
-			else if (!Trial(live.Cmd, a))
-				why = "no trial";
+			TrickCore::GameSweepLog gameSweeps;
+			gameSweeps.Thread = GetCurrentThreadId();
+			bool ran = false;
+			// the written cmd's sub-tick steps (each one cuts the game's tick into pieces)
+			struct StepNote
+			{
+				float When, Fwd, Left, Yaw;
+				uint64_t Buttons;
+				bool Pressed;
+			} steps[12];
+			int stepCount = 0;
+			if (WritePlan(live.Cmd, plan, live.ViewYaw, live.Fwd, live.Left))
+			{
+				CBaseUserCmdPB* pBase = live.Cmd->CSGOUserCmd.BaseUserCmd;
+				for (int i = 0; pBase && pBase->SubtickMoves.pRep && i < TrickCore::StepCount(live.Cmd) && stepCount < 12; i++)
+					if (const CSubtickMoveStep* pStep = pBase->SubtickMoves.pRep->tElements[i])
+						steps[stepCount++] = { pStep->When, pStep->AnalogForwardDelta, pStep->AnalogLeftDelta, pStep->AnalogYawDelta, pStep->Buttons, pStep->Pressed };
+				TrickCore::GameSweeps = &gameSweeps;
+				ran = Trial(live.Cmd, a);
+				TrickCore::GameSweeps = nullptr;
+			}
 			else
+				why = "not writable";
+			if (!why && !ran)
+				why = "no trial";
+			else if (!why)
 			{
 				why = KeepRule(q, a, exact, r.Duck);
 				// the game's tick itself: in the air, vz reset past one gravity tick, same duck rule as the keep check
@@ -662,17 +985,37 @@ namespace LegSurf
 					const TickRec re = SimPlan(*live.W, *live.B, plan);
 					AirModel::Debug = nullptr;
 					const Body& s = *live.B;
-					char text[2048];
-					int n = snprintf(text, sizeof(text), "[bounce] refused sweeps: start %.4f %.4f %.4f v %.3f %.3f %.3f ducked %d held duck %d, rerun z %.4f vz %.3f (cand z %.4f vz %.3f), game z %.4f v %.3f %.3f %.3f ducked %d:",
+					const uintptr_t pawn = reinterpret_cast<uintptr_t>(Globals::LocalPlayerPawn);
+					const uint32_t flags = TrickCore::Read<uint32_t>(pawn, TrickCore::Field("C_BaseEntity", "m_fFlags"), 0);
+					// one line each (the log cuts a line at 1024): the model's sweeps, then the game's own traces of that trial
+					MESSAGE_INFO("[bounce] refused sweeps: start %.9g %.9g %.9g v %.9g %.9g %.9g ducked %d held duck %d, rerun z %.4f vz %.3f (cand z %.4f vz %.3f), game z %.4f v %.3f %.3f %.3f ducked %d, model %d, game traces %d (flags 0x%x)",
 						s.P.Origin.x, s.P.Origin.y, s.P.Origin.z, s.P.Velocity.x, s.P.Velocity.y, s.P.Velocity.z, s.P.Ducked ? 1 : 0, (s.Held & IN_DUCK) ? 1 : 0, re.Origin.z, re.Vz,
-						q.Pred.Origin.z, q.Pred.Vz, a.Origin.z, a.Velocity.x, a.Velocity.y, a.Velocity.z, a.Ducked ? 1 : 0);
-					for (int i = 0; i < dbg.Count && n > 0 && n < static_cast<int>(sizeof(text)); i++)
+						q.Pred.Origin.z, q.Pred.Vz, a.Origin.z, a.Velocity.x, a.Velocity.y, a.Velocity.z, a.Ducked ? 1 : 0, dbg.Count, gameSweeps.Count, flags);
+					char line[900];
+					int n = snprintf(line, sizeof(line), "[bounce]   cmd steps %d:", stepCount);
+					for (int i = 0; i < stepCount && n > 0 && n < static_cast<int>(sizeof(line)); i++)
+						n += snprintf(line + n, sizeof(line) - n, " | %.6f btn 0x%llx %d fwd %.3g left %.3g yaw %.6g", steps[i].When, static_cast<unsigned long long>(steps[i].Buttons),
+							steps[i].Pressed ? 1 : 0, steps[i].Fwd, steps[i].Left, steps[i].Yaw);
+					MESSAGE_INFO("%s", line);
+					for (int i = 0; i < dbg.Count; i++)
 					{
 						const AirModel::Bump& b = dbg.B[i];
-						n += snprintf(text + n, sizeof(text) - n, " | #%d %.4f %.4f %.4f -> %.4f %.4f %.4f f %.5f c %.5f n %.3f %.3f %.3f solid %d duck %d", i, b.From.x, b.From.y, b.From.z, b.To.x,
-							b.To.y, b.To.z, b.Fraction, b.Counted, b.Normal.x, b.Normal.y, b.Normal.z, b.Solid ? 1 : 0, b.Ducked ? 1 : 0);
+						MESSAGE_INFO("[bounce]   model #%d %.9g %.9g %.9g -> %.9g %.9g %.9g f %.5f c %.5f n %.4f %.4f %.4f solid %d duck %d v %.9g %.9g %.9g", i, b.From.x, b.From.y, b.From.z, b.To.x,
+							b.To.y, b.To.z, b.Fraction, b.Counted, b.Normal.x, b.Normal.y, b.Normal.z, b.Solid ? 1 : 0, b.Ducked ? 1 : 0, b.V.x, b.V.y, b.V.z);
 					}
-					MESSAGE_INFO("%s", text);
+					for (int i = 0; i < gameSweeps.Count; i++)
+					{
+						const TrickCore::GameSweep& g = gameSweeps.S[i];
+						if (g.Kind == 'M')
+						{
+							MESSAGE_INFO("[bounce]   game g%d move at %.9g %.9g %.9g v %.9g %.9g %.9g", i, g.From.x, g.From.y, g.From.z, g.V.x, g.V.y, g.V.z);
+						}
+						else
+						{
+							MESSAGE_INFO("[bounce]   game g%d %.9g %.9g %.9g -> %.9g %.9g %.9g f %.5f n %.4f %.4f %.4f solid %d hull %.0f %.0f %.0f .. %.0f %.0f %.0f", i, g.From.x, g.From.y, g.From.z,
+								g.To.x, g.To.y, g.To.z, g.Fraction, g.Normal.x, g.Normal.y, g.Normal.z, g.Solid ? 1 : 0, g.Mins.x, g.Mins.y, g.Mins.z, g.Maxs.x, g.Maxs.y, g.Maxs.z);
+						}
+					}
 				}
 			}
 			live.Refused += why != nullptr;
@@ -685,9 +1028,23 @@ namespace LegSurf
 		return Toggle(w, body, alt);
 	}
 
-	const char* SearchTick(CUserCmd* cmd, const World& w, const Body& body, const Switches& sw, Result& r)
+	const char* SearchTick(CUserCmd* cmd, const World& w, const Body& body, const Switches& in, Result& r)
 	{
 		const bool inDuck = (body.Held & IN_DUCK) != 0;
+		Switches sw = in;
+		// the assist's nested Search runs the Air Stuck block too (any vz, type 5 ends it), then surf / bounce on leg | head
+		if (sw.SurfGlue)
+		{
+			sw.Leg = sw.Head = true;
+			if (!SurfGluePath(cmd, w, body, sw, inDuck, r))
+				return nullptr;
+			const int work = r.Work;
+			const bool duck = r.Duck;
+			r = Result{};
+			r.Work = work;
+			r.Duck = duck;
+			SurfGluePrevOff();
+		}
 		if (body.P.Velocity.z > RISE_VZ)
 			return sw.AnyBounce() ? BouncePath(cmd, w, body, sw, inDuck, r) : "rising";
 		return (sw.Leg || sw.Head) ? SurfPath(cmd, w, body, sw, inDuck, r) : "falling, leg surf off";
@@ -714,39 +1071,41 @@ namespace MovementInternal
 		}
 
 		const bool ownedLast = Last.Valid && Last.Command + 1 == command;
-		if (ownedLast && (Last.Type == Kind::Surf || Last.Type == Kind::Bounce || Last.Type == Kind::AirStuck))
+		if (ownedLast && (Last.Type == Kind::Surf || Last.Type == Kind::Bounce || Last.Type == Kind::SurfGlue))
 		{
 			LegSurfHitCommand = Last.Command;
-			LegSurfHitType = static_cast<int>(Last.Forced ? Kind::AirStuck : Last.Type);
+			LegSurfHitType = static_cast<int>(Last.Forced ? Kind::SurfGlue : Last.Type);
 			LegSurfLastHead = Last.Head;
 			LegSurfRideCmds = ride.Cmds;
 		}
 		Last.Valid = false;
 
-		// search L973-974: the air stuck bind searches both lines; the binds themselves name the hits
+		// search L973-974: the surf glue bind searches both lines; the binds themselves name the hits
 		Switches eff = sw;
-		eff.Leg = sw.Leg || sw.AirStuck;
-		eff.Head = sw.Head || sw.AirStuck;
-		SteerHold = !sw.AirStuck;
-		if (!sw.AirStuck)
-			AsJumpEnd("bind released");
+		eff.Leg = sw.Leg || sw.SurfGlue;
+		eff.Head = sw.Head || sw.SurfGlue;
+		SteerHold = !sw.SurfGlue;
+		if (!sw.SurfGlue)
+			GlueJumpEnd("bind released");
 
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
 		Tag = sw.Head && !sw.Leg ? "[leg surf] head" : "[leg surf]";
-		if (!(sw.Leg || sw.Head || sw.AnyBounce() || sw.AirStuck) || !pPawn || !Globals::LocalPlayerController || !pPawn->IsEntityAlive())
+		if (!(sw.Leg || sw.Head || sw.AnyBounce() || sw.SurfGlue) || !pPawn || !Globals::LocalPlayerController || !pPawn->IsEntityAlive())
 			return RideEnd("switched off");
 
-		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || TextureBugActive || EdgeAssistMoves(command) || (RunHeld && !ownedLast && (eff.Leg || sw.AnyBounce())))
+		// a rise / head surf ride had the last cmd: the surf glue bind still searches (glue mid-ride, user 12-14), takes only its own ticks
+		const bool otherRide = RunHeld && !ownedLast && (eff.Leg || sw.AnyBounce());
+		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || TextureBugActive || EdgeAssistMoves(command) || (otherRide && !sw.SurfGlue))
 		{
 			static ULONGLONG ownerLog = 0;
 			if (TrickCore::Every(ownerLog, 1000))
 				MESSAGE_INFO("[leg surf] another one has the movement: eb %d ps %d tb %d run %d assist %d", EdgeBugActive ? 1 : 0, (PixelSurfActive || PixelRecodeActive) ? 1 : 0,
 					TextureBugActive ? 1 : 0, RunHeld ? 1 : 0, EdgeAssistMoves(command) ? 1 : 0);
-			AsJumpEnd("another one has the movement");
+			GlueJumpEnd("another one has the movement");
 			return RideEnd("another one has the movement");
 		}
 
-		if (sw.Leg && !sw.AirStuck && SurfLetGo(command, pre))
+		if (sw.Leg && !sw.SurfGlue && SurfLetGo(command, pre))
 		{
 			Miss("let go after a pin");
 			return RideEnd("let go after a pin");
@@ -781,53 +1140,97 @@ namespace MovementInternal
 				if (std::isfinite(remainder))
 					body.P.Remainder = remainder;
 			}
+			// the game moves this tick from the net lattice velocity; ours rode the raw one 1/64 .. 1/32 u/s off, and at a lip that
+			// flips the contact the sweep finds (live 12-14: model rail at f 0, game wall face, ends 1-2 ulps apart)
+			body.P.Velocity = NetVelocity(w, body.P.Velocity);
 		}
 		const double startMs = startClock.Ms();
 		if (body.P.OnGround || !body.Walk)
 		{
 			follow = Follow{};
-			AsJumpEnd(body.P.OnGround ? "landed" : "not walking");
+			GlueJumpEnd(body.P.OnGround ? "landed" : "not walking");
 			return RideEnd(body.P.OnGround ? "on the ground" : "not walking");
 		}
 
 		const auto started = std::chrono::steady_clock::now();
 		const bool inDuck = (pre.Buttons & IN_DUCK) != 0;
+		// a held surf last cmd: a cmd the search or the game refuses gets the keeper presses (SurfKeep) before the ride ends
+		const bool keepable = surfHold.Command + 1 == command && body.P.Velocity.z <= RISE_VZ && (eff.Leg || eff.Head) && !sw.SurfGlue;
+		// the surf glue bind's cmds: Interium's unit budgets only, no clock (it cut head line verifies mid-way: live 12-14 19:15 "none
+		// verified" with 1370 units left at 7.5 ms; lab 14 ms clock vs none: airhead 1.0 vs 47.1 %, air 30.9 vs 36.9 %, airslow 57.6 vs 65.7 %)
+		struct SearchTime
+		{
+			explicit SearchTime(double ms) { SearchUntilMs = ms > 0.0 ? AirModel::Clock() + ms : 0.0; }
+			~SearchTime() { SearchUntilMs = 0.0; }
+		} searchTime(sw.SurfGlue ? 0.0 : keepable ? HOLD_SEARCH_MS : SEARCH_MS);
 		Result r;
 		r.Duck = body.P.Ducked;
 		const char* why = nullptr;
 		LastSolve = SolveStats{};
 		LastLine = SolveLine{};
 		const int runs0 = CandRuns;
-		const char* asWhy = nullptr;
-		bool asLate = false;
-		if (sw.AirStuck)
+		const char* glueWhy = nullptr;
+		if (sw.SurfGlue)
 		{
-			const float capMs = std::isfinite(AirStuckVars::SearchMs) ? std::clamp(AirStuckVars::SearchMs, 0.5f, 50.f) : 7.9f;
-			const double asUntil = AirModel::Clock() + capMs;
-			const Stopwatch asClock;
-			asWhy = AirStuckPath(pCommand, w, body, eff, inDuck, asUntil, r);
-			// the allowance is the cmd's: spent on the hang search -> no surf / bounce / assist search after it
-			asLate = r.Type != Kind::AirStuck && AirModel::Clock() >= asUntil;
-			AsJumpAdd(command, body, asWhy ? asWhy : (r.Parked ? "type 5" : r.Why));
-			const double asMs = asClock.Ms();
-			const AirStuckStats& s = LastAirStuck;
-			static ULONGLONG searchLog = 0, timeLog = 0;
+			const Stopwatch glueClock;
+			const bool keep = GlueKeep(pCommand, pBase, body, inDuck, r);
+			// another ride's cmd (hs / risebug) or the glue's own brake last cmd: the game-judged brake first. Mid-ride the engine search is
+			// skipped (lab: no catch mid-ride; live 12-14 19:15 hs ride: 4..10 ms a cmd, never verified = the lag)
+			const bool brakeFirst = !keep && (otherRide || glueBrakeCommand + 1 == command);
+			bool brake = brakeFirst && GlueBrake(pCommand, pBase, w, body, inDuck, r);
+			if (!keep && !brake && otherRide)
+			{
+				LastSurfGlue = SurfGlueStats{};
+				glueWhy = LastSurfGlue.Why = "sg: another ride, brake caught nothing";
+			}
+			else if (!keep && !brake)
+			{
+				glueWhy = SurfGluePath(pCommand, w, body, eff, inDuck, r);
+				// the engine's pick brakes under 20 u/s this tick (lab: ~4 u/s a tick, the hang came only at the surf's end): the game-judged
+				// brake competes, the slower end wins
+				const float engineEnd = hypotf(r.Pred.Vx, r.Pred.Vy), s0 = hypotf(body.P.Velocity.x, body.P.Velocity.y);
+				if (glueWhy && !brakeFirst)
+					brake = GlueBrake(pCommand, pBase, w, body, inDuck, r);
+				else if (!glueWhy && !brakeFirst && r.Type == Kind::SurfGlue && r.Parked && engineEnd >= 1.f && engineEnd > s0 - 20.f)
+				{
+					Result alt = r;
+					if (GlueBrake(pCommand, pBase, w, body, inDuck, alt, engineEnd))
+					{
+						r = alt;
+						brake = true;
+					}
+					else
+						r.Work = alt.Work;
+				}
+			}
+			if (brake)
+				glueWhy = nullptr;
+			if (keep || brake)
+			{
+				LastSurfGlue = SurfGlueStats{};
+				LastSurfGlue.Why = r.Why;
+				LastSurfGlue.Pick = 0;
+			}
+			GlueJumpAdd(command, body, glueWhy ? glueWhy : (r.Parked ? "type 5" : r.Why));
+			const double glueMs = glueClock.Ms();
+			const SurfGlueStats& s = LastSurfGlue;
+			static ULONGLONG searchLog = 0;
 			if (TrickCore::Every(searchLog, 1000))
-				MESSAGE_INFO("[airstuck] engine search: %s (rising %d leg %d head %d, gap %.5f, prev %d), %.1f u/s in, %d cands %d kept %d tried, pick %d at %.1f u/s, verify budget left %d, work %d, %.2f ms",
-					asWhy ? asWhy : "type 5", s.Rising ? 1 : 0, s.Leg ? 1 : 0, s.Head ? 1 : 0, s.Gap, s.Prev ? 1 : 0, s.Speed0, s.Cands, s.Kept, s.Tried, s.Pick, s.PickSpeed, s.BudgetLeft,
-					r.Work, asMs);
-			if (s.OutOfTime && TrickCore::Every(timeLog, 1000))
-				MESSAGE_INFO("[airstuck] engine out of time: %.2f of %.1f ms (%s, %d cands %d tried)", asMs, capMs, asWhy ? asWhy : "type 5", s.Cands, s.Tried);
+				MESSAGE_INFO("[surf glue] engine search: %s (rising %d leg %d head %d, gap %.5f, prev %d), %.1f u/s in, %d cands %d kept %d tried, pick %d at %.1f u/s, verify budget left %d, work %d, %.2f ms",
+					glueWhy ? glueWhy : "type 5", s.Rising ? 1 : 0, s.Leg ? 1 : 0, s.Head ? 1 : 0, s.Gap, s.Prev ? 1 : 0, s.Speed0, s.Cands, s.Kept, s.Tried, s.Pick, s.PickSpeed, s.BudgetLeft,
+					r.Work, glueMs);
 		}
 		// type 5 ends the search (srch L947-949): no bounce, surf or assist this cmd
-		const bool hung = r.Type == Kind::AirStuck;
-		const int asWork = hung ? 0 : r.Work;
+		const bool hung = r.Type == Kind::SurfGlue;
+		const int glueWork = hung ? 0 : r.Work;
 		if (!hung)
 		{
-			AirStuckPrevOff();
+			SurfGluePrevOff();
 			r = Result{};
 			r.Duck = body.P.Ducked;
 		}
+		if (otherRide && !hung)
+			return RideEnd("another ride kept the cmd");
 		if (hung)
 			why = nullptr;
 		else if (body.P.Velocity.z > RISE_VZ)
@@ -860,7 +1263,7 @@ namespace MovementInternal
 			why = SurfPath(pCommand, w, body, eff, inDuck, r);
 		else
 			why = "falling, leg surf off";
-		r.Work += asWork;
+		r.Work += glueWork;
 		const double searchMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 		const double searchQueryMs = QueryMs, searchTrialMs = trialMs;
 		const int searchQueries = Queries, searchTrials = trials;
@@ -880,7 +1283,7 @@ namespace MovementInternal
 		}
 
 		double assistMs = 0.0;
-		if (!hung && !asLate && eff.AssistFov > 0.f && eff.MaxTicks > 0)
+		if (!hung && eff.AssistFov > 0.f && eff.MaxTicks > 0)
 		{
 			const Stopwatch assistClock;
 			Result steer;
@@ -889,6 +1292,12 @@ namespace MovementInternal
 			if (Assist(w, body, legOnly, r, CandRuns != runs0, steer))
 				r = steer;
 			assistMs = assistClock.Ms();
+		}
+		if (r.Type == Kind::None && keepable && !hung)
+		{
+			const char* after = why ? why : (r.Why && *r.Why ? r.Why : "nothing found");
+			if (SurfKeep(pCommand, pBase, body, inDuck, r, after))
+				why = nullptr;
 		}
 		const bool poseDuck = r.Duck;
 		r.Duck = r.Duck || inDuck;
@@ -903,15 +1312,15 @@ namespace MovementInternal
 		if (r.Type == Kind::None)
 		{
 			const char* reason = why ? why : (r.Why && *r.Why ? r.Why : "nothing found");
-			// the air stuck bind: its own reason (the surf path behind it found nothing either)
-			if (asWhy)
-				reason = asWhy;
+			// the surf glue bind: its own reason (the surf path behind it found nothing either)
+			if (glueWhy)
+				reason = glueWhy;
 			Miss(reason);
 			return RideEnd(reason);
 		}
 
 		// hung at a wall across the ledge: one move straight off the wall, then no ride until the player is clear (SurfLetGo)
-		if (r.Type == Kind::Surf && sw.Leg && !sw.AirStuck && r.LineValid && SurfPinned(command))
+		if (r.Type == Kind::Surf && sw.Leg && !sw.SurfGlue && r.LineValid && SurfPinned(command))
 		{
 			LegSurf::Plan off;
 			off.Yaw0 = off.Yaw1 = atan2f(r.Ny, r.Nx) * 57.29578f;
@@ -945,34 +1354,66 @@ namespace MovementInternal
 			return RideEnd("no command");
 		const CommandRecord record = Record;
 
-		LegSurf::Plan plan = r.P;
-		plan.Duck = r.Duck;
+		LegSurf::Plan plan;
 		After a;
 		bool exact = false;
 		const char* reject = nullptr;
-		if (!WritePlan(pCommand, plan, viewYaw, body.FwdNow, body.LeftNow))
-			reject = "kept check: plan not writable";
-		else if (!Trial(pCommand, a))
-			reject = "kept check: no trial";
-		else if (a.Ground)
-			reject = "kept check: plan lands (jumpbug / bhop get the cmd)"; // owning it skips jb + bhop in Movement::Run
-		else
-			reject = KeepRule(r, a, exact, poseDuck);
+		const auto check = [&]()
+			{
+				plan = r.P;
+				plan.Duck = r.Duck;
+				exact = false;
+				a = After{};
+				if (!WritePlan(pCommand, plan, viewYaw, body.FwdNow, body.LeftNow))
+					reject = "kept check: plan not writable";
+				else if (!Trial(pCommand, a))
+					reject = "kept check: no trial";
+				else if (a.Ground)
+					reject = "kept check: plan lands (jumpbug / bhop get the cmd)"; // owning it skips jb + bhop in Movement::Run
+				else
+					reject = KeepRule(r, a, exact, poseDuck);
+			};
+		check();
+		// held last cmd, and this plan is refused or falls a whole gravity tick: the keeper first, else the plan as it was
+		const bool falls = !reject && !(a.Velocity.z > -9.5f);
+		if ((reject || falls) && keepable && !hung && r.Why != KEEPER_WHY)
+		{
+			const Result planned = r;
+			const char* first = reject;
+			save.Restore(pCommand);
+			Record = record;
+			Result kept = r;
+			bool keeperTook = false;
+			if (SurfKeep(pCommand, pBase, body, inDuck, kept, first ? first : "the plan falls"))
+			{
+				r = kept;
+				check();
+				keeperTook = !reject;
+			}
+			// the keeper did not take the tick: the planned cmd goes back in (a refused one is refused again, the ride ends as before)
+			if (!keeperTook)
+			{
+				save.Restore(pCommand);
+				Record = record;
+				r = planned;
+				check();
+			}
+		}
 
 		if (hung)
 		{
-			asJump.Kept += !reject;
-			asJump.Refused += reject != nullptr;
+			glueJump.Kept += !reject;
+			glueJump.Refused += reject != nullptr;
 			if (reject)
-				asJump.Refusal = reject;
+				glueJump.Refusal = reject;
 		}
 		if (reject)
 		{
 			save.Restore(pCommand);
 			Record = record;
-			// top RejectReset: u16 0x1b8 = 0 (seed and the air stuck prev)
+			// top RejectReset: u16 0x1b8 = 0 (seed and the surf glue prev)
 			DropSeed();
-			AirStuckPrevOff();
+			SurfGluePrevOff();
 			AssistReject();
 			static ULONGLONG rejectLog = 0, hangRejectLog = 0;
 			if (TrickCore::Every(rejectLog, 250))
@@ -983,7 +1424,7 @@ namespace MovementInternal
 			}
 			if (hung && TrickCore::Every(hangRejectLog, 250))
 			{
-				MESSAGE_INFO("[airstuck] engine %s: live 2D %.3f predicted %.3f, live - predicted d %.4f %.4f %.4f, vz %.3f (predicted %.3f), z %.4f, gap %.5f", reject,
+				MESSAGE_INFO("[surf glue] engine %s: live 2D %.3f predicted %.3f, live - predicted d %.4f %.4f %.4f, vz %.3f (predicted %.3f), z %.4f, gap %.5f", reject,
 					hypotf(a.Velocity.x, a.Velocity.y), hypotf(r.Pred.Vx, r.Pred.Vy), a.Origin.x - r.Pred.Origin.x, a.Origin.y - r.Pred.Origin.y, a.Origin.z - r.Pred.Origin.z,
 					a.Velocity.z, r.Pred.Vz, body.P.Origin.z, r.Gap);
 			}
@@ -992,20 +1433,65 @@ namespace MovementInternal
 		}
 
 		owns = LegSurfActive = true;
+		glueBrakeCommand = hung && r.Why == GLUE_BRAKE_WHY ? command : 0;
+		// the game's own tick ended stopped on the glue's line: the next cmd starts with the keeper
+		if (hung && r.Parked && r.LineValid && hypotf(a.Velocity.x, a.Velocity.y) < 1.f && (a.Velocity.z == 0.f || a.Origin.z == body.P.Origin.z))
+		{
+			glueHold.Command = command;
+			glueHold.Nx = r.Nx;
+			glueHold.Ny = r.Ny;
+			glueHold.Gap = r.Gap;
+			glueHold.Head = r.Head;
+		}
+		// a glue bind cmd of a hang that held z on a line: the keeper tries it first next cmd (before the hang: the search brakes)
+		if (sw.SurfGlue && r.LineValid && a.Origin.z == body.P.Origin.z && (hang.On || (hung && r.Parked)))
+		{
+			if (glueHold.RingCommand + 1 != command)
+				glueHold.Count = glueHold.Next = glueHold.Replayed = 0;
+			glueHold.RingCommand = command;
+			const float end = hypotf(a.Velocity.x, a.Velocity.y);
+			int same = -1;
+			for (int j = 0; j < glueHold.Count && same < 0; ++j)
+				if (SamePlan(glueHold.Ring[j].P, plan))
+					same = j;
+			if (same >= 0)
+				glueHold.Ring[same].End = (std::max)(glueHold.Ring[same].End, end);
+			else
+			{
+				glueHold.Ring[glueHold.Next] = { plan, end, r.Nx, r.Ny, r.Gap, r.Head };
+				glueHold.Next = (glueHold.Next + 1) % 4;
+				glueHold.Count = (std::min)(glueHold.Count + 1, 4);
+			}
+		}
 		Last.Valid = true;
 		Last.Command = command;
 		// the pre-lip brake is no hit (indicators / detections read LegSurfHitType)
-		Last.Type = r.Type == Kind::AirStuck && !r.Parked ? Kind::None : r.Type;
+		Last.Type = r.Type == Kind::SurfGlue && !r.Parked ? Kind::None : r.Type;
 		// a hit = the game held z or reset vz this cmd; a commit / steer cmd just falls one gravity tick (-12.5), at the apex too
 		if (Last.Type == Kind::Surf && !(a.Origin.z == body.P.Origin.z || a.Velocity.z > body.P.Velocity.z - 9.5f))
 			Last.Type = Kind::None;
+		// the game held this cmd on a known wall: the next cmd may keep it with SurfKeep (the wall of the last hold when this plan has none)
+		if (!hung && Last.Type == Kind::Surf && a.Velocity.z > -9.5f && (r.LineValid || keepable))
+		{
+			if (!keepable)
+				surfHold.Kept = 0;
+			if (r.LineValid)
+			{
+				surfHold.Nx = r.Nx;
+				surfHold.Ny = r.Ny;
+				surfHold.Gap = r.Gap;
+				surfHold.Head = r.Head;
+			}
+			surfHold.Command = command;
+		}
+		LegSurfRideCommand = command;
 		Last.Head = r.Head;
 		Last.P = plan;
 		Last.Forward = body.FwdNow;
 		Last.Left = body.LeftNow;
 		KeepView(pBase, pCommand, viewYaw);
 		Last.Pred = r.Pred;
-		Last.Forced = r.Type == Kind::Surf && sw.AirStuck && !(r.Head ? sw.Head : sw.Leg);
+		Last.Forced = r.Type == Kind::Surf && sw.SurfGlue && !(r.Head ? sw.Head : sw.Leg);
 		RideAdd(r, body, a, exact, ms, why);
 		const bool hangStart = hung && !hang.On;
 		HangAdd(r, body, a, ms);

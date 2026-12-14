@@ -29,6 +29,7 @@ namespace HeadLips
 		Vector3D Normal;       // out of the wall, level
 		double Face = 0.0;     // Normal . the edge: where the hull's side meets it (a wall leaning back: only at the edge)
 		float Lean = 0.f;      // how far the face goes back a unit up (0: a wall)
+		bool Top = false;      // a top edge: the face below it, open above (crates, props, wall tops; Interium head lines)
 		float Length = 0.f;
 		int Pieces = 0;
 		std::vector<uint8_t> Standing;
@@ -64,8 +65,10 @@ namespace HeadLips
 	void See(const CGameTrace& hit, const Vector3D& start, const Vector3D& end, const Vector3D& origin);
 
 	// lower edges of faces leaning back this far (normal z; playerclip slope of de_nuke A over the pipes: 0.115) are lips too: the
-	// edge sticks out, the face above goes back
-	constexpr float MAX_LEAN = 0.35f;
+	// edge sticks out, the face above goes back. 0.65 = surf ramps too (de_nuke roller door clip 0.511), under walkable 0.7
+	constexpr float MAX_LEAN = 0.65f;
+	// hull faces stay at 0.35: each hull triangle is its own wall, 0.65 would add every pipe's 22.5 deg facet (scan cost, no lab)
+	constexpr float MAX_LEAN_HULL = 0.35f;
 
 	// the lips of the wall with this normal and face (normal . a point of it), the nearest to the top first
 	void Find(float normalX, float normalY, double face, const Vector3D& origin, float top, std::vector<Rail>& rails);

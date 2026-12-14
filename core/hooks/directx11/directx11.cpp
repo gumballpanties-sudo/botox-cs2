@@ -1,5 +1,6 @@
 #include "../hooks.h"
 #include "../../utils/perf.h"
+#include "../../features/screen/fx.h"
 
 HRESULT __stdcall PresentScene::hkPresentScene( IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags )
 {

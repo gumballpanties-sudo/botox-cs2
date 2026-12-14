@@ -107,12 +107,12 @@ enum e_log_types {
 enum e_detection_types {
 	detect_eb = 0,
 	detect_tb,
-	detect_as,
+	detect_sg,
 	detect_ps,
-	detect_es,
 	detect_hs,
 	detect_rb,
 	detect_bounce,
+	detect_cs,
 	detect_max
 };
 
@@ -125,7 +125,7 @@ enum e_keybind_indicators {
 	key_mj,
 	key_jb,
 	key_tb,
-	key_as,
+	key_sg,
 	key_wc,
 	key_st,
 	key_psa,
@@ -148,6 +148,7 @@ enum e_keybind_indicators {
 	key_bs,
 	key_hs,
 	key_bounce,
+	key_cs,
 	key_max
 };
 
@@ -160,7 +161,7 @@ enum e_keybind_labels {
 	label_mj,
 	label_jb,
 	label_tb,
-	label_air,
+	label_sg,
 	label_wc,
 	label_fr,
 	label_as,
@@ -185,6 +186,7 @@ enum e_keybind_labels {
 	label_bs,
 	label_hs,
 	label_bounce,
+	label_cs,
 	label_max
 };
 
@@ -192,13 +194,13 @@ enum e_keybind_labels {
 inline constexpr const char* k_keybind_labels[ label_max ][ 2 ] = {
 	{ "edgebug", "eb" },       { "pixelsurf", "ps" },         { "edgejump", "ej" },       { "longjump", "lj" },
 	{ "delayhop", "dh" },      { "minijump", "mj" },          { "jumpbug", "jb" },        { "texturebug", "tb" },
-	{ "airstuck", "air" },     { "wallclimb", "wc" },         { "fireman", "fr" },        { "autostrafe", "as" },
+	{ "surf glue", "sg" },     { "wallclimb", "wc" },         { "fireman", "fr" },        { "autostrafe", "as" },
 	{ "ps assist", "ast" },    { "bounce assist", "bast" },   { "ladder bug", "lb" },     { "ladder glide", "lg" },
 	{ "freelook climb", "lfc" }, { "fast ladder", "fl" },     { "one hop", "oh" },        { "auto crouch", "ac" },
 	{ "auto bounce", "ab" },   { "tung surf", "tung" },       { "edge skip", "es" },      { "half sideways", "hsw" },
 	{ "zeus bug", "zb" },      { "air freeze", "az" },        { "edge surf", "esurf" },   { "pj assist", "pjast" },
 	{ "edge catch", "ec" },    { "air align", "ag" },         { "backstab", "bs" },      { "headsurf", "hs" },
-	{ "bounce", "bc" },
+	{ "bounce", "bc" },        { "corner stuck", "cs" },
 };
 
 enum e_indicator_style {
@@ -730,9 +732,9 @@ namespace n_variables
 		ADD_VARIABLE( float, m_lighting_modulation_glow_brightness, 100.f );
 
 		ADD_VARIABLE( bool, m_custom_smoke, false );
-		ADD_VARIABLE( c_color, m_custom_smoke_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_custom_smoke_color, c_color( 120, 175, 255, 255 ) );
 		ADD_VARIABLE( bool, m_custom_molotov, false );
-		ADD_VARIABLE( c_color, m_custom_molotov_color, c_color( 255, 255, 255, 255 ) );
+		ADD_VARIABLE( c_color, m_custom_molotov_color, c_color( 70, 150, 255, 255 ) );
 		ADD_VARIABLE( bool, m_custom_blood, false );
 		ADD_VARIABLE( c_color, m_custom_blood_color, c_color( 255, 255, 255, 255 ) );
 		ADD_VARIABLE( bool, m_footstep_fx, false );
@@ -1109,10 +1111,8 @@ namespace n_variables
 		ADD_VARIABLE( std::string, m_mv_head_surf_sound_file, "" );
 		ADD_VARIABLE( float, m_mv_head_surf_sound_volume, 1.f );
 
-		ADD_VARIABLE( bool, m_mv_air_stuck, false );
-		ADD_VARIABLE( key_bind_t, m_mv_air_stuck_key, key_bind_t( 0, 1 ) );
-		ADD_VARIABLE( bool, m_mv_air_stuck_silent, true );
-		ADD_VARIABLE( float, m_mv_air_stuck_search_ms, 7.9f );
+		ADD_VARIABLE( bool, m_mv_surf_glue, false );
+		ADD_VARIABLE( key_bind_t, m_mv_surf_glue_key, key_bind_t( 0, 1 ) );
 
 		ADD_VARIABLE( bool, m_mv_fireman, false );
 		ADD_VARIABLE( key_bind_t, m_mv_fireman_key, key_bind_t( 0, 1 ) );
@@ -1919,6 +1919,10 @@ namespace n_variables
 #include "vars_vp_removals.inc"
 #include "vars_vp_hud.inc"
 #include "vars_vp_items.inc"
+#include "vars_vp_grenadefx.inc"
+#include "vars_vp_lights.inc"
+#include "vars_vp_sky.inc"
+#include "vars_vp_rain.inc"
 		ADD_VARIABLE( bool, m_mv_bhop_landing_duck, false );
 		ADD_VARIABLE( float, m_mv_texture_bug_assist_fov, 30.f ); /* appended 12-09: tb own assist, split off ps */
 		ADD_VARIABLE( int, m_mv_texture_bug_assist_ticks, 32 );
@@ -1933,6 +1937,13 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_auto_bounce_align, false );
 		ADD_VARIABLE( bool, m_mv_auto_bounce_visualize, false );
 		ADD_VARIABLE( c_color, m_mv_auto_bounce_visualize_color, c_color( 120, 200, 255, 255 ) );
+		/* appended 12-14: corner stuck ( hang on a wall's outer corner ) */
+		ADD_VARIABLE( bool, m_mv_corner_stuck, false );
+		ADD_VARIABLE( key_bind_t, m_mv_corner_stuck_key, key_bind_t( 0, 1 ) );
+		ADD_VARIABLE( float, m_mv_corner_stuck_search_ms, 6.f );
+		ADD_VARIABLE( bool, m_mv_corner_stuck_visualize, false );
+		ADD_VARIABLE( bool, m_mv_corner_stuck_steer, false );
+		ADD_VARIABLE( float, m_mv_corner_stuck_steer_range, 32.f );
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

@@ -162,7 +162,7 @@ namespace LegSurf
 			}
 
 			Engine(const World& w, const Sit& s, const Emit& e, Budget& b, bool nested)
-				: w(w), s(s), emit(e), b(b), nested(nested), start(s.Base ? *s.Base : *s.S), S(s.S->P)
+				: w(w), s(s), emit(e), b(b), nested(nested), start(*s.S), S(s.S->P)
 			{
 			}
 
@@ -231,7 +231,7 @@ namespace LegSurf
 
 			void Offer(const Plan& p, const TickRec& r)
 			{
-				if (!AsMode && r.Vx == 0.f && r.Vy == 0.f && r.Vz == 0.f)
+				if (!GlueMode && r.Vx == 0.f && r.Vy == 0.f && r.Vz == 0.f)
 					return;
 				high += r.Vz > RISE_VZ;
 				++emitted;
@@ -668,7 +668,7 @@ namespace LegSurf
 			void Scheduler()
 			{
 				// 924d9 Phase A: side 1 twins of the live plain records, inserted at the front (925e4) so they sample first
-				if (AsMode)
+				if (GlueMode)
 				{
 					std::vector<Rec> twins;
 					for (const Rec& r : recs)
@@ -983,7 +983,7 @@ namespace LegSurf
 					Offer(p, r);
 			}
 
-			// deviation, air stuck only: 1-2/64 keeper presses and short brakes no family reaches; first, so the sink stops on a hang
+			// deviation, surf glue only: 1-2/64 keeper presses and short brakes no family reaches; first, so the sink stops on a hang
 			void HangFamily()
 			{
 				b.Pool = 0;
@@ -1477,7 +1477,7 @@ namespace LegSurf
 						e.ThB = thB;
 						e.ArcLen = arcLen;
 					}
-					if (flag || (type == 2 && !AsMode))
+					if (flag || (type == 2 && !GlueMode))
 						headBest = (std::max)(headBest, sl.Score);
 					else
 					{
@@ -1642,7 +1642,7 @@ namespace LegSurf
 							if (b.Out())
 								break;
 							const HeadEntry& e = T.Ent[n][k];
-							if (e.Type == 2 && !AsMode)
+							if (e.Type == 2 && !GlueMode)
 								continue;
 							Rec r = HeadRec(n, e);
 							r.Side = e.Type == 2;
@@ -1688,7 +1688,7 @@ namespace LegSurf
 				}
 			}
 
-			// L4602-5473; B = the air stuck side 1 record right after its side 0 one (eb0d), no rank / late / type 2 skip
+			// L4602-5473; B = the surf glue side 1 record right after its side 0 one (eb0d), no rank / late / type 2 skip
 			void HeadArcRecords()
 			{
 				if (!head || head->ListN <= 0)
@@ -1701,7 +1701,7 @@ namespace LegSurf
 					{
 						const HeadEntry& e = T.Ent[n][k];
 						const bool a = !((rank == 0 && !e.Flag) || e.Type == 2);
-						const bool twin = AsMode && !nested && e.Type != 1;
+						const bool twin = GlueMode && !nested && e.Type != 1;
 						if (!a && !twin)
 							continue;
 						Rec r = HeadRec(n, e);
@@ -1921,8 +1921,8 @@ namespace LegSurf
 					Rising();
 				else
 				{
-					// in the verify (nested) only the cheap keeper of a hang, the rest as decoded
-					if (AsMode && s.LegFlag && (!nested || s.Speed2D < 1.f))
+					// deviation: the keeper of a hang (in the verify only from < 1 u/s); Interium's families cannot hold from rest
+					if (GlueMode && s.LegFlag && (!nested || s.Speed2D < 1.f))
 						HangFamily();
 					if (s.LegFlag && s.MeshPlane && !groundLeg && s.HasLeg)
 						CutSearch();
@@ -1949,7 +1949,7 @@ namespace LegSurf
 	}
 
 	int CandRuns = 0;
-	bool AsMode = false;
+	bool GlueMode = false;
 	std::vector<Cand>* RiseNearMisses = nullptr;
 
 	void Candidates(const World& w, const Sit& s, const Plan* prev, const Emit& emit, Budget& b, bool nested, double* prepass)

@@ -3,13 +3,14 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 namespace LegSurf
 {
 	SolveStats LastSolve;
 	SolveLine LastLine;
-	AirStuckStats LastAirStuck;
+	SurfGlueStats LastSurfGlue;
 
 	namespace
 	{
@@ -31,13 +32,13 @@ namespace LegSurf
 			Plan P;
 		} Seed;
 
-		// st+0x1b9: the seed came from an air stuck pick
-		bool AsPrev = false;
+		// st+0x1b9: the seed came from a surf glue pick
+		bool GluePrev = false;
 
-		struct AsOn
+		struct GlueOn
 		{
-			AsOn() { AsMode = true; }
-			~AsOn() { AsMode = false; }
+			GlueOn() { GlueMode = true; }
+			~GlueOn() { GlueMode = false; }
 		};
 
 		struct Kept
@@ -134,7 +135,7 @@ namespace LegSurf
 		// one game tick of the plan from the sit's start (the live body when S is the duck twin)
 		Body Run(const World& w, const Sit& s, Plan p, TickRec* rec = nullptr)
 		{
-			const Body& start = s.Base ? *s.Base : *s.S;
+			const Body& start = *s.S;
 			p.Duck = (start.Held & IN_DUCK) != 0 || s.S->P.Ducked;
 			Body end = start;
 			const TickRec r = SimPlan(w, start, p, &end);
@@ -269,18 +270,19 @@ namespace LegSurf
 			return DEAD;
 		}
 
-		// 823b0: a catch from this body this tick (acquire, leg gate, a nested search; callback b4b40)
-		bool TrySurf(const World& w, const Body& at, bool leg, bool head, int& work, int& budget, const Plan* prev = nullptr)
+		// 823b0: a catch from this body this tick (acquire, leg gate, a nested search; callback b4b40); why = where it died (diagnostic)
+		bool TrySurf(const World& w, const Body& at, bool leg, bool head, int& work, int& budget, const Plan* prev = nullptr, const char** why = nullptr)
 		{
+			const auto no = [&](const char* text) { if (why) *why = text; return false; };
 			if (budget <= 0)
-				return false;
+				return no("budget");
 			Sit st = MakeSit(&at, nullptr);
 			work += 2;
 			budget -= ACQUIRE_COST;
 			if (!Acquire(w, st))
-				return false;
+				return no(at.P.OnGround ? "acquire, lands" : at.P.Velocity.z > RISE_VZ ? "acquire, rises" : "acquire");
 			if (!Flags(st, leg, head))
-				return false;
+				return no(!st.HasLeg && !st.HasHead ? "gate, no line" : st.MeshPlane ? "gate, gap" : "gate, no mesh");
 			Budget nb;
 			nb.Limit[0] = nb.Limit[1] = (std::min)(budget, NESTED_CAP);
 			bool found = false;
@@ -290,7 +292,7 @@ namespace LegSurf
 					return found;
 				}, nb, true);
 			budget -= nb.Used[0] + nb.Used[1];
-			return found;
+			return found || no("no catch");
 		}
 
 		// 482060: ticks of commit hold until a catch is there (9 = never within 8)
@@ -381,7 +383,7 @@ namespace LegSurf
 					++Work;
 					const Body start = Run(W, Ctx, p);
 					s.Value = Future(W, start, &p, isHead, Lk, Work, LookBudget, s.Indirect, s.Inconclusive, [&](double ub) { return CanBeat(s, ub); });
-					B.Stop = B.Stop || (Evals >= 4 && LookBudget < 1);
+					B.Stop = B.Stop || (Evals >= 4 && LookBudget < 1) || PastSearchTime();
 					if (static_cast<int>(Memos.size()) < MEMO_SLOTS)
 					{
 						Memo m;
@@ -471,7 +473,7 @@ namespace LegSurf
 						c.Head = e.Head;
 						Take(c, e.S);
 					}
-					if (Perfect() || LookBudget < 1)
+					if (Perfect() || LookBudget < 1 || PastSearchTime())
 						break;
 				}
 			}
@@ -659,10 +661,13 @@ namespace LegSurf
 		return TrySurf(w, end, sw.Leg, sw.Head, work, budget);
 	}
 
-	bool AirStuck(const World& w, const Body& prim, const Body* sec, Result& out, double untilMs)
+	// search 0x1807c425730 Air Stuck block (dump 28392 = J1 1:1): acquire, gate, candidates in GlueMode into the 4 slowest, the
+	// first whose next tick still catches wins. Unit budgets only (2000 search, 2000 verify), no clock. Deviations (live 12-14:
+	// 1:1 hung 1 tick, then slid): preBrake on a failed gate, HangFamily keeper in candidates.cpp
+	bool SurfGlue(const World& w, const Body& prim, const Body* sec, Result& out)
 	{
-		AirStuckStats& st = LastAirStuck;
-		st = AirStuckStats{};
+		SurfGlueStats& st = LastSurfGlue;
+		st = SurfGlueStats{};
 		const Body& live = sec ? *sec : prim;
 		const float s0 = hypotf(live.P.Velocity.x, live.P.Velocity.y);
 		const float z0 = prim.P.Origin.z;
@@ -672,21 +677,11 @@ namespace LegSurf
 				out.Why = st.Why = why;
 				return false;
 			};
-		// deviation: a clock cap on top of the unit budgets; the search gets 85 % of it so the verify is not starved (lab: 60 % lost hangs)
-		const double now = AirModel::Clock();
-		const double searchUntil = untilMs > 0.0 ? now + 0.85 * (untilMs - now) : 0.0;
-		const auto lateBy = [&](double until)
-			{
-				const bool l = until > 0.0 && AirModel::Clock() >= until;
-				st.OutOfTime = st.OutOfTime || l;
-				return l;
-			};
-		const auto late = [&]() { return lateBy(searchUntil); };
 
 		Sit p = MakeSit(&prim, sec);
 		++out.Work;
 		if (!Acquire(w, p))
-			return fail("as: no wall");
+			return fail("sg: no wall");
 
 		// deviation: the lip tick's stop dead sees half the accel, so a hang there brakes < ~23 u/s only (live arrivals 30-70).
 		// Falling beside a wall whose top is under the feet: brake flat speed to 0 now, the player's own push keeps it flush, HangFamily
@@ -696,13 +691,13 @@ namespace LegSurf
 				if (p.Rising)
 					return fail(why);
 				if (!p.Hit || !(p.Gap < MESH_GATE))
-					return fail("as: gap / no line, brake: not flush");
+					return fail("sg: gap / no line, brake: not flush");
 				if (p.Speed2D < 1.f)
-					return fail("as: gap / no line, brake: already slow");
+					return fail("sg: gap / no line, brake: already slow");
 				constexpr float LIP_RANGE = 64.f;
 				const float feet = live.P.Origin.z, h = live.P.Ducked ? 54.f : 72.f;
 				CGameTrace tr{};
-				const char* lipWhy = "as: gap / no line, brake: wall above the feet";
+				const char* lipWhy = "sg: gap / no line, brake: wall above the feet";
 				// wall above the lip set back under 1/32 (live 12-09 flush at the apex): the 1/32 shift starts solid, retry at 1/256
 				for (const float k : { p.Gap + 0.03125f, p.Gap + 0.00390625f })
 				{
@@ -710,12 +705,12 @@ namespace LegSurf
 					tr = CGameTrace{};
 					if (!TraceHull(w, from, Vector3D(from.x, from.y, feet - LIP_RANGE), Vector3D(-16.f, -16.f, 0.f), Vector3D(16.f, 16.f, h), tr))
 					{
-						lipWhy = "as: gap / no line, brake: trace refused";
+						lipWhy = "sg: gap / no line, brake: trace refused";
 						break;
 					}
 					if (TrickCore::StartSolid(tr))
 						continue;
-					lipWhy = !(tr.Fraction < 1.f) ? "as: gap / no line, brake: no top within 64" : tr.Normal.z < 0.7f ? "as: gap / no line, brake: top too steep" : nullptr;
+					lipWhy = !(tr.Fraction < 1.f) ? "sg: gap / no line, brake: no top within 64" : tr.Normal.z < 0.7f ? "sg: gap / no line, brake: top too steep" : nullptr;
 					break;
 				}
 				if (lipWhy)
@@ -766,11 +761,11 @@ namespace LegSurf
 							tryPlan(q);
 						}
 				if (bestErr == FLT_MAX)
-					return fail("as: gap / no line, brake: no plan stays in the air");
+					return fail("sg: gap / no line, brake: no plan stays in the air");
 
 				const int work = out.Work;
 				out = Result{};
-				out.Type = Kind::AirStuck;
+				out.Type = Kind::SurfGlue;
 				out.P = best;
 				out.Pred = bestRec;
 				out.Duck = prim.P.Ducked;
@@ -780,13 +775,13 @@ namespace LegSurf
 				out.Gap = p.Gap;
 				out.Parked = false;
 				out.Work = work;
-				out.Why = st.Why = "as: brake to the lip";
+				out.Why = st.Why = "sg: brake to the lip";
 				st.HasLeg = true;
 				st.FeetZ = feet;
 				st.LegZ = lipZ;
 				st.Gap = p.Gap;
 				Seed.Valid = false;
-				AsPrev = false;
+				GluePrev = false;
 				return true;
 			};
 		bool go;
@@ -808,24 +803,26 @@ namespace LegSurf
 		st.LegZ = p.LegZ;
 		st.HeadZ = p.HeadZ;
 		if (!go)
-			return preBrake("as: gap / no line");
+			return preBrake("sg: gap / no line");
 
-		const Plan* prev = AsPrev && Seed.Valid && Seed.Tick + 1 == p.Tick ? &Seed.P : nullptr;
+		const Plan* prev = GluePrev && Seed.Valid && Seed.Tick + 1 == p.Tick ? &Seed.P : nullptr;
 		st.Prev = prev != nullptr;
 		Kept kept[4];
 		int n = 0, pick = -1, budget = SEARCH_BUDGET;
+		const char* verifyWhy = nullptr;
+		int dropRise = 0, dropSlow = 0;
 		{
-			AsOn on;
+			GlueOn on;
 			Budget b;
 			// sink b62d0: the 4 slowest by whole u/s, higher end z first on a tie; stop on a hang or a full brake
 			Candidates(w, p, prev, [&](const Cand& c) -> bool
 				{
 					++st.Cands;
-					if (c.R.Vz > RISE_VZ)
-						return late();
 					const float s = hypotf(c.R.Vx, c.R.Vy);
+					if (c.R.Vz > RISE_VZ)
+						return ++dropRise, false;
 					if (s > s0 - 3.f && !(p.VMax > s0))
-						return late();
+						return ++dropSlow, false;
 					int pos = n;
 					while (pos > 0)
 					{
@@ -846,34 +843,62 @@ namespace LegSurf
 						return true;
 					if (s <= fmaf(p.AccelTick, -0.9f, s0))
 						return true;
-					if (s <= s0 && p.VMax > s0 && c.R.Origin.z >= z0)
-						return true;
-					return late();
+					return s <= s0 && p.VMax > s0 && c.R.Origin.z >= z0;
 				}, b, false);
 			out.Work += b.Used[0] + b.Used[1];
+			static ULONGLONG candLog = 0;
+			if (n == 0 && s0 > 30.f && TrickCore::Every(candLog, 250))
+			{
+				MESSAGE_INFO("[surf glue] cand diag: s0 %.1f vz %.2f gap %.5f leg %d/%d head %d/%d mesh %d along %.1f into %.2f | %d cands (%d rising, %d not braking 3), work %d/%d",
+					s0, prim.P.Velocity.z, p.Gap, p.HasLeg ? 1 : 0, p.LegFlag ? 1 : 0, p.HasHead ? 1 : 0, p.HeadFlag ? 1 : 0, p.MeshPlane ? 1 : 0, p.VAlong, p.VInto,
+					st.Cands, dropRise, dropSlow, b.Used[0], b.Used[1]);
+			}
 
 			// srch L791-826: the first whose next tick still catches (own plan as prev), shared budget
 			for (int i = 0; i < n && pick < 0 && budget > 0; ++i)
 			{
-				if (i > 0 && lateBy(untilMs))
-					break;
 				const Body end = Run(w, p, kept[i].C.P);
 				++out.Work;
 				++st.Tried;
-				if (TrySurf(w, end, true, true, out.Work, budget, &kept[i].C.P))
+				const char* why = nullptr;
+				if (TrySurf(w, end, true, true, out.Work, budget, &kept[i].C.P, &why))
 					pick = i;
+				else if (i == 0)
+				{
+					verifyWhy = why;
+					static ULONGLONG diagLog = 0;
+					if (TrickCore::Every(diagLog, 250))
+					{
+						Sit d = MakeSit(&end, nullptr);
+						const bool acq = Acquire(w, d);
+						MESSAGE_INFO("[surf glue] verify died (%s): start z %.4f 2D %.2f vz %.2f gap %.5f leg line %.4f (%d) | slowest %.2f u/s plan t%d n%d yaw %.1f/%.1f -> end z %.4f vz %.2f gap %.5f, coast dz %.4f, leg %d (%.4f) head %d mesh %d acq %d",
+							why ? why : "?", prim.P.Origin.z, s0, prim.P.Velocity.z, p.Gap, p.LegZ, p.HasLeg ? 1 : 0, kept[i].Key, kept[i].C.P.Type, kept[i].C.P.N, kept[i].C.P.Yaw0,
+							kept[i].C.P.Yaw1, end.P.Origin.z, end.P.Velocity.z, d.Gap, d.Dz, d.HasLeg ? 1 : 0, d.LegZ, d.HasHead ? 1 : 0, d.MeshPlane ? 1 : 0, acq ? 1 : 0);
+					}
+				}
 			}
 		}
 		st.Kept = n;
 		st.Pick = pick;
 		st.BudgetLeft = budget;
 		if (pick < 0)
-			return fail(n ? "as: none verified" : "as: no candidate");
+		{
+			// the slowest kept candidate's next tick: where the catch check died (diagnostic only)
+			static constexpr const char* NONE[][2] = { { "budget", "sg: none verified, next tick: budget" }, { "acquire", "sg: none verified, next tick: no wall" },
+				{ "acquire, lands", "sg: none verified, next tick: lands" }, { "acquire, rises", "sg: none verified, next tick: rises" },
+				{ "gate, no line", "sg: none verified, next tick: no line" }, { "gate, gap", "sg: none verified, next tick: off the line gap" },
+				{ "gate, no mesh", "sg: none verified, next tick: no mesh" }, { "no catch", "sg: none verified, next tick: no catch" } };
+			const char* text = "sg: none verified";
+			for (const auto& e : NONE)
+				if (verifyWhy && std::strcmp(verifyWhy, e[0]) == 0)
+					text = e[1];
+			return fail(n ? text : "sg: no candidate");
+		}
 
 		const Cand& c = kept[pick].C;
 		const int work = out.Work;
 		out = Result{};
-		out.Type = Kind::AirStuck;
+		out.Type = Kind::SurfGlue;
 		out.P = c.P;
 		out.Pred = c.R;
 		out.Head = HeadOrLeg(p, c.R);
@@ -884,24 +909,38 @@ namespace LegSurf
 		out.Gap = p.Gap;
 		out.Parked = true;
 		out.Work = work;
-		out.Why = st.Why = "air stuck";
+		out.Why = st.Why = "surf glue";
 		st.PickSpeed = kept[pick].Key;
 
 		Seed.Valid = true;
 		Seed.Tick = p.Tick;
 		Seed.P = Header(c.P);
-		AsPrev = true;
+		GluePrev = true;
 		return true;
 	}
 
-	void AirStuckPrevOff()
+	void SurfGluePrevOff()
 	{
-		AsPrev = false;
+		GluePrev = false;
 	}
 
 	void DropSeed()
 	{
 		Seed.Valid = false;
-		AsPrev = false;
+		GluePrev = false;
+	}
+
+	NestedSearch::NestedSearch() : Valid(Seed.Valid), Prev(GluePrev), Tick(Seed.Tick), P(Seed.P)
+	{
+		Seed.Valid = false;
+		GluePrev = false;
+	}
+
+	NestedSearch::~NestedSearch()
+	{
+		Seed.Valid = Valid;
+		Seed.Tick = Tick;
+		Seed.P = P;
+		GluePrev = Prev;
 	}
 }

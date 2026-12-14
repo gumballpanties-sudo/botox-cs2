@@ -4,6 +4,9 @@
 #include "websurf_math.h"
 
 void menu_vp_weather_precip( );
+void menu_vp_grenadefx( );
+void menu_vp_rain_lightning( );
+void menu_vp_rain_droplets( );
 void menu_vp_removals( );
 void menu_vp_removals_viewmodel( );
 void menu_vp_removals_viewmodel_popup( );
@@ -13,8 +16,11 @@ void menu_vp_hud_misc( );
 void menu_vp_mapgeo( );
 void menu_vp_world_modulation( );
 void menu_vp_world_light( );
+void menu_vp_lights_dlight( );
 void menu_vp_world_fog( );
 void menu_vp_world_removals( );
+void menu_vp_sky_live( );
+void menu_vp_sky_chams( );
 void menu_vp_surface( );
 void menu_vp_impacts( );
 
@@ -69,6 +75,7 @@ void n_menu::impl_t::tab_visuals( )
 			}
 
 			menu_vp_world_light( );
+			menu_vp_lights_dlight( );
 
 			ImGui::Checkbox( "fullbright", &GET_VARIABLE( g_variables.m_fullbright, bool ) );
 
@@ -103,6 +110,9 @@ void n_menu::impl_t::tab_visuals( )
 					ImGui::EndCombo( );
 				}
 			}
+
+			menu_vp_sky_live( );
+			menu_vp_sky_chams( );
 
 			ImGui::Checkbox( "sun angle", &GET_VARIABLE( g_variables.m_sun_angle, bool ) );
 			if ( GET_VARIABLE( g_variables.m_sun_angle, bool ) ) {
@@ -206,6 +216,8 @@ void n_menu::impl_t::tab_visuals( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
+			menu_vp_rain_lightning( );
+			menu_vp_rain_droplets( );
 		}
 		menu_group_end( );
 
@@ -568,12 +580,7 @@ void n_menu::impl_t::tab_visuals( )
 				ImGui::SliderFloat( "strength##ragdoll gravity", &GET_VARIABLE( g_variables.m_ragdoll_gravity_strength, float ), 0.1f, 5.f, "%.1fx",
 				                    ImGuiSliderFlags_AlwaysClamp );
 
-			ImGui::Checkbox( "custom smoke color", &GET_VARIABLE( g_variables.m_custom_smoke, bool ) );
-			if ( GET_VARIABLE( g_variables.m_custom_smoke, bool ) ) {
-				ImGui::SameLine( );
-				ImGui::ColorEdit4( "##custom smoke color picker", &GET_VARIABLE( g_variables.m_custom_smoke_color, c_color ),
-				                   color_picker_alpha_flags );
-			}
+			menu_vp_grenadefx( );
 
 			menu_vp_hud_hat( );
 		}

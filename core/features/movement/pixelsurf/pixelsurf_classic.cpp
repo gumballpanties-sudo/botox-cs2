@@ -28,6 +28,8 @@ namespace
 	constexpr int OWN_TRACES = 160;             // of a command, the far ring of directions has 112 more
 	constexpr int FAR_TRACES = 112;
 	constexpr int TRACE_BUDGET = 900 - 24;      // traces a command (the last 24 are not for the assists)
+	// per ride cmd diag (12-10..12-14 hull hunt: server end, tick compare + ps-context trials, steered / native / yaw lines): ~7 trials a cmd
+	constexpr bool RIDE_DIAG = false;
 
 	// what a way along the wall came to
 	enum Kind : uint8_t
@@ -591,13 +593,16 @@ namespace
 	constexpr float KICK_OUT = 0.045f;
 	constexpr float KICK_DROP = 0.05f;
 	constexpr float KICK_VZ = -7.f;
-	bool Kicked(const Search& search, const Vector3D& after, const Vector3D& velocity, bool landed)
+	// picks, drop only: live 12-14 vz -7.00 + 0.11 down died; +0.047 out at -6.8..-7.0 is the hull sawtooth (12 of 16 survived)
+	constexpr float KICK_VZ_PICK = -6.75f;
+	bool Kicked(const Search& search, const Vector3D& after, const Vector3D& velocity, bool landed, float dropVz = KICK_VZ)
 	{
+		const float vz = SlopeVz(search.GradX, search.GradY, velocity);
 		// level tops only (lab: ramp 84 -> 83 with ramps in)
-		if (landed || search.GradX != 0.f || search.GradY != 0.f || SlopeVz(search.GradX, search.GradY, velocity) >= KICK_VZ)
+		if (landed || search.GradX != 0.f || search.GradY != 0.f || vz >= dropVz)
 			return false;
 		const float before = search.GapOf(search.Origin, search.NormalX, search.NormalY, search.Point);
-		return search.GapOf(after, search.NormalX, search.NormalY, search.Point) - before > KICK_OUT ||
+		return (vz < KICK_VZ && search.GapOf(after, search.NormalX, search.NormalY, search.Point) - before > KICK_OUT) ||
 			(search.Velocity.z > KICK_VZ && after.z < search.Origin.z - KICK_DROP);
 	}
 
@@ -1478,7 +1483,7 @@ namespace
 				};
 			same = onEdge(expected.Velocity) && onEdge(after.Velocity) && std::fabs(across) < 0.004f && std::fabs(after.Origin.z - expected.Origin.z) < 0.02f;
 		}
-		if (same && Kicked(search, after.Origin, after.Velocity, after.Landed))
+		if (same && Kicked(search, after.Origin, after.Velocity, after.Landed, KICK_VZ_PICK))
 		{
 			same = false;
 			if (Every(KickLog, 250))
@@ -1519,10 +1524,69 @@ namespace
 			return false;
 		const float vz = SlopeVz(search.GradX, search.GradY, after.Velocity);
 		const float height = after.Origin.z - TopAt(edge, after.Origin);
-		if (!(vz > ON_EDGE_SPEED && vz <= 2.f && height > -0.2f && height < 0.2f) || Kicked(search, after.Origin, after.Velocity, after.Landed))
+		if (!(vz > ON_EDGE_SPEED && vz <= 2.f && height > -0.2f && height < 0.2f) || Kicked(search, after.Origin, after.Velocity, after.Landed, KICK_VZ_PICK))
 			return false;
 		room = GapTo(search, edge, after.Origin);
 		return true;
+	}
+
+	// live 12-14 15:28 nuke kerbs: standing jumps cross 0.08..0.25 over a hull's top at vz -276, the box meets it ~2% into the tick and
+	// no aim of that cmd gets across in time (all 16 off). So the approach sets the crossing's start: two ticks on the game's movement,
+	// `first`, then the crossing at `aim` (a crossing cmd aim, KeyFor as nativeCatch). Lab: no speed across = lands at gap <= 0, off
+	// over it, never perched; the perch needs the box moving in as it meets the edge. 'L' landed, 'C' on the edge and <= CATCH_AWAY
+	// off the wall, 'O' off, '?' no read. Game path refuses a cmd twice: run-cmd path, as RunTrial
+	constexpr float CATCH_AWAY = 5.f;
+	constexpr float CROSS_AIM = -0.5f;   // the approach's two-tick trials: the crossing's push in, one of nativeCatch's aims
+	constexpr float PUSH_IN = 23.5f;     // u/s across that push gives (lab), for the first aim
+	constexpr float EDGE_TOL = 0.0001f;  // band edges found to this
+	char NativeCross(Search& search, const Rim& edge, const MovePlan& first, float aim, float& crossGap, float& crossOver, TrialResult* last = nullptr)
+	{
+		TrialResult mid, end;
+		search.Save.Restore(search.Command);
+		ApplyMove(search.Command, State.StartForward, State.StartLeft, State.ViewYaw, first, 0.f, true);
+		DropEmptySteps(search.Command);
+		SyncButtons(search.Command);
+		RunCommandTrial::Run(search.Controller, search.Pawn, search.Command, search.Before, 2, [&](int tick) -> bool
+			{
+				++search.SimTicks;
+				if (tick > 1)
+				{
+					end.Ok = ReadAfter(search.Pawn, search.Services, end);
+					return true;
+				}
+				mid.Ok = ReadAfter(search.Pawn, search.Services, mid);
+				if (!mid.Ok || mid.Landed)
+					return true;
+				AirModel::Player player;
+				player.Origin = mid.Origin;
+				player.Velocity = mid.Velocity;
+				float x, y;
+				const MovePlan cross = KeyFor(search, edge, player, mid.Velocity.x * search.NormalX + mid.Velocity.y * search.NormalY - SpeedTo(GapTo(search, edge, mid.Origin) - aim), x, y);
+				static const uint32_t forward = Field("CPlayer_MovementServices", "m_flCmdForwardMove");
+				static const uint32_t left = Field("CPlayer_MovementServices", "m_flCmdLeftMove");
+				ApplyMove(search.Command, Read<float>(search.Services, forward, 0.f), Read<float>(search.Services, left, 0.f), State.ViewYaw, cross, 0.f, true);
+				DropEmptySteps(search.Command);
+				SyncButtons(search.Command);
+				return false;
+			}, false);
+		search.Save.Restore(search.Command);
+		if (last)
+			*last = end;
+		crossGap = mid.Ok ? GapTo(search, edge, mid.Origin) : NAN;
+		crossOver = mid.Ok ? mid.Origin.z - TopAt(edge, mid.Origin) : NAN;
+		if (!mid.Ok)
+			return '?';
+		if (mid.Landed)
+			return 'L';
+		if (!end.Ok)
+			return '?';
+		if (end.Landed)
+			return 'L';
+		const float vz = SlopeVz(search.GradX, search.GradY, end.Velocity);
+		const float height = end.Origin.z - TopAt(edge, end.Origin);
+		const float away = end.Velocity.x * search.NormalX + end.Velocity.y * search.NormalY;
+		const bool kicked = vz < KICK_VZ && GapTo(search, edge, end.Origin) - crossGap > KICK_OUT;
+		return vz > ON_EDGE_SPEED && vz <= 2.f && height > -0.2f && height < 0.2f && away <= CATCH_AWAY && !kicked ? 'C' : 'O';
 	}
 
 	// a joint of a wall flush over the ledge just ahead: a vertical edge of a face in the ledge side's plane, over the top, from 4 u behind the
@@ -2095,6 +2159,18 @@ namespace
 			return no("held over a higher top");
 		}
 
+		// hulls / props (no readable mesh under the top 1 u inside the face): on mesh the game trials only cost the wall search its budget (lab 12-13)
+		const auto onHull = [&](const Vector3D& origin) -> bool
+			{
+				const float in = origin.x * search.NormalX + origin.y * search.NormalY - edge.Face + 1.f;
+				const float topZ = TopAt(edge, origin);
+				CGameTrace hull{};
+				--TracesLeft;
+				TraceHull("pixelsurf cross top", Vector3D(origin.x - search.NormalX * in, origin.y - search.NormalY * in, topZ + 4.f),
+					Vector3D(origin.x - search.NormalX * in, origin.y - search.NormalY * in, topZ - 4.f), Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), hull);
+				return ValidHit(hull) && !PhysicsMesh::MeshOf(hull);
+			};
+
 		// down to the command that crosses its height
 		AirModel::Player player = start;
 		MovePlan first;
@@ -2122,18 +2198,10 @@ namespace
 				// hull kerbs (nuke 12-13): model draws blind there, standing jumps crossing 0.03..0.17 over the top all fell. Kept for PixelSurfClassic
 				const auto nativeCatch = [&](const char* why) -> bool
 					{
-						// hulls / props only (no readable mesh under the top): on mesh the trials only cost the wall search its budget (lab 12-13)
-						const float in = player.Origin.x * search.NormalX + player.Origin.y * search.NormalY - edge.Face + 1.f;
-						const float topZ = TopAt(edge, player.Origin);
-						CGameTrace hull{};
-						--TracesLeft;
-						TraceHull("pixelsurf cross top", Vector3D(player.Origin.x - search.NormalX * in, player.Origin.y - search.NormalY * in, topZ + 4.f),
-							Vector3D(player.Origin.x - search.NormalX * in, player.Origin.y - search.NormalY * in, topZ - 4.f), Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), hull);
-						if (!ValidHit(hull) || PhysicsMesh::MeshOf(hull))
+						if (!onHull(player.Origin))
 							return no(why);
 
 						// live 12-14: rounded hull edge, perch = thin band between "off" and "landed" aims; a perch-height kick (vz -6.3, 85 u/s out) is no catch
-						constexpr float CATCH_AWAY = 5.f;
 						const float away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
 						MovePlan best;
 						TrialResult bestEnd{};
@@ -2279,7 +2347,8 @@ namespace
 						};
 					AirModel::Player after;
 					float chosen = aims[count - 1];
-					bool picked = false, crossingNext = false, caught = false;
+					bool picked = false, crossingNext = false, caught = false, hull = false;
+					float guess = 0.f;
 					for (int k = 0; k < count && !caught; ++k)
 					{
 						aimAt(aims[k], after);
@@ -2290,7 +2359,12 @@ namespace
 							picked = true;
 							chosen = aims[k];
 							crossingNext = crossesNext(after);
-							if (!crossingNext)
+							// lab 12-14: the perch band sits where the crossing's push in meets the face as the box reaches the top (0.08 over:
+							// 0.0068, 0.25: 0.0203). Under the start this aim leaves the crossing's own trials cannot get there (lab: none caught
+							// 0.03..0.23 over, all from 0.27), so the approach puts it there. Elsewhere the model look as before
+							guess = (after.Origin.z - TopAt(edge, after.Origin)) * PUSH_IN / (std::max)(half - EdgeVz(edge, after), 1.f);
+							hull = crossingNext && guess < chosen && onHull(player.Origin);
+							if (!crossingNext || hull)
 								break;
 						}
 						if (crossCatches(after))
@@ -2303,7 +2377,7 @@ namespace
 					}
 
 					// none of those: the band the crossing can hold in, drawn
-					for (int k = 0; crossingNext && !caught && k < 48 && ElapsedMs(search) < lookUntil; ++k)
+					for (int k = 0; crossingNext && !hull && !caught && k < 48 && ElapsedMs(search) < lookUntil; ++k)
 					{
 						const float aim = 0.0015f + 0.0295f * std::fmod(0.5f + static_cast<float>(k) * 0.6180340f, 1.f);
 						aimAt(aim, after);
@@ -2312,6 +2386,69 @@ namespace
 							chosen = aim;
 							caught = true;
 						}
+					}
+
+					// hull kerbs: the model draws blind there (12-13). The game's two ticks, the crossing pushed in at CROSS_AIM: near starts
+					// land, far ones go off, the perch is a thin band between (lab 0.0007 wide). Its middle: lab catches near either edge
+					// died 1..3 cmds on, inside ones rode 44..48
+					if (hull)
+					{
+						float landAim = -FLT_MAX, outAim = FLT_MAX, inLo = FLT_MAX, inHi = -FLT_MAX, crossOver = NAN;
+						char ends[300];
+						int endsLen = 0, tried = 0;
+						ends[0] = 0;
+						const auto room = [&]() { return ElapsedMs(search) <= HOLD_BUDGET_MS - NATIVE_ROOM_MS; };
+						const auto tryAim = [&](float aim)
+							{
+								float ax, ay, crossGap;
+								const char what = NativeCross(search, edge, KeyFor(search, edge, player, away - SpeedTo(gap - aim, brake), ax, ay), CROSS_AIM, crossGap, crossOver);
+								++tried;
+								if (what == 'L')
+									landAim = (std::max)(landAim, aim);
+								else if (what == 'O')
+									outAim = (std::min)(outAim, aim);
+								else if (what == 'C')
+								{
+									inLo = (std::min)(inLo, aim);
+									inHi = (std::max)(inHi, aim);
+								}
+								if (endsLen < static_cast<int>(sizeof(ends)) - 24)
+									endsLen += std::snprintf(ends + endsLen, sizeof(ends) - endsLen, " %+.5f>%.4f%c", aim, crossGap, what);
+							};
+						const auto found = [&]() { return inLo <= inHi; };
+						const auto bracket = [&]() { return landAim > -FLT_MAX && outAim < FLT_MAX && landAim < outAim; };
+						for (float part : { 1.f, 0.96f, 1.04f, 0.85f, 1.2f })
+						{
+							if (found() || bracket() || !room())
+								break;
+							tryAim(guess * part);
+						}
+						for (int k = 0; k < 10 && !found() && bracket() && outAim - landAim > EDGE_TOL && room(); ++k)
+							tryAim((landAim + outAim) * 0.5f);
+						// its edges: halve the wider unknown side, step out of a side not seen yet
+						const float probe = (std::max)(guess * 0.04f, 0.0004f);
+						for (int k = 0; k < 8 && found() && room(); ++k)
+						{
+							// not one band (an L over a C, an O under one): keep what is known
+							if ((landAim > -FLT_MAX && landAim > inLo) || (outAim < FLT_MAX && outAim < inHi))
+								break;
+							const bool lowSeen = landAim > -FLT_MAX && landAim < inLo, highSeen = outAim < FLT_MAX && outAim > inHi;
+							const float low = lowSeen ? inLo - landAim : FLT_MAX, high = highSeen ? outAim - inHi : FLT_MAX;
+							if ((std::max)(low, high) <= EDGE_TOL)
+								break;
+							if (low >= high)
+								tryAim(lowSeen ? (landAim + inLo) * 0.5f : inLo - probe);
+							else
+								tryAim(highSeen ? (inHi + outAim) * 0.5f : inHi + probe);
+						}
+						caught = found();
+						if (caught)
+							chosen = (inLo + inHi) * 0.5f;
+						static ULONGLONG hullLog = 0;
+						if (Every(hullLog, 50))
+							MESSAGE_INFO("[ps] approach on a hull: %s of %d two-tick game trials (%.2f over the top at the crossing, vz %.0f, gap %.4f, first aim %.5f), band %.5f..%.5f, land/out %.5f %.5f | aims (aim>crossing gap, C caught, O off, L landed):%s",
+								caught ? "caught" : "caught by none", tried, crossOver, player.Velocity.z, gap, guess, caught ? inLo : 0.f, caught ? inHi : 0.f,
+								landAim > -FLT_MAX ? landAim : 0.f, outAim < FLT_MAX ? outAim : 0.f, ends);
 					}
 					plan = KeyFor(search, edge, player, away - SpeedTo(gap - chosen, brake), x, y);
 					first = plan;
@@ -2455,6 +2592,7 @@ namespace MovementInternal
 	bool ClassicBindHeld();
 	extern uint32_t TextureBugEngineCommand; // texturebug_entry.cpp: last cmd the tb slot's engine owned
 	uint32_t ClassicHeldCommand = 0; // indicators: last cmd this ride sat on the edge
+	uint32_t ClassicUnderCommand = 0; // pixelsurf.cpp: last cmd with no ride and the ledge over the falling feet ("under it")
 	bool SurfLetGo(uint32_t command, const PreState& pre); // pixelsurf.cpp
 	bool SurfPinned(uint32_t command);
 
@@ -2611,6 +2749,7 @@ namespace MovementInternal
 
 		// diag 12-10 (hull props: client trials say every cmd falls, the client is corrected while surfing them): the server's end of
 		// the last cmd it ran next to the client's start of that cmd and of the one after. Listen server only, rides + 3 cmds after
+		if (RIDE_DIAG)
 		{
 			struct Start { uint32_t Command = 0; Vector3D Origin, Velocity; };
 			static Start starts[64];
@@ -2665,7 +2804,7 @@ namespace MovementInternal
 			static ULONGLONG risingSteerLog = 0;
 			if (rising && Every(risingSteerLog, 100))
 				MESSAGE_INFO("[ps] rising, steered: gap %.4f, %.2f over it, vz %.0f", search.Gap, search.Origin.z - search.LedgeZ, search.Velocity.z);
-			if (State.Held > 0)
+			if (RIDE_DIAG && State.Held > 0)
 				MESSAGE_INFO("[ps] steered diag ride cmd %d: gap %.4f, way yaw %+.1f f %.0f l %.0f cut %.3f turn %.1f, live - model d %.4f %.4f %.4f vz %.2f landed %.0f, natives %d backs %d seconds %d", State.Held,
 					search.Gap, WrapYaw(way.Yaw - State.ViewYaw), way.Forward, way.Left, way.Cut, way.Turn, LiveOff[0], LiveOff[1], LiveOff[2], LiveOff[3], LiveOff[4], State.Natives, State.Backs, State.Seconds);
 			State.Hold = false;
@@ -2693,6 +2832,8 @@ namespace MovementInternal
 				MESSAGE_INFO("[ps] not steered: %s (gap %.4f, %.2f over it, vz %.0f, at %.1f %.1f, wall %.3f %.3f)", SteerWhy, search.Gap, search.Origin.z - search.LedgeZ, search.Velocity.z,
 					search.Origin.x, search.Origin.y, search.NormalX, search.NormalY);
 			}
+			if (State.Held == 0 && std::strcmp(SteerWhy, "under it") == 0)
+				ClassicUnderCommand = pCommand->CommandNumber;
 			way = FindWay(search, same);
 			// lab 12-13: flush ledges hold on the wall search's pick, the 1-tick catch drops them a tick later
 			if (HaveCrossCatch && !State.Hold)
@@ -2740,13 +2881,13 @@ namespace MovementInternal
 						pick == 1 ? "pushed off 0.04" : pick == 2 ? "pushed off 0.06" : "pushed off 0.1");
 				}
 			}
-			if (State.Held > 0)
+			if (RIDE_DIAG && State.Held > 0)
 				MESSAGE_INFO("[ps] native diag ride cmd %d: grad %.4f %.4f, wall search yaw %+.1f f %.0f l %.0f cut %.3f s %+.3f hold %d | wall search trials (s:what slips/first-last):%s | native ends (yaw off view):%s", State.Held, search.GradX, search.GradY,
 					WrapYaw(way.Yaw - State.ViewYaw), way.Forward, way.Left, way.Cut, State.S, State.Hold ? 1 : 0, WayDiagLen > 0 ? WayDiag : " none", NativeDiagLen > 0 ? NativeDiag : " none");
 		}
 
 		// online drop hunt 12-14: the exact yaw (hex) to test offline against the CRT / glibc sin/cos split
-		if (State.Held > 0)
+		if (RIDE_DIAG && State.Held > 0)
 			MESSAGE_INFO("[ps] ride cmd %d sent yaw %a (view %a), left %.0f cut %.3f", State.Held, way.Yaw, State.ViewYaw, way.Left, way.Cut);
 		State.PlanYaw = way.Yaw;
 		State.PlanForward = way.Forward;
@@ -2773,7 +2914,7 @@ namespace MovementInternal
 		State.FirstButtons[2] = pCommand->ButtonState.ValueScroll;
 		State.FirstPressCount = PressSteps(pCommand, State.FirstPresses, 16);
 		// diag 12-11: the cmd as put, trialed here (ps context) vs `trial vs real` (end of pass 1)
-		if (State.Held > 0 || State.Slips > 0)
+		if (RIDE_DIAG && (State.Held > 0 || State.Slips > 0))
 		{
 			char ends[320];
 			int len = 0;

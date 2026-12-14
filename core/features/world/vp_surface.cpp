@@ -23,7 +23,7 @@ namespace
 	using draw_primitive_t = n_materials::draw_primitive_t;
 
 	struct cfg_t {
-		std::atomic< bool > m_in_game{ false }, m_wet{ false }, m_frost{ false }, m_snow{ false }, m_wire{ false };
+		std::atomic< bool > m_in_game{ false }, m_wet{ false }, m_frost{ false }, m_frost_indoors{ false }, m_snow{ false }, m_wire{ false };
 		std::atomic< float > m_wet_coverage{ 4.f }, m_wet_speed{ 1.f }, m_frost_amount{ 1.f };
 		std::atomic< std::uint32_t > m_wire_rgba{ 0 };
 	};
@@ -48,20 +48,27 @@ namespace
 	{
 		if ( !state )
 			return;
-		const bool enabled  = !g_ctx.m_unloading && g_cfg.m_frost.load( std::memory_order_relaxed );
+		/* keep indoors off = amphs natural frost: the original grows / melts it, world frost switched on in frost_world_frame.
+		   +0x1d mark: 1 = forced by us, 2 = grown in natural mode. a mark whose mode is gone = one zeroing pass ( the original returns early
+		   once world frost is back off, it would never clear it ) */
+		const bool frost    = !g_ctx.m_unloading && g_cfg.m_frost.load( std::memory_order_relaxed );
+		const bool indoors  = g_cfg.m_frost_indoors.load( std::memory_order_relaxed );
+		const bool forcing  = frost && indoors;
+		const bool natural  = frost && !indoors;
 		auto* values        = static_cast< float* >( state );
 		unsigned char& forced = static_cast< unsigned char* >( state )[ 0x1D ];
-		if ( !enabled && forced == 1 ) {
+		if ( ( forced == 1 && !forcing ) || ( forced == 2 && !natural ) ) {
 			std::fill_n( values, 4, 0.f );
 			forced = 0;
 		}
 		o_frost( state, entity, position );
-		if ( enabled ) {
+		if ( forcing ) {
 			values[ 0 ] = values[ 1 ] = g_cfg.m_frost_amount.load( std::memory_order_relaxed );
 			forced                    = 1;
 			if ( !g_logged_frost.exchange( true ) )
 				MESSAGE_INFO( "[vp_surface] frosting: first forced state %p", state );
-		}
+		} else if ( natural )
+			forced = 2;
 	}
 
 	/* ---- surface snow + map wireframe ---- */
@@ -466,6 +473,118 @@ namespace
 		g_status.store( std::make_shared< const std::string >( std::move( status ) ) );
 	}
 
+	/* ---- amphs frost.cpp natural mode. the frost update ( 0x180c95210 ) returns early unless WorldRendererMgr IsFrostEnabled( world ) ( vt 0x1d0 );
+	   CMapInfo spawn calls SetFrostEnabled( world, m_bFrostEnabled ) ( vt 0x1c8 ) at client 0x180d2e3b5: +0x3 rel32 -> &mgr, +0x22 rel32 -> &resolver,
+	   +0x27 rel32 -> resolve( resolver, identity +0x38 ) = world. game thread only ---- */
+	constexpr const char* k_frost_world_pattern =
+		"48 8B 05 ? ? ? ? 48 8B 56 10 0F B6 9E ? ? ? ? 48 8B 08 8B 52 38 48 8B B9 C8 01 00 00 48 8B 0D ? ? ? ? E8 ? ? ? ? 48 8B 0D ? ? ? ? 44 0F B6 C3 48 8B D0 FF D7";
+	constexpr std::size_t k_set_frost = 0x1C8, k_is_frost = 0x1D0, k_identity_group = 0x38;
+
+	struct frost_world_t {
+		bool m_tried = false, m_ok = false;
+		std::uintptr_t m_mgr_slot = 0, m_resolver_slot = 0, m_resolve = 0;
+		std::uintptr_t m_world = 0;
+		bool m_default = false, m_applied = false, m_logged_fail = false;
+	} g_frost_world{ };
+
+	std::uintptr_t rip_target( const std::uintptr_t disp_at, const std::uintptr_t next ) { return next + *reinterpret_cast< const std::int32_t* >( disp_at ); }
+
+	bool frost_world_api( )
+	{
+		if ( g_frost_world.m_tried )
+			return g_frost_world.m_ok;
+		g_frost_world.m_tried   = true;
+		const auto site         = reinterpret_cast< std::uintptr_t >( Utils::Memory::SignatureScan( "client.dll", k_frost_world_pattern ) );
+		if ( site ) {
+			g_frost_world.m_mgr_slot      = rip_target( site + 0x03, site + 0x07 );
+			g_frost_world.m_resolver_slot = rip_target( site + 0x22, site + 0x26 );
+			g_frost_world.m_resolve       = rip_target( site + 0x27, site + 0x2B );
+		}
+		g_frost_world.m_ok = site && g_identity_offset;
+		MESSAGE_INFO( "[vp_surface] frost natural: world api site %p mgr %p resolver %p resolve %p identity 0x%x%s", reinterpret_cast< void* >( site ),
+		              reinterpret_cast< void* >( g_frost_world.m_mgr_slot ), reinterpret_cast< void* >( g_frost_world.m_resolver_slot ),
+		              reinterpret_cast< void* >( g_frost_world.m_resolve ), g_identity_offset, g_frost_world.m_ok ? "" : " UNAVAILABLE" );
+		return g_frost_world.m_ok;
+	}
+
+	/* 0 = no world / fault */
+	std::uintptr_t seh_current_world( const std::uintptr_t pawn )
+	{
+		__try {
+			const auto identity = *reinterpret_cast< std::uintptr_t* >( pawn + g_identity_offset );
+			const auto resolver = *reinterpret_cast< std::uintptr_t* >( g_frost_world.m_resolver_slot );
+			if ( !identity || !resolver )
+				return 0;
+			const int group = *reinterpret_cast< int* >( identity + k_identity_group );
+			return reinterpret_cast< std::uintptr_t( __fastcall* )( std::uintptr_t, int ) >( g_frost_world.m_resolve )( resolver, group );
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return 0;
+		}
+	}
+
+	/* is: out = IsFrostEnabled( world ); set: SetFrostEnabled( world, value ). false = fault / no manager */
+	bool seh_world_frost( const std::uintptr_t world, const bool set, bool& value )
+	{
+		__try {
+			const auto mgr = *reinterpret_cast< std::uintptr_t* >( g_frost_world.m_mgr_slot );
+			if ( !mgr )
+				return false;
+			const auto vtable = *reinterpret_cast< std::uintptr_t* >( mgr );
+			if ( set )
+				reinterpret_cast< void( __fastcall* )( std::uintptr_t, std::uintptr_t, bool ) >( *reinterpret_cast< std::uintptr_t* >( vtable + k_set_frost ) )( mgr, world, value );
+			else
+				value = reinterpret_cast< bool( __fastcall* )( std::uintptr_t, std::uintptr_t ) >( *reinterpret_cast< std::uintptr_t* >( vtable + k_is_frost ) )( mgr, world );
+			return true;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+
+	std::uintptr_t current_world( )
+	{
+		C_CSPlayerPawn* const pawn = n_world::local_pawn( );
+		return pawn && frost_world_api( ) ? seh_current_world( reinterpret_cast< std::uintptr_t >( pawn ) ) : 0;
+	}
+
+	/* map default back, only while that world is still the live one */
+	void frost_world_release( )
+	{
+		if ( !g_frost_world.m_applied )
+			return;
+		g_frost_world.m_applied = false;
+		bool off                = false;
+		if ( !g_frost_world.m_default && g_frost_world.m_world && current_world( ) == g_frost_world.m_world )
+			seh_world_frost( g_frost_world.m_world, true, off );
+		MESSAGE_INFO( "[vp_surface] frost natural: off, map default %d back", g_frost_world.m_default ? 1 : 0 );
+	}
+
+	/* every frame stage 7: CMapInfo respawn ( round / reload ) writes the map default again */
+	void frost_world_frame( )
+	{
+		if ( !g_cfg.m_frost || g_cfg.m_frost_indoors || !g_cfg.m_in_game ) {
+			frost_world_release( );
+			return;
+		}
+		const std::uintptr_t world = current_world( );
+		bool enabled               = false;
+		if ( !world || !seh_world_frost( world, false, enabled ) ) {
+			if ( !g_frost_world.m_logged_fail && g_frost_world.m_tried ) {
+				g_frost_world.m_logged_fail = true;
+				MESSAGE_INFO( "[vp_surface] frost natural: no world / IsFrostEnabled FAILED ( world %p )", reinterpret_cast< void* >( world ) );
+			}
+			return;
+		}
+		if ( world != g_frost_world.m_world || !g_frost_world.m_applied ) {
+			g_frost_world.m_world   = world;
+			g_frost_world.m_default = enabled;
+			g_frost_world.m_applied = true;
+			MESSAGE_INFO( "[vp_surface] frost natural: world %p map default %d -> on", reinterpret_cast< void* >( world ), enabled ? 1 : 0 );
+		}
+		bool on = true;
+		if ( !enabled )
+			seh_world_frost( world, true, on );
+	}
+
 	/* requests + worker reset; created materials stay resident ( botox create_material never releases, manifests kept with them ) */
 	void surface_reset( )
 	{
@@ -489,6 +608,7 @@ namespace
 		g_cfg.m_wet_coverage = std::clamp( finite( GET_VARIABLE( g_variables.m_model_wetness_coverage, float ), 4.f ), 0.f, 4.f );
 		g_cfg.m_wet_speed    = std::clamp( finite( GET_VARIABLE( g_variables.m_model_wetness_speed, float ), 1.f ), 0.f, 10.f );
 		g_cfg.m_frost        = GET_VARIABLE( g_variables.m_model_frosting, bool );
+		g_cfg.m_frost_indoors = GET_VARIABLE( g_variables.m_vp_rain_frost_indoors, bool );
 		g_cfg.m_frost_amount = std::clamp( finite( GET_VARIABLE( g_variables.m_model_frosting_amount, float ), 1.f ), 0.f, 1.f );
 		g_cfg.m_snow         = GET_VARIABLE( g_variables.m_surface_snow, bool );
 		g_cfg.m_wire         = GET_VARIABLE( g_variables.m_world_wireframe, bool );
@@ -514,12 +634,15 @@ void n_vp_surface::on_frame_stage( const int stage )
 		if ( g_unloaded )
 			return;
 		g_unloaded = true;
+		frost_world_release( );
 		g_cfg.m_wet = g_cfg.m_frost = g_cfg.m_snow = g_cfg.m_wire = false;
 		surface_reset( );
 		g_status.store( std::make_shared< const std::string >( "Surface effects off" ) );
 		return;
 	}
 	snapshot_vars( );
+	if ( stage == 7 )
+		frost_world_frame( );
 	if ( stage == 7 )
 		surface_frame( g_cfg.m_snow, g_cfg.m_wire, g_cfg.m_in_game ? g_map : std::string{ } );
 }
@@ -540,6 +663,9 @@ void n_vp_surface::on_level_init( const char* map ) { g_map = map ? map : ""; }
 void n_vp_surface::on_level_shutdown( )
 {
 	g_map.clear( );
+	/* the world dies with the map ( CMapInfo teardown sets its own frost ): forget it, never call into it */
+	g_frost_world.m_applied = false;
+	g_frost_world.m_world   = 0;
 	surface_reset( );
 }
 

@@ -88,7 +88,7 @@ namespace LegSurf
 
 		TickRec Apply(const World& w, const Sit& p, Plan q, Body* end)
 		{
-			const Body& start = p.Base ? *p.Base : *p.S;
+			const Body& start = *p.S;
 			q.Duck = (start.Held & IN_DUCK) != 0 || p.S->P.Ducked;
 			return SimPlan(w, start, q, end);
 		}
@@ -131,7 +131,7 @@ namespace LegSurf
 				++Work;
 				const double fr = W.AccelMult;
 				const double gTick = W.Rules.Gravity / 64.f;
-				const double K = W.Rules.MaxSpeed * fr * W.Rules.AirAccelerate / 64.0;
+				const double K = (p.P.Ducked ? W.Rules.MaxSpeed * DUCK_WISH : W.Rules.MaxSpeed) * fr * W.Rules.AirAccelerate / 64.0;
 				const double Cap = W.Rules.AirWishSpeed;
 				// unsure: the brake accel cvar is encrypted in the dump; the full-tick air accel stands in for it
 				const double accBase = K;
@@ -346,11 +346,14 @@ namespace LegSurf
 							return false;
 						const SolveStats stats = LastSolve;
 						Result res;
-						SearchTick(nullptr, W, cur, nested, res);
+						{
+							NestedSearch keep;
+							SearchTick(nullptr, W, cur, nested, res);
+						}
 						LastSolve = stats;
 						res.Duck = res.Duck || inDuck;
 						Work += res.Work;
-						const bool typeHold = res.Type == Kind::Surf || res.Type == Kind::Bounce || res.Type == Kind::AirStuck;
+						const bool typeHold = res.Type == Kind::Surf || res.Type == Kind::Bounce || res.Type == Kind::SurfGlue;
 						const bool hold = res.Parked || typeHold;
 						bool ok = hold;
 						if (steer && hold)
@@ -530,7 +533,7 @@ namespace LegSurf
 			return Stop("landed");
 		if (!sw.Leg && !(v.z > RISE_VZ && sw.AnyBounce()))
 			return Stop("switch off for this flight");
-		if (found.Type == Kind::Surf || found.Type == Kind::Bounce || found.Type == Kind::AirStuck)
+		if (found.Type == Kind::Surf || found.Type == Kind::Bounce || found.Type == Kind::SurfGlue)
 			return Stop("caught");
 
 		int work = 0;

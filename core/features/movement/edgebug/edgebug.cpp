@@ -1296,7 +1296,9 @@ namespace
 			int scout_ok = 0, scout_bad = 0;
 			const auto scout_pass = [ & ] {
 				scout.runs = scout.ticks = 0;
-				if ( !set.scout || !autostrafe || verified || !host.services )
+				// mouse rate is your own keys: runs with autostrafe to edge off too, the shapes do not
+				const bool rate_on = ( user_fwd || user_left ) && std::fabs( delta ) >= 0.05f;
+				if ( !set.scout || !( autostrafe || rate_on ) || verified || !host.services )
 					return;
 				const auto pawn = reinterpret_cast< std::uintptr_t >( host.pawn );
 				const auto rest = [ & ] {
@@ -1376,27 +1378,31 @@ namespace
 					if ( !st.on || expired( ) )
 						return;
 					scout.limit      = full_limit;
+					const bool rate  = scout.rate_turn != 0.f;
 					if ( !st.ready ) {
 						settle( duck != 0 );
 						st.ready              = true;
 						st.ticks              = scout.stance;
 						scout.horizon         = static_cast< float >( full_limit );
+						scout.rate_turn       = 0.f; // the shapes' horizon: no push
 						const Scout::Out flat = scout.run( Shape::soft, 1.f, 0.f );
+						scout.rate_turn       = rate ? delta : 0.f;
 						st.horizon            = static_cast< float >( std::clamp( flat.end != Scout::End::open ? flat.tick + 1 : reach_tick + 6, 1, full_limit ) );
 					} else
 						scout.stance = st.ticks;
 					scout.horizon    = st.horizon;
-					scout.touch_tick = st.touch;
-					// the lips are known: nothing to fly for past the last one
-					if ( st.touch >= 0 )
+					scout.touch_tick = rate ? -1 : st.touch;
+					// the lips are known: nothing to fly for past the last one ( shapes only: your keys fly a path of their own )
+					if ( !rate && st.touch >= 0 )
 						scout.limit = std::min( full_limit, st.touch + 3 );
-					script_duck = duck != 0;
-					fam_now     = 10 + static_cast< int >( shape );
-					const float from = tier ? shape_effort( shape, k_scout_turn[ tier - 1 ] * set.max_turn, st.horizon, speed, scout.rules.AirWishSpeed ) : 0.f;
-					const float to   = shape_effort( shape, k_scout_turn[ tier ] * set.max_turn, st.horizon, speed, scout.rules.AirWishSpeed );
+					script_duck      = duck != 0;
+					fam_now          = rate ? 17 : 10 + static_cast< int >( shape );
+					const float from = rate || !tier ? 0.f : shape_effort( shape, k_scout_turn[ tier - 1 ] * set.max_turn, st.horizon, speed, scout.rules.AirWishSpeed );
+					const float to   = rate ? 1.f : shape_effort( shape, k_scout_turn[ tier ] * set.max_turn, st.horizon, speed, scout.rules.AirWishSpeed );
 					if ( to > from )
 						scout.search( shape, side, from, to, 5, shift, 9, expired, found );
-					st.touch = scout.touch_tick;
+					if ( !rate )
+						st.touch = scout.touch_tick;
 				};
 				// gentlest first: a harder tier only when every shape of the one before came up empty. Nothing new turns up in an empty
 				// tier a cmd later ( same path, less time ), so the next cmd goes on where this one stopped
@@ -1404,8 +1410,21 @@ namespace
 				const int total   = k_scout_tiers * k_jobs;
 				const int start   = carry ? eb.scout_job % total : 0;
 				const float speed = TrickCore::Length2D( root.velocity );
-				eb.scout_job      = 0;
-				for ( int j = 0; j < total && !expired( ); j++ ) {
+				// mouse rate: the path you are flying turned less, your stance first. Lab: first when the shapes are off ( 5.8 -> 8.6 % ),
+				// before them it costs them 0.7 pts, so after
+				const auto rate_pass = [ & ] {
+					if ( !rate_on )
+						return;
+					scout.rate_turn = delta;
+					scout.rate_yaw  = orig_view + std::atan2( static_cast< float >( user_left ), static_cast< float >( user_fwd ) ) * k_rad2deg;
+					for ( int d = 0; d < 2 && !expired( ); d++ )
+						go( ( d == 0 ) == first_duck ? 1 : 0, Shape::soft, 1.f, 0, speed );
+					scout.rate_turn = 0.f;
+				};
+				if ( !autostrafe )
+					rate_pass( );
+				eb.scout_job = 0;
+				for ( int j = 0; j < total && autostrafe && !expired( ); j++ ) {
 					const int job  = ( start + j ) % total;
 					const int tier = job / k_jobs, at = job % k_jobs;
 					if ( eb.plan_count > 0 && at == 0 && j )
@@ -1413,6 +1432,8 @@ namespace
 					go( ( ( at & 1 ) != 0 ) == first_duck ? 0 : 1, static_cast< Shape >( at / 4 ), ( at & 2 ) ? -1.f : 1.f, tier, speed );
 					eb.scout_job = job + ( expired( ) ? 0 : 1 );
 				}
+				if ( autostrafe )
+					rate_pass( );
 			};
 			scout_pass( );
 
@@ -1748,7 +1769,7 @@ namespace
 			// ver = held plan re-run natively ( 1 still an eb, re-aligned ), skip / jobs = carried / new later-pass jobs
 			// win = slider window, run = trimmed window, reach = first hull contact, edge = lip found, sims = spent / ceiling,
 			// us = spent / share, fam = picked plan's family ( 0 base 1 press 2 release 3 bend 4 ebanat 5 refine 6 / 7 wide
-			// 8 / 9 lip exit late / hook ), lx = lip exit runs, xf = lip exit ran before refine this cmd
+			// 8 / 9 lip exit late / hook, 10+ scout, 17 scout mouse rate ), lx = lip exit runs, xf = lip exit ran before refine this cmd
 			eb.search_end = Clock::now( );
 			// cu = cmd came back to back with the last search ( base 0.3 tick cap, not the effort one ), dup = runs / ticks a finished run
 			// answered ( no trial ), sc = scout runs / ticks / finds the game kept / refused, turn = degrees the new plan's path turns, trej = plans over max turn
@@ -2255,7 +2276,7 @@ namespace MovementInternal
 		}
 		// edge skip off its gates ( key, alive, walking, no pixelsurf ride ) = reset before the lock reads it; a held
 		// plan flies before the eb ( es post overwrites the eb's cmd )
-		// RunHeld = last cmd's rise / head surf / texturebug ( air stuck ) ride: es reset on air stuck / bind owning the cmd
+		// RunHeld = last cmd's rise / head surf / texturebug ( surf glue ) ride: es reset on surf glue / bind owning the cmd
 		const bool es_on = !eb.fault && es_set.key && walk && !PixelSurfActive && !RunHeld;
 		if ( !es_on )
 			es_reset( !alive );

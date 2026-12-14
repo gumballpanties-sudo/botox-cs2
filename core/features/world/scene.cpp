@@ -1,12 +1,18 @@
 #include "world_internal.h"
 #include "../materials/materials.h"
 #include "vp_surface.h"
+#include "vp_lights.h"
+#include "vp_rain.h"
+#include "vp_sky_lightning.h"
 #include "../view/vp_removals.h"
+
+#include <vector>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 
 namespace
 {
@@ -236,6 +242,8 @@ namespace
 	using fn_draw_light_t = void( __fastcall* )( void*, void*, std::int64_t );
 	fn_draw_light_t o_draw_light = nullptr;
 
+	void* draw_aggregate_body( void* a1, void* a2, void* data, int count, void* a5, void* a6, void* a7, void* a8 );
+
 	/* scenesystem 0x18007a540, render worker threads: config only through g_cfg */
 	void* __fastcall hk_draw_aggregate( void* a1, void* a2, void* data, int count, void* a5, void* a6, void* a7, void* a8 )
 	{
@@ -243,6 +251,11 @@ namespace
 		const int mask = g_cfg.m_mask & ( ( 1 << group_prop ) | ( 1 << group_sky ) | ( 1 << group_sun ) | ( 1 << group_clouds ) );
 		if ( !g_ctx.m_unloading && mask && data && count > 0 && count <= ( 1 << 20 ) )
 			tint_primitives( static_cast< draw_primitive_t* >( data ), count, mask );
+		return draw_aggregate_body( a1, a2, data, count, a5, a6, a7, a8 );
+	}
+
+	void* draw_aggregate_body( void* a1, void* a2, void* data, int count, void* a5, void* a6, void* a7, void* a8 )
+	{
 		void* result = nullptr;
 		if ( !g_ctx.m_unloading && data && count > 0 && count <= ( 1 << 20 ) && n_vp_surface::active( ) ) {
 			n_vp_surface::draw( data, count, [ & ]( void* list, const int n ) {
@@ -318,26 +331,121 @@ namespace
 		}
 	}
 
+	/* sky descriptor tint written absolute from a cached original, never changed + put back around the draw: two workers drawing the same sky
+	   at once made the second save the first one's tint as the original, the relative rain flash then compounded. current != what we wrote =
+	   the engine changed it, current is the new original */
+	struct sky_slot_t {
+		float* m_tint = nullptr;
+		float m_original[ 3 ]{ };
+		float m_patched[ 3 ]{ };
+	};
+	constexpr int k_sky_slots = 8;
+	std::mutex g_sky_mutex{ };
+	sky_slot_t g_sky_slots[ k_sky_slots ]{ };
+	std::atomic< int > g_sky_used{ 0 };
+
+	bool seh_read3( const float* at, float* out )
+	{
+		__try {
+			std::memcpy( out, at, sizeof( float ) * 3 );
+			return true;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+
+	bool seh_write3( float* at, const float* value )
+	{
+		__try {
+			std::memcpy( at, value, sizeof( float ) * 3 );
+			return true;
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+
+	/* g_sky_mutex held */
+	sky_slot_t* find_sky_slot( float* tint, const bool create )
+	{
+		sky_slot_t* empty = nullptr;
+		for ( sky_slot_t& slot : g_sky_slots ) {
+			if ( slot.m_tint == tint )
+				return &slot;
+			if ( !empty && !slot.m_tint )
+				empty = &slot;
+		}
+		if ( !create || !empty )
+			return nullptr;
+		empty->m_tint = tint;
+		return empty;
+	}
+
+	/* modulation stays absolute ( its colour replaces the map tint ), the rain flash adds on top */
+	void sky_apply( float* tint, const bool sky_mod, const float flash )
+	{
+		std::lock_guard lock( g_sky_mutex );
+		float current[ 3 ];
+		if ( !seh_read3( tint, current ) )
+			return;
+		sky_slot_t* slot = find_sky_slot( tint, false );
+		if ( !slot ) {
+			if ( !( slot = find_sky_slot( tint, true ) ) ) {
+				static bool s_logged = false;
+				if ( !s_logged ) {
+					s_logged = true;
+					MESSAGE_ERROR( "[f_world] sky tint: %d sky objects already cached, %p left untinted", k_sky_slots, static_cast< void* >( tint ) );
+				}
+				return;
+			}
+			std::memcpy( slot->m_original, current, sizeof( current ) );
+			g_sky_used.fetch_add( 1, std::memory_order_relaxed );
+		} else if ( std::memcmp( current, slot->m_patched, sizeof( current ) ) != 0 )
+			std::memcpy( slot->m_original, current, sizeof( current ) );
+
+		std::array< float, 3 > out{ };
+		for ( int c = 0; c < 3; c++ )
+			out[ c ] = sky_mod ? g_cfg.m_rgb[ group_sky ][ c ].load( ) : slot->m_original[ c ];
+		if ( flash > 0.f )
+			out = n_vp_sky_lightning::tint( out, flash );
+		if ( seh_write3( tint, out.data( ) ) )
+			std::memcpy( slot->m_patched, out.data( ), sizeof( slot->m_patched ) );
+	}
+
+	/* nothing wants the sky tinted any more: the original goes back if the value is still ours */
+	void sky_release( float* tint )
+	{
+		std::lock_guard lock( g_sky_mutex );
+		sky_slot_t* const slot = find_sky_slot( tint, false );
+		if ( !slot )
+			return;
+		float current[ 3 ];
+		if ( seh_read3( tint, current ) && std::memcmp( current, slot->m_patched, sizeof( current ) ) == 0 )
+			seh_write3( tint, slot->m_original );
+		*slot = { };
+		g_sky_used.fetch_sub( 1, std::memory_order_relaxed );
+	}
+
 	void* __fastcall hk_draw_skybox( void* a1, void* a2, void* data, int count, void* a5, void* a6, void* a7, void* a8 )
 	{
 		/* velocity remove skybox: the env_sky draw is skipped whole */
 		if ( n_vp_world::sky_2d_removed( ) )
 			return nullptr;
-		float* tint = nullptr;
-		float saved[ 3 ]{ };
-		if ( !g_ctx.m_unloading && ( g_cfg.m_mask & ( 1 << group_sky ) ) && data && count > 0 && count <= 65536 && ( tint = sky_tint( data, count ) ) ) {
-			for ( int c = 0; c < 3; c++ ) {
-				saved[ c ] = tint[ c ];
-				tint[ c ]  = g_cfg.m_rgb[ group_sky ][ c ];
-			}
+		/* skybox modulation ( absolute ), rain lightning flash ( + ): written from the cached original, kept between draws */
+		const bool sane_array = data && count > 0 && count <= 65536;
+		const bool sky_mod    = !g_ctx.m_unloading && ( g_cfg.m_mask & ( 1 << group_sky ) ) != 0;
+		const float flash     = g_ctx.m_unloading ? 0.f : n_vp_rain::sky_flash( );
+		if ( sane_array && ( sky_mod || flash > 0.f ) ) {
+			if ( float* const tint = sky_tint( data, count ) )
+				sky_apply( tint, sky_mod, flash );
+		} else if ( sane_array && g_sky_used.load( std::memory_order_relaxed ) > 0 ) {
+			if ( float* const tint = sky_tint( data, count ) )
+				sky_release( tint );
 		}
 		void* sky_original = nullptr;
 		void** sky_slot    = n_materials::sky_swap( data, count, sky_original );
 		void* result       = o_draw_skybox( a1, a2, data, count, a5, a6, a7, a8 );
 		if ( sky_slot )
 			*sky_slot = sky_original;
-		if ( tint )
-			std::memcpy( tint, saved, sizeof( saved ) );
 		return result;
 	}
 
@@ -357,6 +465,7 @@ namespace
 				for ( int c = 0; c < 3; c++ )
 					color[ c ] *= g_cfg.m_rgb[ group_light ][ c ];
 		}
+		n_vp_lights::on_draw_light( reinterpret_cast< std::uintptr_t >( light ) );
 		o_draw_light( scene, light, a3 );
 		if ( color )
 			std::memcpy( color, saved, sizeof( saved ) );
@@ -475,6 +584,11 @@ void n_world::scene_level_shutdown( )
 	for ( auto& slot : g_object_group )
 		slot.store( 0, std::memory_order_relaxed );
 	g_logged_records = false;
+	/* sky objects die with the map: dropped, never written back */
+	std::lock_guard lock( g_sky_mutex );
+	for ( sky_slot_t& slot : g_sky_slots )
+		slot = { };
+	g_sky_used = 0;
 }
 
 /* botox world_modulation: colour * brightness ( 0..400 % ) per group */

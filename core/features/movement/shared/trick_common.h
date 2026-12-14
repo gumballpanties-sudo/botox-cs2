@@ -24,8 +24,29 @@ namespace TrickCore
 	float Gravity();
 	float StandableNormal();
 
+	// the game's player bbox trace past our recorder hook: its prologue is a jmp now, so never byte-check / sig-scan it elsewhere
+	void* GameTrace();
+
 	// the player's trace context: the hull swept from start to end against what blocks the player
 	bool TraceHull(const char* caller, const Vector3D& start, const Vector3D& end, const Vector3D& mins, const Vector3D& maxs, CGameTrace& trace);
+
+	// debug: the game's own player traces (TryPlayerMove, ground checks) while set, only on the setter's thread; TraceHull's own
+	// calls are never in it
+	struct GameSweep
+	{
+		char Kind = 't';              // 't' a trace, 'M' TryPlayerMove's entry (From = origin, V = the velocity it moves at)
+		Vector3D From, To, Mins, Maxs, Normal, V;
+		float Fraction = 0.f;
+		bool Solid = false;
+	};
+	struct GameSweepLog
+	{
+		static constexpr int MAX = 32;
+		unsigned long Thread = 0;
+		int Count = 0;
+		GameSweep S[MAX];
+	};
+	inline GameSweepLog* GameSweeps = nullptr;
 
 	// a field of the pawn / services by schema name, cached (0 when this build has none)
 	uint32_t Field(const char* className, const char* fieldName);

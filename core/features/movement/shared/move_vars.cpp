@@ -79,10 +79,8 @@ void MoveVars::Sync( )
 	HeadSurfDuckPose     = On( g_variables.m_mv_head_surf_duck_pose );
 	AirStuckVars::Type = std::clamp( GET_VARIABLE( g_variables.m_mv_air_strafe_type, int ), 0, 1 );
 
-	AirStuckVars::Enabled         = On( g_variables.m_mv_air_stuck );
-	Bind( AirStuckVars::Key, g_variables.m_mv_air_stuck_key );
-	AirStuckVars::Silent          = On( g_variables.m_mv_air_stuck_silent );
-	AirStuckVars::SearchMs        = Flt( g_variables.m_mv_air_stuck_search_ms, 0.5f, 50.f );
+	SurfGlueVars::Enabled = On( g_variables.m_mv_surf_glue );
+	Bind( SurfGlueVars::Key, g_variables.m_mv_surf_glue_key );
 
 	FiremanVars::Enabled     = On( g_variables.m_mv_fireman );
 	FiremanVars::SidesOnly   = On( g_variables.m_mv_fireman_sides_only );

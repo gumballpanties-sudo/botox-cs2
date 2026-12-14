@@ -61,6 +61,9 @@
     <Filter Include="core\features\movement\head_surf">
       <UniqueIdentifier>{2f49e183-9921-5527-b4e7-fc25eb96cee3}</UniqueIdentifier>
     </Filter>
+    <Filter Include="core\features\movement\corner_stuck">
+      <UniqueIdentifier>{5d20aba1-53cf-5723-a991-d81866211da2}</UniqueIdentifier>
+    </Filter>
     <Filter Include="core\features\movement\bounce">
       <UniqueIdentifier>{e2ff5c51-1e7d-5a98-86a3-7aeb55a81356}</UniqueIdentifier>
     </Filter>
@@ -279,6 +282,45 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="core\features\world\vp_flash_color.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\vp_grenadefx.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\vp_grenadefx_layers.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\vp_lights.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\vp_rain.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\vp_rain_droplets.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\vp_sky.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\vp_sky_dome.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\world\vp_smoke_alpha.cpp">
+      <Filter>core\features\world</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_grenadefx.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_lights.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_rain.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
+    <ClCompile Include="core\menu\menu_vp_sky.cpp">
+      <Filter>core\menu</Filter>
+    </ClCompile>
     <ClCompile Include="core\cache\cache.cpp">
       <Filter>core\cache</Filter>
     </ClCompile>
@@ -428,6 +470,12 @@
     </ClCompile>
     <ClCompile Include="core\features\movement\air_stuck\air_stuck_rise.cpp">
       <Filter>core\features\movement\air_stuck</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\corner_stuck\corner_stuck.cpp">
+      <Filter>core\features\movement\corner_stuck</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\movement\corner_stuck\corner_stuck_search.cpp">
+      <Filter>core\features\movement\corner_stuck</Filter>
     </ClCompile>
     <ClCompile Include="core\features\movement\edgebug\edgebug.cpp">
       <Filter>core\features\movement\edgebug</Filter>
@@ -975,6 +1023,72 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="core\config\vars_vp_grenadefx.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\vars_vp_lights.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\vars_vp_rain.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\config\vars_vp_sky.inc">
+      <Filter>core\config</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\aimbot\aim_step.h">
+      <Filter>core\features\aimbot</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\aimbot\nospread_solve.h">
+      <Filter>core\features\aimbot</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\indicators\jump_stamina_core.h">
+      <Filter>core\features\indicators</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\misc\team_damage.h">
+      <Filter>core\features\misc</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\head_surf\hull_faces.h">
+      <Filter>core\features\movement\head_surf</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\prediction\server_sanitize.h">
+      <Filter>core\features\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\clipart_vpcf.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\clipart_vtex.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_grenadefx.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_grenadefx_he.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_grenadefx_inferno.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_lights.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_rain.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_rain_vpcf.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_sky.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_sky_lightning.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\vp_sky_shader.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\utils\perf.h">
+      <Filter>core\utils</Filter>
+    </ClInclude>
     <ClInclude Include="core\cache\cache.h">
       <Filter>core\cache</Filter>
     </ClInclude>
@@ -1173,11 +1287,11 @@
     <ClInclude Include="core\features\misc\misc.h">
       <Filter>core\features\misc</Filter>
     </ClInclude>
-    <ClInclude Include="core\features\movement\air_stuck\air_log.h">
-      <Filter>core\features\movement\air_stuck</Filter>
-    </ClInclude>
     <ClInclude Include="core\features\movement\air_stuck\air_stuck.h">
       <Filter>core\features\movement\air_stuck</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\corner_stuck\corner_stuck_search.h">
+      <Filter>core\features\movement\corner_stuck</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\edgebug\eb_logic.h">
       <Filter>core\features\movement\edgebug</Filter>

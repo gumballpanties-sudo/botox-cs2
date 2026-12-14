@@ -23,7 +23,7 @@ namespace
 	constexpr float TEST_REACH = 300.f;         // lips farther away than this are tried later
 	constexpr float SCAN_REACH = 256.f;
 	constexpr float DRAW_ABOVE = 260.f;         // over the head
-	constexpr size_t MAX_LIPS = 256;            // of one wall
+	constexpr size_t MAX_LIPS = 256;            // of one wall, lower and top edges each
 	constexpr size_t MAX_WALLS = 96;
 	constexpr ULONGLONG WALL_LIFE = 6000;       // ms without seeing it
 	constexpr int SAMPLES = 60;                 // traces of one try of a piece
@@ -44,6 +44,7 @@ namespace
 		Vector3D Centre;                        // where it was read from
 		ULONGLONG Seen = 0;
 		std::vector<Lip> Lips;
+		size_t Tops = 0;                        // of Lips: top edges (AddLips counts them)
 	};
 
 	struct Line
@@ -97,7 +98,7 @@ namespace
 		return static_cast<float>(std::clamp(Variables::Misc::HeadSurfDistance, 100, 2000));
 	}
 
-	// the level lower edges of one triangle of the wall
+	// the level lower edges of one triangle of the wall, and the top edges of a plain wall (face below, open above)
 	void AddLips(Wall& wall, const Vector3D corners[3])
 	{
 		Vector3D normal = Cross(Sub(corners[1], corners[0]), Sub(corners[2], corners[0]));
@@ -125,12 +126,13 @@ namespace
 					return;
 		}
 
-		for (int i = 0; i < 3 && wall.Lips.size() < MAX_LIPS; ++i)
+		for (int i = 0; i < 3; ++i)
 		{
 			const Vector3D& a = corners[i];
 			const Vector3D& b = corners[(i + 1) % 3];
 			const Vector3D& third = corners[(i + 2) % 3];
-			if (std::fabs(a.z - b.z) > 0.02f || !(third.z > a.z + 0.05f))
+			const bool top = third.z < a.z - 0.05f && edgeLean == 0.f && wall.Normal3.z == 0.f;
+			if (std::fabs(a.z - b.z) > 0.02f || !(third.z > a.z + 0.05f || top) || (top ? wall.Tops : wall.Lips.size() - wall.Tops) >= MAX_LIPS)
 				continue;
 			if (edgeLean > 0.f && (std::fabs(static_cast<double>(wall.Normal.x) * a.x + static_cast<double>(wall.Normal.y) * a.y - wall.Face) > 0.05 ||
 				std::fabs(static_cast<double>(wall.Normal.x) * b.x + static_cast<double>(wall.Normal.y) * b.y - wall.Face) > 0.05))
@@ -149,17 +151,32 @@ namespace
 			lip.Normal = wall.Normal;
 			lip.Face = wall.Normal3.z == 0.f && edgeLean == 0.f ? wall.Face : static_cast<double>(wall.Normal.x) * a.x + static_cast<double>(wall.Normal.y) * a.y;
 			lip.Lean = edgeLean > 0.f ? edgeLean : wall.Normal3.z / std::hypot(wall.Normal3.x, wall.Normal3.y);
+			lip.Top = top;
 			lip.Length = length;
 			lip.Pieces = std::clamp(static_cast<int>(std::ceil(length / PIECE)), 1, 512);
 			lip.Standing.assign(lip.Pieces, Untested);
 			lip.Ducked.assign(lip.Pieces, Untested);
 			wall.Lips.push_back(lip);
+			wall.Tops += top;
 		}
+	}
+
+	// joins pieces of one edge; lower and top edges apart (a seam has both on one line)
+	void Stitch(Wall& wall)
+	{
+		const auto mid = std::stable_partition(wall.Lips.begin(), wall.Lips.end(), [](const Lip& lip) { return !lip.Top; });
+		std::vector<Lip> tops(std::make_move_iterator(mid), std::make_move_iterator(wall.Lips.end()));
+		wall.Lips.erase(mid, wall.Lips.end());
+		head_continuation::stitch(wall.Lips);
+		head_continuation::stitch(tops);
+		wall.Tops = tops.size();
+		wall.Lips.insert(wall.Lips.end(), std::make_move_iterator(tops.begin()), std::make_move_iterator(tops.end()));
 	}
 
 	void Collect(Wall& wall)
 	{
 		wall.Lips.clear();
+		wall.Tops = 0;
 
 		const Vector3D along(-wall.Normal.y, wall.Normal.x, 0.f);
 		const double off = wall.Face - (static_cast<double>(wall.Normal.x) * wall.Centre.x + static_cast<double>(wall.Normal.y) * wall.Centre.y);
@@ -171,9 +188,9 @@ namespace
 		ForTriangles(wall.Mesh, lowest, highest, [&](int, const Vector3D corners[3]) -> bool
 			{
 				AddLips(wall, corners);
-				return wall.Lips.size() < MAX_LIPS;
+				return wall.Lips.size() < 2 * MAX_LIPS;
 			});
-        head_continuation::stitch(wall.Lips);
+		Stitch(wall);
 	}
 
 	void DropHullWalls()
@@ -270,7 +287,7 @@ namespace
 				const mg::Vec3 &a = g.vertices[triangle.a], &b = g.vertices[triangle.b], &c = g.vertices[triangle.c];
 				Vector3D corners[3] = { Vector3D(a.x, a.y, a.z), Vector3D(b.x, b.y, b.z), Vector3D(c.x, c.y, c.z) };
 				head_hulls::Face face;
-				if (!head_hulls::Vertical(corners[0], corners[1], corners[2], hull.CentreX, hull.CentreY, face, MAX_LEAN))
+				if (!head_hulls::Vertical(corners[0], corners[1], corners[2], hull.CentreX, hull.CentreY, face, MAX_LEAN_HULL))
 					continue;
 
 				Wall piece;
@@ -292,14 +309,22 @@ namespace
 				const auto [it, fresh] = planes.try_emplace(key, found.size());
 				if (fresh)
 					found.push_back(std::move(piece));
-				else if (found[it->second].Lips.size() < MAX_LIPS)
-					found[it->second].Lips.insert(found[it->second].Lips.end(), std::make_move_iterator(piece.Lips.begin()), std::make_move_iterator(piece.Lips.end()));
+				else
+				{
+					Wall& into = found[it->second];
+					for (Lip& lip : piece.Lips)
+						if ((lip.Top ? into.Tops : into.Lips.size() - into.Tops) < MAX_LIPS)
+						{
+							into.Tops += lip.Top;
+							into.Lips.push_back(std::move(lip));
+						}
+				}
 			}
 		}
 
 		for (Wall& wall : found)
 		{
-			head_continuation::stitch(wall.Lips);
+			Stitch(wall);
 			Walls.push_back(std::move(wall));
 		}
 		++WallsVersion;
@@ -352,6 +377,18 @@ namespace
 			CGameTrace trace{};
 			TraceHull("head surf lip try", from, to, mins, maxs, trace);
 			if (!StartSolid(trace) && trace.Fraction < 1.f && 0.25f - 0.5f * trace.Fraction - 0.03125f > 0.0025f && 0.25f - 0.5f * trace.Fraction < 0.2f)
+				return No;
+		}
+
+		// a top edge the face goes on over (a seam of the wall, not its top)
+		if (lip.Top)
+		{
+			Vector3D from = Add(Add(lip.A, lip.Dir, at), lip.Normal, 1.f);
+			from.z += 0.5f;
+			const Vector3D to = Add(from, lip.Normal, -1.5f);
+			CGameTrace trace{};
+			TraceHull("head surf lip try", from, to, Vector3D(-0.125f, -0.125f, 0.f), Vector3D(0.125f, 0.125f, 0.125f), trace);
+			if (StartSolid(trace) || trace.Fraction < 1.f)
 				return No;
 		}
 
@@ -433,7 +470,8 @@ namespace
 	void TestLips(const Vector3D& origin)
 	{
 		const ULONGLONG age = GetTickCount64() - QueueTime;
-		if (QueueVersion != WallsVersion || (Queue.empty() && age > 200) || age > 800)
+		// the rebuild walks every lip piece outside the test budget (live 12-14: 2.6-3.1 ms a cmd, the scan bumps the version every cmd)
+		if ((QueueVersion != WallsVersion && age > 250) || (Queue.empty() && age > 250) || age > 800)
 			BuildQueue(origin);
 
 		const double until = Milliseconds() + TEST_BUDGET_MS;
@@ -442,9 +480,13 @@ namespace
 			const Pending pending = Queue.back();
 			Queue.pop_back();
 
+			// the queue may be up to 250 ms older than the walls: skip what is gone (an index that moved tests another real piece)
+			if (pending.Wall < 0 || static_cast<size_t>(pending.Wall) >= Walls.size() || pending.Lip < 0 ||
+				static_cast<size_t>(pending.Lip) >= Walls[pending.Wall].Lips.size())
+				continue;
 			Lip& lip = Walls[pending.Wall].Lips[pending.Lip];
 			std::vector<uint8_t>& states = lip.States(pending.Ducked);
-			if (states[pending.Piece] != Untested)
+			if (pending.Piece < 0 || static_cast<size_t>(pending.Piece) >= states.size() || pending.Piece >= lip.Pieces || states[pending.Piece] != Untested)
 				continue;
 
 			const bool carried = lip.Any(pending.Ducked);
@@ -620,10 +662,13 @@ namespace
 			LogTime = GetTickCount64();
 			LoggedCarrying = carrying;
 
-			size_t lips = 0;
+			size_t lips = 0, tops = 0;
 			for (const Wall& wall : Walls)
+			{
 				lips += wall.Lips.size();
-			MESSAGE_INFO("[headsurf] %zu walls around you with %zu level lower edges, %zu stretches of them at the head or above hold (the lines)", Walls.size(), lips, carrying);
+				tops += static_cast<size_t>(std::count_if(wall.Lips.begin(), wall.Lips.end(), [](const Lip& lip) { return lip.Top; }));
+			}
+			MESSAGE_INFO("[headsurf] %zu walls around you with %zu level edges (%zu top edges), %zu stretches of them at the head or above hold (the lines)", Walls.size(), lips, tops, carrying);
 		}
 
 		AcquireSRWLockExclusive(&LinesLock);
@@ -645,7 +690,7 @@ namespace
 
 		float nx = hit.Normal.x, ny = hit.Normal.y;
 		const float flat = std::hypot(nx, ny);
-		if (flat < 0.9f)
+		if (flat < 0.75f)
 			return;
 
 		nx /= flat;
@@ -826,8 +871,9 @@ namespace HeadLips
 		if (done - began > 1.5 && now - told > 250)
 		{
 			told = now;
-			MESSAGE_INFO("[headsurf] lip scan %.2f ms: traces %.2f, hulls %.2f%s, tests %.2f, lines %.2f, %zu walls", done - began, traced - began,
-				collected - traced, recollect ? " (read again)" : "", tested - collected, done - tested, Walls.size());
+			MESSAGE_INFO("[headsurf] lip scan %.2f ms: traces %.2f, hulls %.2f%s, tests %.2f, lines %.2f, %zu walls (%zu of hulls)", done - began, traced - began,
+				collected - traced, recollect ? " (read again)" : "", tested - collected, done - tested, Walls.size(),
+				static_cast<size_t>(std::count_if(Walls.begin(), Walls.end(), [](const Wall& wall) { return wall.Mesh == HULLS; })));
 		}
 	}
 
@@ -835,6 +881,7 @@ namespace HeadLips
 	{
 		rails.clear();
 		const bool ducked = top < 63.f;
+		std::vector<Rail> unknown;   // top edges not known to hold yet: only when nothing else is there (they split the tries)
 
 		for (const Wall& wall : Walls)
 		{
@@ -864,10 +911,15 @@ namespace HeadLips
 				if (lip.States(ducked)[piece] == Blocked)
 					continue;
 
-				rails.push_back(rail);
+				if (lip.Top && !lip.Any(ducked))
+					unknown.push_back(rail);
+				else
+					rails.push_back(rail);
 			}
 		}
 
+		if (rails.empty())
+			rails.swap(unknown);
 		std::sort(rails.begin(), rails.end(), [](const Rail& a, const Rail& b) { return a.Inside < b.Inside; });
 	}
 

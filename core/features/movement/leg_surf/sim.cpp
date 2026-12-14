@@ -36,6 +36,26 @@ namespace LegSurf
 		return out;
 	}
 
+	Vector3D NetVelocity(const World& w, Vector3D v)
+	{
+		if (!w.Quantize)
+			return v;
+		float* axes[3] = { &v.x, &v.y, &v.z };
+		for (int i = 0; i < 3; ++i)
+		{
+			movement::shared::physics::Coder_t coder;
+			coder.low = w.QLow[i];
+			coder.high = w.QHigh[i];
+			coder.scale = w.QScale[i];
+			coder.inv = w.QInv[i];
+			coder.bits = w.QBits[i];
+			coder.flags = w.QFlags[i];
+			coder.valid = 1;
+			*axes[i] = movement::shared::physics::Quantize(&coder, *axes[i]);
+		}
+		return v;
+	}
+
 	TickRec SimPlan(const World& w, const Body& start, const Plan& p, Body* end, std::vector<Vector3D>* pieces)
 	{
 		TickRec rec;
@@ -52,6 +72,8 @@ namespace LegSurf
 		if (start.Ok && start.Walk && !pl.OnGround)
 		{
 			AirModel::Rules rules = w.Rules;
+			if (pl.Ducked)
+				rules.MaxSpeed = DUCK_WISH * rules.MaxSpeed;
 			float t = 0.f;
 			for (int i = 0; i < count && !pl.OnGround; ++i)
 			{
@@ -62,22 +84,7 @@ namespace LegSurf
 					pieces->push_back(pl.Origin);
 			}
 
-			if (w.Quantize)
-			{
-				float* axes[3] = { &pl.Velocity.x, &pl.Velocity.y, &pl.Velocity.z };
-				for (int i = 0; i < 3; ++i)
-				{
-					movement::shared::physics::Coder_t coder;
-					coder.low = w.QLow[i];
-					coder.high = w.QHigh[i];
-					coder.scale = w.QScale[i];
-					coder.inv = w.QInv[i];
-					coder.bits = w.QBits[i];
-					coder.flags = w.QFlags[i];
-					coder.valid = 1;
-					*axes[i] = movement::shared::physics::Quantize(&coder, *axes[i]);
-				}
-			}
+			pl.Velocity = NetVelocity(w, pl.Velocity);
 		}
 
 		rec.Ok = start.Ok && TrickCore::Finite(pl.Origin) && TrickCore::Finite(pl.Velocity);

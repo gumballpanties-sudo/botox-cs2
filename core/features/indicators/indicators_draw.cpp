@@ -1855,8 +1855,10 @@ static void keybind_indicators( const snapshot_t& snap )
 		add_hit( label_bounce, lit( label_bounce ), key( g_variables.m_mv_bounce_key ) );
 	if ( GET_VARIABLE( g_variables.m_mv_auto_bounce, bool ) && toggled( key_ab ) )
 		add( label_ab, key( g_variables.m_mv_auto_bounce_key ) );
-	if ( GET_VARIABLE( g_variables.m_mv_air_stuck, bool ) && toggled( key_as ) )
-		add_hit( label_air, lit( label_air ), key( g_variables.m_mv_air_stuck_key ) );
+	if ( GET_VARIABLE( g_variables.m_mv_surf_glue, bool ) && toggled( key_sg ) )
+		add_hit( label_sg, lit( label_sg ), key( g_variables.m_mv_surf_glue_key ) );
+	if ( GET_VARIABLE( g_variables.m_mv_corner_stuck, bool ) && toggled( key_cs ) )
+		add_hit( label_cs, lit( label_cs ), key( g_variables.m_mv_corner_stuck_key ) );
 	if ( GET_VARIABLE( g_variables.m_mv_air_strafe, bool ) && toggled( key_st ) )
 		add( label_as, key( g_variables.m_mv_air_strafe_key ) );
 	if ( GET_VARIABLE( g_variables.m_mv_fast_ladder, bool ) && toggled( key_fl ) )

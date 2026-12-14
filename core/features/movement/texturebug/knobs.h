@@ -9,11 +9,9 @@ namespace TextureBugVars
 	inline bool Diagnostics = false;  // Settings::Debug::TextureBugLog (debug.log lines -> MESSAGE_INFO)
 }
 
-// AirStuck options ("airstuck" menu row)
-namespace AirStuckVars
+// Surf Glue = Interium Texture Bug "Air Stuck" ("surf glue" menu row)
+namespace SurfGlueVars
 {
-	inline bool Enabled = false;          // "airstuck"
-	inline Keybind Key;                   // "airstuck key"
-	inline bool Silent = true;            // "silent"
-	inline float SearchMs = 7.9f;         // "search allowance", 0.5 .. 50 ms
+	inline bool Enabled = false;          // "surf glue"
+	inline Keybind Key;                   // "surf glue key"
 }

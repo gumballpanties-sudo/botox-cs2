@@ -1,7 +1,10 @@
 #include "../features.h"
 #include "fx.h"
+#include "../world/vp_rain.h"
+#include "../world/vp_grenadefx.h"
 #include "../esp/inner_glow.h"
 #include "../materials/sheen_draw.h"
+#include "../world/vp_sky.h"
 
 #include "../../../valve/structs/c_view_setup.h"
 
@@ -12,14 +15,17 @@ void f_screen::setup( )
 	/* heavy shaders compile off thread now, never on the frame a pass turns on */
 	n_motion_blur::preload( );
 	n_ambient_occlusion::preload( );
+	n_vp_sky::preload( );
 	n_bloom::preload( );
 	n_color_correction::preload( );
 	n_screen_blur::preload( );
+	n_vp_rain::droplets_preload( );
 }
 
 /* unload thread, Present can be mid pass: the lock waits it out, g_dead stops the next one */
 void f_screen::shutdown( )
 {
+	n_vp_grenadefx::render_shutdown( );
 	n_hud_point::shutdown( );
 	n_scene_depth::shutdown( );
 
@@ -28,6 +34,8 @@ void f_screen::shutdown( )
 
 	n_motion_blur::release( );
 	n_ambient_occlusion::release( );
+	n_vp_sky::release( );
+	n_vp_rain::droplets_release( );
 	n_color_correction::release( );
 	n_bloom::release( );
 	n_screen_blur::release( );
@@ -79,6 +87,7 @@ void f_screen::on_render( ImDrawList* )
 	n_fx::gpu_present( );
 	const bool flipped = n_hud_point::flipped( );
 	n_hud_point::on_present( );
+	n_vp_grenadefx::on_present( );
 
 	const n_fx::state_guard_t guard( n_fx::context( ) );
 

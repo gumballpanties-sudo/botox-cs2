@@ -3,6 +3,7 @@
 #include "fx.h"
 #include "../esp/inner_glow.h"
 #include "../materials/sheen_draw.h"
+#include "../world/vp_grenadefx.h"
 #include "../../utils/utils.h"
 #include "../../../ext/minhook/minhook.h"
 
@@ -28,8 +29,10 @@ namespace
 	void dispatch( ID3D11DeviceContext* context, const F& draw )
 	{
 		const n_draw_hook::redraw_t redraw{ []( const void* self ) { ( *static_cast< const F* >( self ) )( ); }, &draw };
+		n_vp_grenadefx::before_draw( context );
 		if ( !n_sheen_draw::replace( context, redraw ) )
 			draw( );
+		n_vp_grenadefx::after_draw( context );
 		n_inner_glow::after_draw( context, redraw );
 		n_scene_depth::on_draw( context );
 	}

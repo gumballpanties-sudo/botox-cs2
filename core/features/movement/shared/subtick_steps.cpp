@@ -349,7 +349,7 @@ namespace MovementInternal
 			(Variables::Misc::RiseBug && Variables::Misc::RiseBugKey.IsActive()) ||
 			(Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive()) || (Variables::Misc::PixelSurf && Variables::Misc::PixelSurfKey.IsActive()) ||
 			(Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive()) || AnyFeatureWanted() ||
-			(AirStuckVars::Enabled && AirStuckVars::Key.IsActive()) || FiremanVars::Enabled;
+			(SurfGlueVars::Enabled && SurfGlueVars::Key.IsActive()) || FiremanVars::Enabled;
 	}
 
 	void ReplayRecord(CUserCmd* pCommand)

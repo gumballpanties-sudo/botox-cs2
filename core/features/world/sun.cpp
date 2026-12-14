@@ -1,5 +1,7 @@
 #include "world_internal.h"
+#include "vp_sky.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -109,8 +111,12 @@ namespace
 
 void n_world::sun_update( const bool restore )
 {
-	const bool enabled = !restore && GET_VARIABLE( g_variables.m_sun_angle, bool ) && angle_offset( ) && local_pawn( );
-	shadow_distance( enabled, GET_VARIABLE( g_variables.m_sun_angle_shadow_distance, float ) );
+	/* vp sky: live orb "move shadows too" turns the light too, sun angle off or on */
+	Vector3D orb{ };
+	const bool orb_light = !restore && n_vp_sky::orb_light_angles( orb );
+	const bool user      = !restore && GET_VARIABLE( g_variables.m_sun_angle, bool );
+	const bool enabled   = ( user || orb_light ) && angle_offset( ) && local_pawn( );
+	shadow_distance( enabled && user, GET_VARIABLE( g_variables.m_sun_angle_shadow_distance, float ) );
 
 	if ( !enabled ) {
 		restore_light( );
@@ -146,9 +152,13 @@ void n_world::sun_update( const bool restore )
 	else if ( speed == 0.f )
 		g_sun.m_drift = 0.f;
 
-	const Vector3D wanted( GET_VARIABLE( g_variables.m_sun_angle_pitch, float ),
-	                       std::fmod( GET_VARIABLE( g_variables.m_sun_angle_yaw, float ) + g_sun.m_drift, 360.f ),
-	                       GET_VARIABLE( g_variables.m_sun_angle_roll, float ) );
+	/* base = sun angle, else the map's own. live orb "move shadows too" wins ( amphs patch_sun_light ) */
+	Vector3D wanted = user ? Vector3D( GET_VARIABLE( g_variables.m_sun_angle_pitch, float ),
+	                                   std::fmod( GET_VARIABLE( g_variables.m_sun_angle_yaw, float ) + g_sun.m_drift, 360.f ),
+	                                   GET_VARIABLE( g_variables.m_sun_angle_roll, float ) )
+	                       : g_sun.m_stored;
+	if ( orb_light )
+		wanted = Vector3D( orb.x, orb.y, wanted.z );
 
 	Vector3D current{ };
 	if ( read_angles( g_sun.m_entity, current ) && ( current.x != wanted.x || current.y != wanted.y || current.z != wanted.z ) )

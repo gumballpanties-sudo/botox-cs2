@@ -19,7 +19,12 @@ void menu_vp_surface( )
 	if ( GET_VARIABLE( g_variables.m_model_frosting, bool ) ) {
 		ImGui::OptionPopup(
 			"model frosting settings",
-			[ & ]( ) { ImGui::SliderFloat( "amount##model frosting", &GET_VARIABLE( g_variables.m_model_frosting_amount, float ), 0.f, 1.f, "%.2f" ); },
+			[ & ]( ) {
+				/* amphs: on = never melts ( forced amount ), off = native grow outdoors / melt under a roof */
+				ImGui::Checkbox( "keep indoors##frost", &GET_VARIABLE( g_variables.m_vp_rain_frost_indoors, bool ) );
+				if ( GET_VARIABLE( g_variables.m_vp_rain_frost_indoors, bool ) )
+					ImGui::SliderFloat( "amount##model frosting", &GET_VARIABLE( g_variables.m_model_frosting_amount, float ), 0.f, 1.f, "%.2f" );
+			},
 			ImVec2( 220.f, -1.f ) );
 	}
 

@@ -1,5 +1,6 @@
 #include "trick_common.h"
 #include "../air_stuck/air_stuck.h"
+#include "../../../../ext/minhook/minhook.h"
 
 namespace
 {
@@ -19,6 +20,43 @@ namespace
 		uint32_t ContextOffset = 0; // 0x7b0 in the build of 2026-11-20
 	};
 
+	PlayerTraceFn OriginalTrace = nullptr;
+
+	// the game's calls of its player trace (TrickCore::GameSweeps)
+	void __fastcall RecordTrace(void* pContext, CGameTrace* pTrace, const Vector3D* pStart, const Vector3D* pEnd, const Vector3D* pBounds, void* pFilter)
+	{
+		OriginalTrace(pContext, pTrace, pStart, pEnd, pBounds, pFilter);
+		TrickCore::GameSweepLog* log = TrickCore::GameSweeps;
+		if (!log || log->Thread != GetCurrentThreadId() || log->Count >= TrickCore::GameSweepLog::MAX || !pTrace || !pStart || !pEnd || !pBounds)
+			return;
+		TrickCore::GameSweep& s = log->S[log->Count++];
+		s.From = *pStart;
+		s.To = *pEnd;
+		s.Mins = pBounds[0];
+		s.Maxs = pBounds[1];
+		s.Normal = pTrace->Normal;
+		s.Fraction = pTrace->Fraction;
+		s.Solid = reinterpret_cast<const uint8_t*>(pTrace)[0xbb] != 0;
+	}
+
+	// client TryPlayerMove 0x1808e88f0 (services, move data, first dest, first trace, out): pointer args only
+	using TryMoveFn = uint64_t(__fastcall*)(void* pServices, uint8_t* pMove, void* pFirstDest, void* pFirstTrace, void* pOut);
+	TryMoveFn OriginalTryMove = nullptr;
+
+	// its entry into TrickCore::GameSweeps: move data +0xc8 origin, +0x38 the velocity the piece moves at
+	uint64_t __fastcall RecordTryMove(void* pServices, uint8_t* pMove, void* pFirstDest, void* pFirstTrace, void* pOut)
+	{
+		TrickCore::GameSweepLog* log = TrickCore::GameSweeps;
+		if (log && pMove && log->Thread == GetCurrentThreadId() && log->Count < TrickCore::GameSweepLog::MAX)
+		{
+			TrickCore::GameSweep& s = log->S[log->Count++];
+			s.Kind = 'M';
+			s.From = *reinterpret_cast<const Vector3D*>(pMove + 0xc8);
+			s.V = *reinterpret_cast<const Vector3D*>(pMove + 0x38);
+		}
+		return OriginalTryMove(pServices, pMove, pFirstDest, pFirstTrace, pOut);
+	}
+
 	TraceApi& GetTraceApi()
 	{
 		static TraceApi api;
@@ -26,8 +64,18 @@ namespace
 			return api;
 
 		api.Resolved = true;
+		if (void* tryMove = Utils::Memory::SignatureScan("client.dll",
+				"48 8B C4 4C 89 48 20 4C 89 40 18 48 89 50 10 48 89 48 08 55 53 56 57 41 54 41 55 41 56 41 57 48 8D A8 A8 FD FF FF 48 81"))
+		{
+			if (MH_CreateHook(tryMove, reinterpret_cast<void*>(&RecordTryMove), reinterpret_cast<void**>(&OriginalTryMove)) == MH_OK)
+				MH_EnableHook(tryMove);
+		}
 		api.Trace = reinterpret_cast<PlayerTraceFn>(Utils::Memory::SignatureScan("client.dll",
 			"48 89 74 24 18 55 57 41 54 41 55 41 56 48 8D AC 24 60 FF FF FF 48 81 EC A0 01 00 00 4C 8B B5 F0 00 00 00"));
+		// the recorder sits on the game's calls; ours go straight to the original
+		if (api.Trace && MH_CreateHook(reinterpret_cast<void*>(api.Trace), reinterpret_cast<void*>(&RecordTrace), reinterpret_cast<void**>(&OriginalTrace)) == MH_OK &&
+			MH_EnableHook(reinterpret_cast<void*>(api.Trace)) == MH_OK)
+			api.Trace = OriginalTrace;
 
 		if (uint8_t* call = Utils::Memory::SignatureScan("client.dll", "00 00 41 B8 00 01 00 00 E8 ? ? ? ? 4C 39 7F 38"))
 			api.Filter = reinterpret_cast<MovementFilterFn>(Utils::Memory::RelativeAddress(call + 8, 1, 5));
@@ -59,6 +107,11 @@ namespace
 
 namespace TrickCore
 {
+	void* GameTrace()
+	{
+		return reinterpret_cast<void*>(GetTraceApi().Trace);
+	}
+
 	uint32_t Field(const char* className, const char* fieldName)
 	{
 		static std::unordered_map<std::string, uint32_t> cache;
@@ -180,6 +233,9 @@ namespace TrickCore
 			const uint32_t attribute = Field("CCollisionProperty", "m_collisionAttribute");
 			const uint32_t interactsWith = Field("VPhysicsCollisionAttribute_t", "m_nInteractsWith");
 			Context.Mask = (collision && attribute && interactsWith) ? Ref<uint64_t>(pawn, collision + attribute + interactsWith) : 0x20;
+			// TryPlayerMove 0x1808e8ab4: m_fFlags bit 4 adds layer 0x20 to the pawn's mask
+			if (Read<uint32_t>(pawn, Field("C_BaseEntity", "m_fFlags"), 0) & 0x10)
+				Context.Mask |= 0x20;
 
 			api.Filter(Context.Filter, pPawn, Context.Mask, COLLISION_GROUP_PLAYER_MOVEMENT_ID);
 			Context.Valid = true;

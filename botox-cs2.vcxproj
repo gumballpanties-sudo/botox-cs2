@@ -100,6 +100,19 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="core\features\world\vp_flash_color.cpp" />
+    <ClCompile Include="core\features\world\vp_grenadefx.cpp" />
+    <ClCompile Include="core\features\world\vp_grenadefx_layers.cpp" />
+    <ClCompile Include="core\features\world\vp_lights.cpp" />
+    <ClCompile Include="core\features\world\vp_rain.cpp" />
+    <ClCompile Include="core\features\world\vp_rain_droplets.cpp" />
+    <ClCompile Include="core\features\world\vp_sky.cpp" />
+    <ClCompile Include="core\features\world\vp_sky_dome.cpp" />
+    <ClCompile Include="core\features\world\vp_smoke_alpha.cpp" />
+    <ClCompile Include="core\menu\menu_vp_grenadefx.cpp" />
+    <ClCompile Include="core\menu\menu_vp_lights.cpp" />
+    <ClCompile Include="core\menu\menu_vp_rain.cpp" />
+    <ClCompile Include="core\menu\menu_vp_sky.cpp" />
     <ClCompile Include="core\cache\cache.cpp" />
     <ClCompile Include="core\config\c_color.cpp" />
     <ClCompile Include="core\config\config.cpp" />
@@ -150,6 +163,8 @@
     <ClCompile Include="core\features\misc\team_damage_popup.cpp" />
     <ClCompile Include="core\features\movement\air_stuck\air_stuck.cpp" />
     <ClCompile Include="core\features\movement\air_stuck\air_stuck_rise.cpp" />
+    <ClCompile Include="core\features\movement\corner_stuck\corner_stuck.cpp" />
+    <ClCompile Include="core\features\movement\corner_stuck\corner_stuck_search.cpp" />
     <ClCompile Include="core\features\movement\edgebug\edgebug.cpp" />
     <ClCompile Include="core\features\movement\fireman\fireman.cpp" />
     <ClCompile Include="core\features\movement\fireman\geometry.cpp" />
@@ -377,6 +392,28 @@
     <ClCompile Include="valve\structs\c_user_cmd.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="core\config\vars_vp_grenadefx.inc" />
+    <ClInclude Include="core\config\vars_vp_lights.inc" />
+    <ClInclude Include="core\config\vars_vp_rain.inc" />
+    <ClInclude Include="core\config\vars_vp_sky.inc" />
+    <ClInclude Include="core\features\aimbot\aim_step.h" />
+    <ClInclude Include="core\features\aimbot\nospread_solve.h" />
+    <ClInclude Include="core\features\indicators\jump_stamina_core.h" />
+    <ClInclude Include="core\features\misc\team_damage.h" />
+    <ClInclude Include="core\features\movement\head_surf\hull_faces.h" />
+    <ClInclude Include="core\features\prediction\server_sanitize.h" />
+    <ClInclude Include="core\features\world\clipart_vpcf.h" />
+    <ClInclude Include="core\features\world\clipart_vtex.h" />
+    <ClInclude Include="core\features\world\vp_grenadefx.h" />
+    <ClInclude Include="core\features\world\vp_grenadefx_he.h" />
+    <ClInclude Include="core\features\world\vp_grenadefx_inferno.h" />
+    <ClInclude Include="core\features\world\vp_lights.h" />
+    <ClInclude Include="core\features\world\vp_rain.h" />
+    <ClInclude Include="core\features\world\vp_rain_vpcf.h" />
+    <ClInclude Include="core\features\world\vp_sky.h" />
+    <ClInclude Include="core\features\world\vp_sky_lightning.h" />
+    <ClInclude Include="core\features\world\vp_sky_shader.h" />
+    <ClInclude Include="core\utils\perf.h" />
     <ClInclude Include="core\cache\cache.h" />
     <ClInclude Include="core\config\c_color.h" />
     <ClInclude Include="core\config\config.h" />
@@ -443,8 +480,8 @@
     <ClInclude Include="core\features\materials\materials.h" />
     <ClInclude Include="core\features\materials\sheen_draw.h" />
     <ClInclude Include="core\features\misc\misc.h" />
-    <ClInclude Include="core\features\movement\air_stuck\air_log.h" />
     <ClInclude Include="core\features\movement\air_stuck\air_stuck.h" />
+    <ClInclude Include="core\features\movement\corner_stuck\corner_stuck_search.h" />
     <ClInclude Include="core\features\movement\edgebug\eb_logic.h" />
     <ClInclude Include="core\features\movement\edgebug\eb_scout.h" />
     <ClInclude Include="core\features\movement\fireman\command.h" />

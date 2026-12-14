@@ -1,5 +1,7 @@
 #include "draw_hook.h"
 #include "fx.h"
+#include "../world/vp_sky.h"
+#include "../world/vp_rain.h"
 
 #include "../../utils/utils.h"
 #include "../../../valve/math/math.h"
@@ -70,7 +72,7 @@ namespace
 	int g_registered = 0; /* game thread: 0 not tried, 1 on, -1 failed */
 	void* g_service  = nullptr;
 
-	bool wanted( ) { return n_motion_blur::wanted( ) || view_flip_wanted( ) || n_ambient_occlusion::wanted( ); }
+	bool wanted( ) { return n_vp_sky::wanted( ) || n_motion_blur::wanted( ) || view_flip_wanted( ) || n_ambient_occlusion::wanted( ) || n_vp_rain::droplets_wanted( ); }
 
 	/* render thread */
 	bool g_done = false, g_flipped = false;
@@ -162,6 +164,10 @@ namespace
 
 		n_fx::gpu_mark( "scene" );
 		n_scene_depth::own( true );
+		/* live sky first: the back of the scene, every later pass takes it along */
+		if ( n_vp_sky::wanted( ) )
+			n_vp_sky::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
+		n_fx::gpu_mark( "live sky" );
 		/* ao first: part of the scene, blur takes it along */
 		if ( n_ambient_occlusion::wanted( ) )
 			n_ambient_occlusion::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
@@ -171,6 +177,10 @@ namespace
 			++g_drawn;
 		n_scene_depth::own( false );
 		n_fx::gpu_mark( "motion blur" );
+		/* lens rain after the blur: drops stay sharp */
+		if ( n_vp_rain::droplets_wanted( ) )
+			n_vp_rain::droplets_run( frame );
+		n_fx::gpu_mark( "rain droplets" );
 		/* last: blur history stays in game space */
 		g_flipped = view_flip_hud_point( frame );
 		n_fx::gpu_mark( "flip world" );
@@ -203,7 +213,7 @@ void n_hud_point::on_present( )
 	if ( !wanted( ) || !n_fx::in_game( ) )
 		return;
 
-	if ( ( n_motion_blur::wants_depth( ) || n_ambient_occlusion::wanted( ) ) && n_draw_hook::install( ) && n_scene_depth::install( ) )
+	if ( ( n_vp_sky::wanted( ) || n_motion_blur::wants_depth( ) || n_ambient_occlusion::wanted( ) ) && n_draw_hook::install( ) && n_scene_depth::install( ) )
 		n_scene_depth::on_present( g_desc.Width, g_desc.Height );
 
 	if ( !g_hook.load( ) ) {

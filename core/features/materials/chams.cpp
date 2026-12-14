@@ -1,6 +1,7 @@
 #include "materials.h"
 #include "../esp/inner_glow.h"
 #include "../../config/variables.h"
+#include "../world/vp_sky.h"
 
 #include <algorithm>
 #include <atomic>
@@ -27,6 +28,7 @@ namespace
 		kind_arms,
 		kind_weapon,
 		kind_item,           // vp_items dropped item groups
+		kind_sky,            // vp_sky sky chams dome
 		kind_max
 	};
 
@@ -105,6 +107,7 @@ namespace
 		group_t m_weapon;
 		group_t m_item_vis[ 6 ];
 		group_t m_item_invis[ 6 ];
+		group_t m_sky;
 
 		std::atomic< void** > m_mats[ variant_max ][ mat_style_max ]{ };
 		std::atomic< void** > m_none{ nullptr };
@@ -1221,6 +1224,8 @@ namespace
 	int kind_of( const int owner )
 	{
 		const int key = owner + 1;
+		if ( owner >= 0 && owner == n_vp_sky::dome_owner( ) )
+			return kind_sky;
 		if ( g_chams.m_enemy_enable.load( std::memory_order_relaxed ) ) {
 			if ( holds( g_chams.m_enemies, 64, key ) )
 				return kind_enemy;
@@ -1470,6 +1475,14 @@ void n_materials::chams_frame( const bool restore )
 		sync_group( g_chams.m_item_vis[ g ], n_vp_items::chams_layers( g, false ), n_vp_items::chams_colors( g, false ) );
 		sync_group( g_chams.m_item_invis[ g ], n_vp_items::chams_layers( g, true ), n_vp_items::chams_colors( g, true ) );
 	}
+	{
+		/* sky chams: menu id ( 1 + style ) like the esp layer lists */
+		static std::vector< int > s_sky_layer( 1 );
+		static std::vector< c_color > s_sky_color( 1 );
+		s_sky_layer[ 0 ] = GET_VARIABLE( g_variables.m_vp_sky_chams, bool ) ? GET_VARIABLE( g_variables.m_vp_sky_chams_material, int ) : -1;
+		s_sky_color[ 0 ] = GET_VARIABLE( g_variables.m_vp_sky_chams_color, c_color );
+		sync_group( g_chams.m_sky, s_sky_layer, s_sky_color );
+	}
 
 	const int enemies = update_enemies( );
 
@@ -1554,6 +1567,9 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 			s_logged = true;
 			MESSAGE_INFO( "[vp_items] item chams drawn: owner %d group %d", owner, g );
 		}
+	} else if ( kind == kind_sky ) {
+		/* the dome's own nuke material never draws: layer only ( amphs draw_ghost ) */
+		vis = &g_chams.m_sky;
 	}
 
 	const int invis_count = invis ? invis->m_count.load( std::memory_order_relaxed ) : 0;

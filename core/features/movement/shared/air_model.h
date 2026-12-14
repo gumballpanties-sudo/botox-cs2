@@ -42,6 +42,7 @@ namespace AirModel
 		Vector3D From, To, Normal;
 		float Fraction = 0.f, Counted = 0.f;
 		bool Solid = false, Ducked = false;
+		Vector3D V;                   // the velocity the sweep moves at
 	};
 	struct BumpLog
 	{
