@@ -116,6 +116,8 @@ namespace
 	int NativeTried = 0;                // native fallback trials of this command
 	MovePlan CrossCatch;                // crossing cmd: a game trial's catch, sent only when the wall search holds none
 	bool HaveCrossCatch = false;
+	bool HeldAbove = false;             // this cmd: perched on a higher top than the measured ledge (kerb step)
+	MovePlan AbovePushes[4];            // pushes off the wall for HeldAbove, tried when the wall search's pick lands
 	char NativeDiag[640] = {};          // diag 12-11: each native trial's end this command
 	int NativeDiagLen = 0;
 	char WayDiag[900] = {};             // diag 12-11: FindWay trials this command
@@ -1493,7 +1495,7 @@ namespace
 
 	// candidates verified on the game's movement, not a model. Log 12-06 07:35: model
 	// "no command stays" 29 cmds in a row while the game held the hull on that lip. One native tick: still on the edge, `room` = gap left.
-	bool NativeKeeps(Search& search, const Rim& edge, const MovePlan& plan, float& room)
+	bool NativeKeeps(Search& search, const Rim& edge, const MovePlan& plan, float& room, TrialResult* end = nullptr)
 	{
 		TrialResult after;
 		search.Save.Restore(search.Command);
@@ -1507,6 +1509,8 @@ namespace
 				return true;
 			}, true);
 		search.Save.Restore(search.Command);
+		if (end)
+			*end = after;
 		if (after.Ok && NativeDiagLen < static_cast<int>(sizeof(NativeDiag)) - 120)
 			NativeDiagLen += std::snprintf(NativeDiag + NativeDiagLen, sizeof(NativeDiag) - NativeDiagLen, " [yaw %+.1f f %.0f l %.0f: land %d gap %.4f vz %.2f slope vz %.2f h %.3f top %.3f]",
 				WrapYaw(plan.Yaw - State.ViewYaw), plan.Forward, plan.Left, after.Landed ? 1 : 0, GapTo(search, edge, after.Origin), after.Velocity.z,
@@ -2067,6 +2071,30 @@ namespace
 			return take(picks.Items[live]);
 		}
 
+		// live 12-14 nuke kerbs 0.5 step down: Measure found the lower kerb while the hull still perched on the upper one, the approach push pulled it off
+		// online 12-14: a catch right inside the step (ride not counted yet, Held 0) was pushed off the same way: a top just under the box counts too
+		const auto perched = [&]() -> bool
+			{
+				if (State.Held > 0)
+					return true;
+				CGameTrace under{};
+				--TracesLeft;
+				TraceHull("pixelsurf perch", start.Origin, Vector3D(start.Origin.x, start.Origin.y, start.Origin.z - 0.125f), Vector3D(-16.f, -16.f, 0.f), Vector3D(16.f, 16.f, 1.f), under);
+				return ValidHit(under) && under.Normal.z > 0.3f;
+			};
+		if (start.Velocity.z > ON_EDGE_SPEED && start.Velocity.z <= 2.f && start.Origin.z - TopAt(edge, start.Origin) > 0.2f && perched())
+		{
+			HeldAbove = true;
+			const float away = start.Velocity.x * search.NormalX + start.Velocity.y * search.NormalY;
+			int k = 0;
+			for (float more : { 0.02f, 0.04f, 0.06f, 0.1f })
+			{
+				float x, y;
+				AbovePushes[k++] = KeyFor(search, edge, start, away - SpeedTo(-more), x, y);
+			}
+			return no("held over a higher top");
+		}
+
 		// down to the command that crosses its height
 		AirModel::Player player = start;
 		MovePlan first;
@@ -2091,9 +2119,6 @@ namespace
 						return no("cannot be next to it in time");
 					break;
 				}
-				if (gap < 0.0005f || gap > 0.0315f)
-					return no("not next to it");
-
 				// hull kerbs (nuke 12-13): model draws blind there, standing jumps crossing 0.03..0.17 over the top all fell. Kept for PixelSurfClassic
 				const auto nativeCatch = [&](const char* why) -> bool
 					{
@@ -2107,33 +2132,71 @@ namespace
 						if (!ValidHit(hull) || PhysicsMesh::MeshOf(hull))
 							return no(why);
 
+						// live 12-14: rounded hull edge, perch = thin band between "off" and "landed" aims; a perch-height kick (vz -6.3, 85 u/s out) is no catch
+						constexpr float CATCH_AWAY = 5.f;
 						const float away = player.Velocity.x * search.NormalX + player.Velocity.y * search.NormalY;
 						MovePlan best;
-						float most = -FLT_MAX;
-						int tried = 0;
-						for (float aim : { 1.f, 0.021f, 0.0276f, 0.014f, 0.034f, 0.008f, 0.045f, 0.002f, 0.06f, -0.005f, 0.08f, -0.015f, -0.03f })
+						TrialResult bestEnd{};
+						float calmest = FLT_MAX, outAim = FLT_MAX, landAim = -FLT_MAX;
+						int tried = 0, halved = 0;
+						char ends[300];
+						int endsLen = 0;
+						ends[0] = 0;
+						// 1 = no key
+						const auto tryAim = [&](float aim) -> char
+							{
+								float x, y, room = 0.f;
+								const MovePlan plan = aim == 1.f ? MovePlan{ .Yaw = State.ViewYaw } : KeyFor(search, edge, player, away - SpeedTo(gap - aim), x, y);
+								++tried;
+								++NativeTried;
+								TrialResult end{};
+								const bool keeps = NativeKeeps(search, edge, plan, room, &end);
+								const float endAway = end.Velocity.x * search.NormalX + end.Velocity.y * search.NormalY;
+								char what = !end.Ok ? '?' : end.Landed ? 'L' : keeps && endAway <= CATCH_AWAY ? 'C' : 'O';
+								if (what == 'C' && endAway < calmest)
+								{
+									calmest = endAway;
+									best = plan;
+									bestEnd = end;
+								}
+								if (aim != 1.f && what == 'L')
+									landAim = (std::max)(landAim, aim);
+								else if (aim != 1.f && (what == 'O' || what == 'C'))
+									outAim = (std::min)(outAim, aim);
+								if (endsLen < static_cast<int>(sizeof(ends)) - 16)
+									endsLen += std::snprintf(ends + endsLen, sizeof(ends) - endsLen, " %+.4f%c", aim == 1.f ? 0.f : aim, aim == 1.f ? 'n' : what);
+								return what;
+							};
+						for (float aim : { 1.f, 0.021f, 0.008f, -0.015f, -0.08f, -0.5f, 0.0276f, 0.014f, 0.002f, -0.005f, -0.03f, -0.2f, 0.034f, 0.045f, 0.06f, 0.08f })
 						{
 							if (ElapsedMs(search) > HOLD_BUDGET_MS - NATIVE_ROOM_MS)
 								break;
-							float x, y, room = 0.f;
-							// 1 = no key
-							const MovePlan plan = aim == 1.f ? MovePlan{ .Yaw = State.ViewYaw } : KeyFor(search, edge, player, away - SpeedTo(gap - aim), x, y);
-							++tried;
-							++NativeTried;
-							if (NativeKeeps(search, edge, plan, room) && room > most)
-							{
-								most = room;
-								best = plan;
-							}
+							tryAim(aim);
+						}
+						for (int k = 0; k < 8 && calmest == FLT_MAX && landAim > -FLT_MAX && outAim < FLT_MAX && landAim < outAim && outAim - landAim > 0.0004f &&
+							ElapsedMs(search) <= HOLD_BUDGET_MS; ++k)
+						{
+							++halved;
+							tryAim((landAim + outAim) * 0.5f);
 						}
 						static ULONGLONG nativeCatchLog = 0;
-						if (Every(nativeCatchLog, 250))
-							MESSAGE_INFO("[ps] crossing cmd (%s): %s of %d game trials (%.2f over the top, vz %.0f, gap %.4f)%s", why, most > -FLT_MAX ? "caught by one" : "caught by none", tried,
-								player.Origin.z - TopAt(edge, player.Origin), player.Velocity.z, gap, NativeDiagLen > 0 ? NativeDiag : "");
+						if (Every(nativeCatchLog, 50))
+						{
+							char caught[96] = " none";
+							if (calmest < FLT_MAX)
+								std::snprintf(caught, sizeof(caught), " gap %.4f, %.2f off the wall, vz %.2f, h %.3f", GapTo(search, edge, bestEnd.Origin), calmest, bestEnd.Velocity.z,
+									bestEnd.Origin.z - TopAt(edge, bestEnd.Origin));
+							MESSAGE_INFO("[ps] crossing cmd (%s): %s of %d game trials, %d halving (%.2f over the top, vz %.0f, gap %.4f), land/out bracket %.4f %.4f, caught:%s | aims (n no key, C caught, O off, L landed):%s",
+								why, calmest < FLT_MAX ? "caught by one" : "caught by none", tried, halved, player.Origin.z - TopAt(edge, player.Origin), player.Velocity.z, gap,
+								landAim > -FLT_MAX ? landAim : 0.f, outAim < FLT_MAX ? outAim : 0.f, caught, ends);
+						}
 						CrossCatch = best;
-						HaveCrossCatch = most > -FLT_MAX;
+						HaveCrossCatch = calmest < FLT_MAX;
 						return no(why);
 					};
+				// live 12-14 kerb step: the drop's corner contact left gap 0.0001, too near for the model, the game trials still catch there
+				if (gap < 0.0005f || gap > 0.0315f)
+					return gap > -0.05f && gap < 0.1f ? nativeCatch("not next to it") : no("not next to it");
 
 				Picks picks;
 				CrossDraws(search, edge, player, gap, ElapsedMs(search) + DRAW_MS, 240, picks);
@@ -2401,6 +2464,7 @@ namespace MovementInternal
 		std::fill(LiveOff, LiveOff + 5, NAN);
 		NativeTried = 0;
 		HaveCrossCatch = false;
+		HeldAbove = false;
 		NativeDiag[0] = 0;
 		NativeDiagLen = 0;
 		WayDiag[0] = 0;
@@ -2638,11 +2702,52 @@ namespace MovementInternal
 				way.Yaw = CrossCatch.Yaw;
 				way.Left = CrossCatch.Left;
 			}
+			// live 12-14 kerb step: 3 rides landed on the higher kerb's end corner as the box's back edge passed it; held 0.06 out they dropped and were caught
+			if (HeldAbove)
+			{
+				const auto lands = [&](const Way& w) -> bool
+					{
+						TrialResult after;
+						search.Save.Restore(search.Command);
+						Put(search, w, State.StartForward, State.StartLeft);
+						RunCommandTrial::Run(search.Controller, search.Pawn, search.Command, search.Before, 1, [&](int) -> bool
+							{
+								++search.SimTicks;
+								after.Ok = ReadAfter(search.Pawn, search.Services, after);
+								return true;
+							}, true);
+						search.Save.Restore(search.Command);
+						// online 12-14: the drop off the corner pulled the hull to gap -0.0311 twice, too far in for any catch
+						const bool pulledIn = after.Ok && after.Origin.z < search.Origin.z - 0.1f &&
+							search.GapOf(after.Origin, search.NormalX, search.NormalY, search.Point) < 0.0005f;
+						return !after.Ok || after.Landed || pulledIn;
+					};
+				if (lands(way))
+				{
+					int pick = -1;
+					for (int k = 0; k < 4 && pick < 0; ++k)
+					{
+						Way w{};
+						w.Yaw = AbovePushes[k].Yaw;
+						w.Left = AbovePushes[k].Left;
+						if (!lands(w))
+						{
+							pick = k;
+							way = w;
+						}
+					}
+					MESSAGE_INFO("[ps] ride cmd %d held over a higher top: the wall search's pick lands or drops too far in, %s", State.Held, pick < 0 ? "every push off too" : pick == 0 ? "pushed off 0.02" :
+						pick == 1 ? "pushed off 0.04" : pick == 2 ? "pushed off 0.06" : "pushed off 0.1");
+				}
+			}
 			if (State.Held > 0)
 				MESSAGE_INFO("[ps] native diag ride cmd %d: grad %.4f %.4f, wall search yaw %+.1f f %.0f l %.0f cut %.3f s %+.3f hold %d | wall search trials (s:what slips/first-last):%s | native ends (yaw off view):%s", State.Held, search.GradX, search.GradY,
 					WrapYaw(way.Yaw - State.ViewYaw), way.Forward, way.Left, way.Cut, State.S, State.Hold ? 1 : 0, WayDiagLen > 0 ? WayDiag : " none", NativeDiagLen > 0 ? NativeDiag : " none");
 		}
 
+		// online drop hunt 12-14: the exact yaw (hex) to test offline against the CRT / glibc sin/cos split
+		if (State.Held > 0)
+			MESSAGE_INFO("[ps] ride cmd %d sent yaw %a (view %a), left %.0f cut %.3f", State.Held, way.Yaw, State.ViewYaw, way.Left, way.Cut);
 		State.PlanYaw = way.Yaw;
 		State.PlanForward = way.Forward;
 		State.PlanLeft = way.Left;

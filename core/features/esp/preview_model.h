@@ -25,9 +25,9 @@ namespace n_preview_model
 	/* any thread: agent-space pose at a clock in ms ( idle -> fidget -> idle .. loop, crossfaded ) */
 	pose_t pose_at( unsigned long long ms );
 
-	/* render thread: [ 0 ] visible chams, [ 1 ] occluded chams ( nullptr = no occluded layer ). view_proj = n_preview_proj::front_camera of
-	   the same aspect. false = no device / shader yet */
-	bool render( unsigned int width, unsigned int height, const pose_t& pose, const float view_proj[ 4 ][ 4 ], const float eye[ 3 ], ID3D11ShaderResourceView* out[ 2 ] );
+	/* render thread: [ 0 ] visible chams, [ 1 ] occluded chams ( nullptr = no occluded layer ), [ 2 ] plain opaque silhouette ( glow shape ).
+	   view_proj = n_preview_proj::front_camera of the same aspect. false = no device / shader yet */
+	bool render( unsigned int width, unsigned int height, const pose_t& pose, const float view_proj[ 4 ][ 4 ], const float eye[ 3 ], ID3D11ShaderResourceView* out[ 3 ] );
 
 	/* render thread, ImDrawList callback before AddImage of a target ( then ImDrawCallback_ResetRenderState ): targets hold premultiplied
 	   colour, straight alpha blending would darken it again */

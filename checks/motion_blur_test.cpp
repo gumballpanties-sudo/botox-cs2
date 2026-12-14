@@ -216,6 +216,22 @@ int main( )
 	check( std::fabs( left144 - left360 ) < 1e-4f, "blend: fps independent" );
 	check( blend_weight( 0.f, 0.01f ) == 0.f && blend_weight( 0.01f, 0.f ) == 0.f && blend_weight( 1.f, 1000.f ) <= 0.98f, "blend: weight edges" );
 
+	/* streak history: 400 fps, shutter 1 / 120 s = motion from 4 frames back ( 10 ms ), not 1 */
+	{
+		static vp_history_t hist{ };
+		const float id[ 4 ][ 4 ]{ };
+		check( hist.pick( 1.0, 1.0 / 120.0 ) == -1, "vp history: empty = none" );
+		for ( int i = 0; i < 100; ++i )
+			hist.push( i * 0.0025, id );
+		const double now = 100 * 0.0025;
+		const int p      = hist.pick( now, 1.0 / 120.0 );
+		check( p >= 0 && std::fabs( ( now - hist.m_time[ p ] ) - 0.01 ) < 1e-9, "vp history: newest frame one shutter back" );
+		check( std::fabs( ( now - hist.m_time[ hist.pick( now, 0.0 ) ] ) - 0.0025 ) < 1e-9, "vp history: shutter 0 = last frame" );
+		check( std::fabs( ( now - hist.m_time[ hist.pick( now, 1.0 ) ] ) - 64 * 0.0025 ) < 1e-9, "vp history: too short = oldest kept" );
+		hist.clear( );
+		check( hist.pick( now, 0.0 ) == -1, "vp history: clear" );
+	}
+
 	/* ---- depth streak: camera at origin looking +x. wall at x = 500 below ndc y 0.3, sky above, gun patch at 20 units ---- */
 	{
 		float probe[ 4 ][ 4 ] = { { 2, 0, 0, 1 }, { 0, 3, 1, 0 }, { 0, 0, 1, 4 }, { 1, 0, 0, 1 } }, inv[ 4 ][ 4 ];

@@ -176,6 +176,7 @@
     <ClCompile Include="core\features\movement\leg_surf\accel.cpp" />
     <ClCompile Include="core\features\movement\leg_surf\acquire.cpp" />
     <ClCompile Include="core\features\movement\leg_surf\assist.cpp" />
+    <ClCompile Include="core\features\movement\bounce\auto_bounce.cpp" />
     <ClCompile Include="core\features\movement\leg_surf\bounce.cpp" />
     <ClCompile Include="core\features\movement\leg_surf\candidates.cpp" />
     <ClCompile Include="core\features\movement\leg_surf\commit.cpp" />

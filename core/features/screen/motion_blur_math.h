@@ -324,7 +324,37 @@ namespace n_motion_blur_math
 		return std::clamp( std::max( strength, 0.f ) * ( 1.f / 120.f ) / frame_seconds, 0.f, 20.f );
 	}
 
-	inline bool depth_constants( const float view_proj_now[ 4 ][ 4 ], const float view_proj_last[ 4 ][ 4 ], const float eye[ 3 ], const float width, const float height,
+	/* past view proj ring: streak motion measured over the whole shutter, one frame = per frame mouse count jitter = streak length flickers */
+	struct vp_history_t {
+		static constexpr int k_size = 64;
+		double m_time[ k_size ]{ };
+		float m_vp[ k_size ][ 4 ][ 4 ]{ };
+		int m_head = 0, m_count = 0;
+
+		void clear( ) { m_count = 0; }
+
+		void push( const double time, const float vp[ 4 ][ 4 ] )
+		{
+			m_head           = ( m_head + 1 ) % k_size;
+			m_time[ m_head ] = time;
+			std::memcpy( m_vp[ m_head ], vp, sizeof( float ) * 16 );
+			m_count = std::min( m_count + 1, k_size );
+		}
+
+		/* newest entry at least `shutter` old, else oldest. -1 = empty */
+		int pick( const double now, const double shutter ) const
+		{
+			int idx = -1;
+			for ( int i = 0; i < m_count; ++i ) {
+				idx = ( m_head - i + k_size ) % k_size;
+				if ( now - m_time[ idx ] >= shutter )
+					break;
+			}
+			return idx;
+		}
+	};
+
+	inline bool depth_constants(const float view_proj_now[ 4 ][ 4 ], const float view_proj_last[ 4 ][ 4 ], const float eye[ 3 ], const float width, const float height,
 	                             const float depth_width, const float depth_height, const depth_settings_t& set, float block[ k_depth_rows ][ 4 ] )
 	{
 		std::memset( block, 0, sizeof( float ) * 4 * k_depth_rows );

@@ -24,7 +24,7 @@ void n_menu::impl_t::tab_movement( )
 				ImGui::OptionPopup(
 					"bunny hop settings",
 					[ & ]( ) {
-						ImGui::Checkbox( "legit bhop##mvbhoplegit", &GET_VARIABLE( g_variables.m_mv_bhop_legit, bool ) );
+						ImGui::SliderInt( "hit chance##mvbhophit", &GET_VARIABLE( g_variables.m_mv_bhop_hit_chance, int ), 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp );
 						ImGui::Checkbox( "duck slow landings##mvbhoplandduck", &GET_VARIABLE( g_variables.m_mv_bhop_landing_duck, bool ) );
 					},
 					ImVec2( 220.f, -1.f ) );
@@ -436,6 +436,30 @@ void n_menu::impl_t::tab_movement( )
 						ImGui::SliderFloat( "assist max fov##mvbnfov", &fov, 0.f, 90.f, fov <= 0.f ? "off" : "%.0f deg", ImGuiSliderFlags_AlwaysClamp );
 						auto& ticks = GET_VARIABLE( g_variables.m_mv_bounce_assist_ticks, int );
 						ImGui::SliderInt( "assist max ticks##mvbnticks", &ticks, 0, 64, ticks <= 0 ? "off" : "%d", ImGuiSliderFlags_AlwaysClamp );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "auto bounce", &GET_VARIABLE( g_variables.m_mv_auto_bounce, bool ) );
+			if ( GET_VARIABLE( g_variables.m_mv_auto_bounce, bool ) ) {
+				ImGui::OptionPopup(
+					"auto bounce settings",
+					[ & ]( ) {
+						ImGui::Label( "auto bounce keybind" );
+						ImGui::Keybind( "auto bounce key", &GET_VARIABLE( g_variables.m_mv_auto_bounce_key, key_bind_t ) );
+
+						auto& ab_mode = GET_VARIABLE( g_variables.m_mv_auto_bounce_mode, int );
+						if ( ab_mode < 0 || ab_mode > 2 )
+							ab_mode = 0;
+						ImGui::Combo( "mode##abmode", &ab_mode, "drop in\0keep speed\0stop\0" );
+						ImGui::SliderFloat( "min speed gain", &GET_VARIABLE( g_variables.m_mv_auto_bounce_min_gain, float ), 0.f, 500.f, "%.0f" );
+						ImGui::SliderFloat( "max sim reach##abreach", &GET_VARIABLE( g_variables.m_mv_auto_bounce_reach, float ), 16.f, 512.f, "%.0f u" );
+						ImGui::Checkbox( "auto jump", &GET_VARIABLE( g_variables.m_mv_auto_bounce_jump, bool ) );
+						ImGui::Checkbox( "crouch jump##abcrouch", &GET_VARIABLE( g_variables.m_mv_auto_bounce_crouch, bool ) );
+						ImGui::Checkbox( "auto align##abalign", &GET_VARIABLE( g_variables.m_mv_auto_bounce_align, bool ) );
+						ImGui::Checkbox( "visualize##abviz", &GET_VARIABLE( g_variables.m_mv_auto_bounce_visualize, bool ) );
+						ImGui::ColorEdit4( "visualize color##abvizcolor", &GET_VARIABLE( g_variables.m_mv_auto_bounce_visualize_color, c_color ),
+						                   color_picker_alpha_flags );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
@@ -1002,8 +1026,8 @@ void n_menu::impl_t::tab_movement( )
 
 						/* only lamps of live features; config indices stay e_keybind_indicators */
 						static const std::vector< const char* > key_names = { "edgebug", "edge skip", "pixelsurf", "edgejump", "longjump", "minijump", "jumpbug",
-						                                                      "texturebug", "headsurf", "bounce", "airstuck", "air strafe", "fast ladder", "fireman", "ladder glide" };
-						static const std::vector< int > key_map = { key_eb, key_es, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_hs, key_bounce, key_as, key_st, key_fl, key_fr, key_lg };
+						                                                      "texturebug", "headsurf", "bounce", "auto bounce", "airstuck", "air strafe", "fast ladder", "fireman", "ladder glide" };
+						static const std::vector< int > key_map = { key_eb, key_es, key_ps, key_ej, key_lj, key_mj, key_jb, key_tb, key_hs, key_bounce, key_ab, key_as, key_st, key_fl, key_fr, key_lg };
 						auto& key_items = GET_VARIABLE( g_variables.m_key_indicators, std::vector< bool > );
 						std::vector< bool > key_shown;
 						for ( const int index : key_map )
@@ -1029,7 +1053,7 @@ void n_menu::impl_t::tab_movement( )
 
 							for ( int i = 0; i < label_max && i < static_cast< int >( labels.size( ) ); i++ ) {
 								if ( i != label_eb && i != label_es && i != label_ps && i != label_ej && i != label_lj && i != label_mj && i != label_jb && i != label_tb &&
-								     i != label_hs && i != label_bounce && i != label_air && i != label_as && i != label_fl && i != label_fr && i != label_lg )
+								     i != label_hs && i != label_bounce && i != label_ab && i != label_air && i != label_as && i != label_fl && i != label_fr && i != label_lg )
 									continue;
 								ImGui::PushID( i );
 								ImGui::SetCursorPosY( ImGui::GetCursorPosY( ) - 7.f - ( i > 0 ? ImGui::GetStyle( ).ItemSpacing.y : 0.f ) );

@@ -110,6 +110,7 @@ void Movement::Run(CUserCmd* pCommand)
 		LegSurfActive = false;
 		EdgeSkipActive = false;
 		ResetFireman();
+		ResetAutoBounce();
 		return;
 	}
 
@@ -190,6 +191,7 @@ void Movement::Run(CUserCmd* pCommand)
 	if (state.OnLadder)
 	{
 		HeadSurfActive = false;
+		ResetAutoBounce();
 
 		// only the fireman writes in ladder movement while it owns it
 		Fireman(pCommand, frHeld, frSide, nullptr);
@@ -251,9 +253,11 @@ void Movement::Run(CUserCmd* pCommand)
 		: (RiseBugActive || HeadSurfActive) ? "Rise Bug / Wallsurf owns command" : nullptr;
 	if (!frFirst)
 		Fireman(pCommand, frHeld, frSide, frOwner);
-	if (earlier || FiremanActive)
+	// auto bounce: after the rides, before the jumps / strafes (its cmds keep their move; the bhop presses its owed jump)
+	const bool abOwns = AutoBounce(pCommand, Pre, earlier || FiremanActive);
+	if (earlier || FiremanActive || abOwns)
 	{
-		if (FiremanActive && Record.StepCount)
+		if ((FiremanActive || abOwns) && Record.StepCount)
 			SortSubtickSteps(pCommand);
 		return;
 	}
@@ -290,4 +294,5 @@ void Movement::Paint()
 	DrawRiseBug();
 	DrawHeadSurf();
 	DrawEdgeBug();
+	DrawAutoBounce();
 }

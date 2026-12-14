@@ -98,6 +98,15 @@ namespace MovementInternal
 	void NullStrafes(CUserCmd* pCommand, const PreState& pre);
 	void LegitStrafe(CUserCmd* pCommand, const PreState& pre);
 
+	// ---- bounce\auto_bounce.cpp ----
+
+	// after the rides (yield = one of them / the fireman has the cmd): true = it wrote this cmd's move, nothing after it moves
+	bool AutoBounce(CUserCmd* pCommand, const PreState& pre, bool yield);
+	void ResetAutoBounce();
+	void DrawAutoBounce();
+	// the bounce owes a jump on its landing: the bhop presses it in this cmd as if jump were held
+	extern uint32_t AutoBounceJumpCommand;
+
 	// "performed" signals: the cmd number the trick was actually written into (indicators / sounds read these)
 	extern uint32_t EdgeJumpCommand;
 	extern uint32_t LadderJumpCommand;

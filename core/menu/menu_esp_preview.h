@@ -66,10 +66,11 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 		float camera[ 4 ][ 4 ], eye[ 3 ];
 		n_preview_proj::menu_camera( body_size.x / body_size.y, camera, eye );
 		const n_preview_model::pose_t pose = n_preview_model::pose_at( GetTickCount64( ) );
-		ID3D11ShaderResourceView* views[ 2 ]{ };
+		ID3D11ShaderResourceView* views[ 3 ]{ };
 		n_preview_model::render( agent_w, agent_h, pose, camera, eye, views );
 		ID3D11ShaderResourceView* const agent = views[ 0 ];
 		ID3D11ShaderResourceView* const twin  = views[ 1 ];
+		ID3D11ShaderResourceView* const shape = views[ 2 ];
 
 		const float split_x = body.x + body_size.x * s_split;
 		if ( interactive ) {
@@ -91,7 +92,7 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 
 		if ( agent ) {
 			list->PushClipRect( body, ImVec2( split_x, body_end.y ), true );
-			n_esp::draw_preview_glow( list, agent, img_min, img_max, true );
+			n_esp::draw_preview_glow( list, shape, img_min, img_max, true );
 			list->AddCallback( n_preview_model::premultiplied_blend, nullptr );
 			list->AddImage( static_cast< ImTextureID >( agent ), img_min, img_max );
 			list->AddCallback( ImDrawCallback_ResetRenderState, nullptr );
@@ -104,7 +105,7 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 			if ( agent ) {
 				list->PushClipRect( ImVec2( split_x, body.y ), body_end, true );
 				/* twin may draw nothing ( occluded chams off ): outline from the visible agent, same pose + camera */
-				n_esp::draw_preview_glow( list, agent, img_min, img_max, false );
+				n_esp::draw_preview_glow( list, shape, img_min, img_max, false );
 				if ( twin ) {
 					list->AddCallback( n_preview_model::premultiplied_blend, nullptr );
 					list->AddImage( static_cast< ImTextureID >( twin ), img_min, img_max );
@@ -114,7 +115,7 @@ inline float draw_esp_preview_window( const ImVec2& anchor, bool interactive )
 			}
 		}
 
-		if ( auto* glow = n_inner_glow::preview_overlay( agent, agent_w, agent_h, ( split_x - img_min.x ) / img_size.x ) ) {
+		if ( auto* glow = n_inner_glow::preview_overlay( shape, agent_w, agent_h, ( split_x - img_min.x ) / img_size.x ) ) {
 			list->PushClipRect( body, body_end, true );
 			list->AddImage( static_cast< ImTextureID >( glow ), img_min, img_max );
 			list->PopClipRect( );

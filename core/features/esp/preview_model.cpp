@@ -221,6 +221,8 @@ float4 ps_main( ps_in i, bool front : SV_IsFrontFace ) : SV_Target
         specular += ( f0 * ab.x + ab.y ) * env( reflect( -v, n ), rough ) * ( g_mode.x > 2.5 ? 0.0 : 1.0 );
         if ( g_mode.x > 2.5 )
             specular = 0.0;
+        else if ( g_mode.x < 0.5 )
+            specular *= 0.3;
         col = albedo * ( 1.0 - metal ) * ( diffuse + ambient * ao ) + specular * ao;
 
         if ( g_mode.x > 0.5 && g_mode.x < 1.5 ) {
@@ -388,12 +390,12 @@ float4 ps_main( ps_in i, bool front : SV_IsFrontFace ) : SV_Target
 		ID3D11BlendState *m_alpha = nullptr, *m_add = nullptr, *m_premultiplied = nullptr;
 		ID3D11DepthStencilState *m_depth_write = nullptr, *m_depth_test = nullptr;
 
-		/* per size: msaa colour + depth, resolved into out[ 2 ] */
+		/* per size: msaa colour + depth, resolved into out[ 3 ] */
 		UINT m_width = 0, m_height = 0, m_samples = 1;
 		ID3D11Texture2D *m_ms_color = nullptr, *m_ms_depth = nullptr;
 		ID3D11RenderTargetView* m_ms_rtv = nullptr;
 		ID3D11DepthStencilView* m_ms_dsv = nullptr;
-		n_fx::target_t m_out[ 2 ]{ };
+		n_fx::target_t m_out[ 3 ]{ };
 	} g_gpu{ };
 
 	template < class T >
@@ -682,9 +684,9 @@ n_preview_model::pose_t n_preview_model::pose_at( const unsigned long long ms )
 }
 
 bool n_preview_model::render( const unsigned int width, const unsigned int height, const pose_t& pose, const float view_proj[ 4 ][ 4 ], const float eye[ 3 ],
-                              ID3D11ShaderResourceView* out[ 2 ] )
+                              ID3D11ShaderResourceView* out[ 3 ] )
 {
-	out[ 0 ] = out[ 1 ] = nullptr;
+	out[ 0 ] = out[ 1 ] = out[ 2 ] = nullptr;
 	if ( g_released.load( ) || !width || !height || width > 4096 || height > 4096 )
 		return false;
 	std::lock_guard lock( n_fx::g_lock );
@@ -734,21 +736,26 @@ bool n_preview_model::render( const unsigned int width, const unsigned int heigh
 	const D3D11_VIEWPORT viewport{ 0.f, 0.f, static_cast< float >( width ), static_cast< float >( height ), 0.f, 1.f };
 	context->RSSetViewports( 1, &viewport );
 
-	for ( int side = 0; side < 2; ++side ) {
+	/* side 2 = plain silhouette for glow / inner glow: chams alpha ( fresnel ) must not shape the outline. no visible layers = side 0 already is it */
+	for ( int side = 0; side < 3; ++side ) {
 		/* occluded side without layers = nothing there, like the game */
 		if ( side == 1 && !counts[ 1 ] )
 			continue;
+		if ( side == 2 && !counts[ 0 ] ) {
+			out[ 2 ] = out[ 0 ];
+			continue;
+		}
 		const float clear[ 4 ]{ };
 		context->ClearRenderTargetView( g_gpu.m_ms_rtv, clear );
 		context->ClearDepthStencilView( g_gpu.m_ms_dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.f, 0 );
 		context->OMSetRenderTargets( 1, &g_gpu.m_ms_rtv, g_gpu.m_ms_dsv );
 		/* enemy chams match the pawn only, the held gun keeps its own look */
 		static const look_t s_original{ };
-		if ( side == 0 )
+		if ( side != 1 )
 			draw_pass( context, s_original, 0xffffffffu, eye, true );
-		if ( !counts[ side ] )
+		if ( side == 2 || !counts[ side ] )
 			draw_pass( context, s_original, 0xffffffffu, eye, false );
-		for ( int i = 0; i < counts[ side ]; ++i ) {
+		for ( int i = 0; side < 2 && i < counts[ side ]; ++i ) {
 			const int style          = layers[ side ][ i ].style;
 			const std::uint32_t rgba = layers[ side ][ i ].rgba;
 			draw_pass( context, style >= 1 ? chams_look( style - 1, side == 1, ( rgba >> 24 ) == 255 ) : s_original, rgba, eye, false );

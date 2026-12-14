@@ -41,12 +41,11 @@ namespace
 	double g_last_blend  = 0.0;
 	float g_last_weight  = 0.f;
 
-	float g_last_view_proj[ 4 ][ 4 ]{ };
+	math::vp_history_t g_vp_history{ };
 	float g_frame_view_proj[ 4 ][ 4 ]{ };
 	bool g_frame_view_proj_ok = false;
 	bool g_streak_ok        = false;
 	unsigned g_streak_cuts  = 0;
-	double g_last_streak    = 0.0;
 
 	const std::string k_depth_ms = std::string( "#define MS 1\n" ) + math::k_depth_shader;
 	const std::string k_blend_gun    = std::string( "#define GUN 1\n" ) + math::k_blend_shader;
@@ -96,12 +95,17 @@ namespace
 			return false;
 		const float( &view_proj )[ 4 ][ 4 ] = scene.m_view_proj;
 
-		const double gap   = now - g_last_streak;
-		const bool history = g_streak_ok && gap > 0.0 && gap < 0.1 && snapshot.m_cuts == g_streak_cuts;
+		const float strength = std::max( GET_VARIABLE( g_variables.m_true_motion_blur_camera, float ), 0.f );
+		if ( !g_streak_ok || snapshot.m_cuts != g_streak_cuts )
+			g_vp_history.clear( );
+		const int picked   = g_vp_history.pick( now, strength / 120.0 );
+		const double gap   = picked >= 0 ? now - g_vp_history.m_time[ picked ] : 0.0;
+		const bool history = picked >= 0 && gap > 0.0 && gap < 0.1;
+		if ( picked >= 0 && !history )
+			g_vp_history.clear( );
 		float last[ 4 ][ 4 ];
-		std::memcpy( last, g_last_view_proj, sizeof( last ) );
-		std::memcpy( g_last_view_proj, view_proj, sizeof( view_proj ) );
-		g_last_streak = now;
+		std::memcpy( last, history ? g_vp_history.m_vp[ picked ] : view_proj, sizeof( last ) );
+		g_vp_history.push( now, view_proj );
 		g_streak_cuts = snapshot.m_cuts;
 		g_streak_ok   = true;
 

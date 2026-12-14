@@ -1,6 +1,8 @@
 #include "hooks.h"
 
 #include <d3d11.h>
+#include <atomic>
+#include <cmath>
 
 namespace {
 
@@ -109,6 +111,50 @@ bool create_hook_at( const char* name, void* address, void** original, void* det
     return true;
 }
 
+// Online servers are Linux: their tier0 V_sinf / V_cosf / V_sincosf jump to glibc (correctly rounded in practice), ours are the MSVC
+// CRT, 1 ulp off on 0.26% of angles (AngleVectors -> wish direction). Round once from double here so prediction and trials match.
+using SinFn = float( __cdecl* )( float );
+using SinCosFn = void( __cdecl* )( float, float*, float* );
+SinFn o_sinf{}, o_cosf{};
+SinCosFn o_sincosf{};
+std::atomic< uint64_t > g_math_calls{}, g_math_changed{};
+std::atomic< uint64_t > g_math_logged{};
+
+void count_math( bool changed )
+{
+    g_math_calls.fetch_add( 1, std::memory_order_relaxed );
+    if ( changed )
+        g_math_changed.fetch_add( 1, std::memory_order_relaxed );
+    const uint64_t now = GetTickCount64();
+    uint64_t last = g_math_logged.load( std::memory_order_relaxed );
+    if ( now - last > 30000 && g_math_logged.compare_exchange_strong( last, now ) )
+        MESSAGE_INFO( "[math] tier0 sin/cos rounded like glibc: %llu calls, %llu differ from the CRT result", static_cast< unsigned long long >( g_math_calls.load() ),
+            static_cast< unsigned long long >( g_math_changed.load() ) );
+}
+
+float __cdecl hk_sinf( float x )
+{
+    const float r = static_cast< float >( std::sin( static_cast< double >( x ) ) );
+    count_math( r != o_sinf( x ) );
+    return r;
+}
+
+float __cdecl hk_cosf( float x )
+{
+    const float r = static_cast< float >( std::cos( static_cast< double >( x ) ) );
+    count_math( r != o_cosf( x ) );
+    return r;
+}
+
+void __cdecl hk_sincosf( float x, float* s, float* c )
+{
+    float os, oc;
+    o_sincosf( x, &os, &oc );
+    *s = static_cast< float >( std::sin( static_cast< double >( x ) ) );
+    *c = static_cast< float >( std::cos( static_cast< double >( x ) ) );
+    count_math( *s != os || *c != oc );
+}
+
 } // namespace
 
 bool HooksManager::Setup()
@@ -149,6 +195,13 @@ bool HooksManager::Setup()
 	CreateHook("CheckFalling", "client.dll", "40 55 57 48 81 EC C8 01 00 00 48 83 79 38 00 48 8B EA 48 8B", false, &CheckFallingHook::oCheckFalling, CheckFallingHook::hkCheckFalling);
 	CreateHook("FireEventClientSide", "client.dll", "40 53 56 41 54 48 83 EC 30 48 8B F2 48 8D 99 E0 00 00 00", false, &FireEventClientSide::oFireEventClientSide, FireEventClientSide::hkFireEventClientSide);
 	CreateHook("DrawGlow", "client.dll", "40 53 48 83 EC 20 48 8B 54 24 ? 48 8D 59 30 48 8B CB", false, &DrawGlow::oDrawGlow, DrawGlow::hkDrawGlow);
+	if ( const HMODULE tier0 = GetModuleHandleA( "tier0.dll" ) )
+	{
+		create_hook_at( "tier0 V_sinf", reinterpret_cast< void* >( GetProcAddress( tier0, "V_sinf" ) ), reinterpret_cast< void** >( &o_sinf ), reinterpret_cast< void* >( hk_sinf ) );
+		create_hook_at( "tier0 V_cosf", reinterpret_cast< void* >( GetProcAddress( tier0, "V_cosf" ) ), reinterpret_cast< void** >( &o_cosf ), reinterpret_cast< void* >( hk_cosf ) );
+		create_hook_at( "tier0 V_sincosf", reinterpret_cast< void* >( GetProcAddress( tier0, "V_sincosf" ) ), reinterpret_cast< void** >( &o_sincosf ),
+			reinterpret_cast< void* >( hk_sincosf ) );
+	}
     Features::Setup();
     return true;
 }

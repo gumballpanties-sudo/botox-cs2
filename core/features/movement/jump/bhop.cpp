@@ -275,7 +275,9 @@ namespace MovementInternal
 	{
 		RepressHop(pCommand, pre);
 		const uint32_t command = pCommand->CommandNumber;
-		if (!GET_VARIABLE(g_variables.m_mv_bhop, bool))
+		// auto bounce owes a jump on its landing: pressed here with the bhop's timing, jump held or not, bhop on or not
+		const bool bounceJump = AutoBounceJumpCommand == command;
+		if (!GET_VARIABLE(g_variables.m_mv_bhop, bool) && !bounceJump)
 		{
 			SkipLog(command, pre, "bunny hop off in the menu");
 			return;
@@ -299,7 +301,7 @@ namespace MovementInternal
 		const bool autohop = ConVarBool("sv_autobunnyhopping");
 
 		// a ladder's jump is its own (holding jump on it must stay a ladder jump)
-		if (!(pre.Buttons & IN_JUMP) || DelayHopCommand == command || MoveTypeNow() != MOVETYPE_WALK)
+		if (!((pre.Buttons & IN_JUMP) || bounceJump) || DelayHopCommand == command || MoveTypeNow() != MOVETYPE_WALK)
 		{
 			SkipLog(command, pre, DelayHopCommand == command ? "delay hop owns the jump" : "not walking");
 			return;
@@ -344,17 +346,17 @@ namespace MovementInternal
 			return;
 		}
 
-		// legit: ~15% of the landings left out on purpose, rolled once per landing (a miss in the air tick = the ground tick
-		// presses at its start, a late hop)
+		// hit chance: rolled once per landing (a miss in the air tick = the ground tick presses at its start, a late hop)
 		static uint32_t legitRollCommand = 0;
-		if (!autohop && GET_VARIABLE(g_variables.m_mv_bhop_legit, bool) && legitRollCommand + 1 != command)
+		const int hitChance = GET_VARIABLE(g_variables.m_mv_bhop_hit_chance, int);
+		if (!autohop && !bounceJump && hitChance < 100 && legitRollCommand + 1 != command)
 		{
 			legitRollCommand = command;
 			static uint32_t rngState = 0xDEADBEEFu;
 			rngState ^= rngState << 13;
 			rngState ^= rngState >> 17;
 			rngState ^= rngState << 5;
-			if ((rngState % 100u) < 15u)
+			if (static_cast<int>(rngState % 100u) >= hitChance)
 			{
 				static ULONGLONG lastMiss = 0;
 				if (LogEvery(lastMiss, 1000))
@@ -367,8 +369,12 @@ namespace MovementInternal
 			return;
 
 		when = GetWhen(pCommand, (std::max)(when, timing.NextJumpFrac));
-		if (!AddJumpStep(pCommand, false, when) || !AddJumpStep(pCommand, true, when))
+		// the bounce's jump with jump not held: a tap (press + let go, the edge jump's), else release + press of the held one
+		const bool tap = bounceJump && !(pre.Buttons & IN_JUMP);
+		if (tap ? (!AddJumpStep(pCommand, true, when) || !AddJumpStep(pCommand, false, when)) : (!AddJumpStep(pCommand, false, when) || !AddJumpStep(pCommand, true, when)))
 			return;
+		if (tap)
+			DropRecorded(pCommand, IN_JUMP, true);
 
 		BunnyHopCommand = command;
 		Prediction::HopCommand = command;

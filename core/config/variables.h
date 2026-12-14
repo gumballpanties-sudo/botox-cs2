@@ -958,7 +958,7 @@ namespace n_variables
 		ADD_VARIABLE( float, m_viewmodel_low_fps_rate, 24.f );
 
 		ADD_VARIABLE( bool, m_mv_bhop, false );
-		ADD_VARIABLE( bool, m_mv_bhop_legit, false );
+		ADD_VARIABLE( int, m_mv_bhop_hit_chance, 100 );
 		ADD_VARIABLE( bool, m_mv_air_strafe, false );
 		ADD_VARIABLE( bool, m_mv_air_strafe_directional, true );
 		ADD_VARIABLE( int, m_mv_air_strafe_type, 0 );
@@ -1922,6 +1922,17 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_bhop_landing_duck, false );
 		ADD_VARIABLE( float, m_mv_texture_bug_assist_fov, 30.f ); /* appended 12-09: tb own assist, split off ps */
 		ADD_VARIABLE( int, m_mv_texture_bug_assist_ticks, 32 );
+		/* appended 12-14: auto bounce ( botox csgo ) */
+		ADD_VARIABLE( bool, m_mv_auto_bounce, false );
+		ADD_VARIABLE( key_bind_t, m_mv_auto_bounce_key, key_bind_t( 0, 1 ) );
+		ADD_VARIABLE( float, m_mv_auto_bounce_min_gain, 0.f );
+		ADD_VARIABLE( float, m_mv_auto_bounce_reach, 128.f );
+		ADD_VARIABLE( int, m_mv_auto_bounce_mode, 0 );
+		ADD_VARIABLE( bool, m_mv_auto_bounce_jump, true );
+		ADD_VARIABLE( bool, m_mv_auto_bounce_crouch, false );
+		ADD_VARIABLE( bool, m_mv_auto_bounce_align, false );
+		ADD_VARIABLE( bool, m_mv_auto_bounce_visualize, false );
+		ADD_VARIABLE( c_color, m_mv_auto_bounce_visualize_color, c_color( 120, 200, 255, 255 ) );
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

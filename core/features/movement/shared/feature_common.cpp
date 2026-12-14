@@ -36,6 +36,7 @@ namespace MovementInternal
 			on(g_variables.m_mv_legit_strafe, g_variables.m_mv_legit_strafe_key) ||
 			GET_VARIABLE(g_variables.m_mv_no_ladder_regrab, bool) || GET_VARIABLE(g_variables.m_mv_snap_tap, bool) ||
 			on(g_variables.m_mv_ladder_glide, g_variables.m_mv_ladder_glide_key) || on(g_variables.m_mv_instant_descent, g_variables.m_mv_instant_descent_key) ||
+			on(g_variables.m_mv_auto_bounce, g_variables.m_mv_auto_bounce_key) ||
 			GET_VARIABLE(g_variables.m_mv_null_strafes, bool);
 	}
 
