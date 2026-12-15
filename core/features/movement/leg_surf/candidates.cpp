@@ -10,6 +10,9 @@ namespace LegSurf
 {
 	namespace
 	{
+		constexpr int PROBE_CUTS[] = { 0, 4, 10, 18, 28, 40 }; // RiseProbe: the cuts tried, 64ths after a piece starts
+		constexpr int PROBES = static_cast<int>(sizeof(PROBE_CUTS) / sizeof(PROBE_CUTS[0]));
+
 		constexpr double PI = 3.141592653589793;
 		constexpr double DT = 1.0 / 64.0;
 		constexpr double GCUT = 0.0276437494903803;
@@ -248,9 +251,10 @@ namespace LegSurf
 				StopRule();
 			}
 
-			TickRec Verify(const Plan& p, bool mode1)
+			// known: what Sim just gave for this plan
+			TickRec Verify(const Plan& p, bool mode1, const TickRec* known = nullptr)
 			{
-				const TickRec r = SimPlan(w, start, p);
+				const TickRec r = known ? *known : SimPlan(w, start, p);
 				if (RiseNearMisses && s.Rising && !nested && r.Ok && !r.Ended && !Pass(r) && RiseNearMisses->size() < 64)
 				{
 					Cand c;
@@ -520,7 +524,7 @@ namespace LegSurf
 					r.Bias = static_cast<double>(-((e.Origin.x - s.Pred.x) * s.Nx + (e.Origin.y - s.Pred.y) * s.Ny)) - need;
 				}
 				if (eval)
-					Count(r, Verify(p, !r.FullFirst));
+					Count(r, Verify(p, !r.FullFirst, &e));
 			}
 
 			// 939f0 arc init: 17 points on the end-of-tick reach curve, each insert halves the longest chord
@@ -589,7 +593,7 @@ namespace LegSurf
 				TickRec e;
 				Sim(p, e);
 				if (EdgeHit(e))
-					Count(r, Verify(p, !r.FullFirst));
+					Count(r, Verify(p, !r.FullFirst, &e));
 			}
 
 			void SampleTwo(Rec& r, double target)
@@ -607,7 +611,7 @@ namespace LegSurf
 					return;
 				i = Sim(p, e);
 				if (i >= 0 && EdgeHit(e))
-					Count(r, Verify(p, !r.FullFirst));
+					Count(r, Verify(p, !r.FullFirst, &e));
 			}
 
 			bool Sample(Rec& r, int maxNew)
@@ -755,10 +759,91 @@ namespace LegSurf
 				b.Pool = saved;
 			}
 
+			// deviation: the game cuts the tick itself after a bhop landing (GameCuts), every piece is its own sweep: the push at a line ends
+			// where the crossing piece does. First piece of the plan = the gap the push starts from, not only the gap as it comes.
+			// Lab 12-15, ledge tops, 784 rises: no landing 502 -> 533 (ducked 271 -> 348), after a landing 357 -> 417 (146 -> 212)
+			void PieceFamily(const float* ends, int count)
+			{
+				struct Try
+				{
+					int N, Pool;
+					double End, G1, Ratio;
+					int Fails[4] = {}; // solves out of reach per gap: two and it is left alone
+				};
+				constexpr double AT_CUT[] = { 0.0, 0.012, 0.020, 0.006 }; // gap when the push starts, 0 = as it comes
+				std::vector<Try> tries;
+				double from = 0.0;
+				for (int j = 0; j < count; from = ends[j++])
+				{
+					const double end = ends[j];
+					const int first = static_cast<int>(std::ceil(from * 64.0 - 1e-4));
+					for (int i = 0, n = first; n + 1 <= end * 64.0 && !b.Out() && (!RiseProbe || i < PROBES); ++i, n = RiseProbe ? first + PROBE_CUTS[(std::min)(i, PROBES - 1)] : n + 2)
+					{
+						const Slot& sl = Tick(n);
+						const double f = n * DT, rise = DT * (S.Velocity.z * (end - f) - g * DT * 0.5 * (end * end - f * f));
+						if (sl.Blocked || !(rise > 0.0))
+							continue;
+						const double g1 = 0.03125f <= sl.Gap ? GCUT : static_cast<double>(sl.Gap);
+						const float tS = s.T(sl.Pos.x, sl.Pos.y);
+						const auto add = [&](double dz, int pool)
+							{
+								if (!(0.0 < dz && dz < rise))
+									return;
+								tries.push_back({ n, pool, end, g1, rise / dz - 1.0 });
+							};
+						if (s.LegFlag)
+							for (int i = 0; i < (std::min)(s.LegCount, 8); ++i)
+								if (Over(s.Leg[i], tS - s.Support, tS + s.Support))
+									add(static_cast<double>(LineZ(s.Leg[i], tS - s.Support, tS + s.Support)) - static_cast<double>(sl.Pos.z), 0);
+						double dz = 0.0;
+						if (s.HeadFlag)
+							for (int i = 0; i < (std::min)(s.HeadCount, 8); ++i)
+								if (HeadDz(s.Head[i], n, dz))
+									add(dz, 1);
+					}
+				}
+				for (int k = 0; k < 64; ++k)
+					for (Try& t : tries)
+					{
+						b.Pool = t.Pool;
+						int& fails = t.Fails[k & 3];
+						if (fails >= 2)
+							continue;
+						if (b.Stop || PastSearchTime())
+							return;
+						if (b.Used[b.Pool] >= (RiseProbe ? b.Limit[b.Pool] : b.Limit[b.Pool] / 2))
+							continue;
+						double at = 0.754877666246693 * (k + 1);
+						at -= std::floor(at);
+						const double g1 = (k & 3) && t.N >= 4 ? AT_CUT[k & 3] : t.G1;
+						const double q = t.Ratio * g1, m1 = (std::min)(0.3, q + 0.004), lo = -m1, hi = (std::min)(-0.5 * D, -(std::min)(q - 0.03125, m1));
+						Plan p;
+						TickRec e;
+						if (!SolveTwoPiece(s, t.N, g1, lo + at * (hi - lo), p, t.End))
+						{
+							++fails;
+							continue;
+						}
+						Sim(p, e);
+						if (EdgeHit(e))
+							Verify(p, false, &e);
+					}
+			}
+
 			// L900-1547 bounce mode: head cuts first, then 0, 2, ..., 46; leg ranges kind 0, head ranges kind 1
 			void Rising()
 			{
 				std::vector<int> cuts;
+				float own[7];
+				const int count = GameCuts(w, s.S->Tick + w.Times.Shift, S, own);
+				own[count] = 1.f;
+				PieceFamily(own, count + 1);
+				if (RiseProbe)
+					return;
+				b.Pool = 0;
+				if (count)
+					for (int n = static_cast<int>(std::ceil(own[count - 1] * 64.f - 1e-3f)); n <= 62; n += 2)
+						cuts.push_back(n);
 				if (s.HeadFlag)
 					HeadCuts(cuts);
 				for (int n = 0; n <= 46; n += 2)
@@ -1765,7 +1850,7 @@ namespace LegSurf
 										p.Extra[1] = static_cast<float>(wwDepth);
 									}
 									const int before = emitted;
-									Verify(p, true);
+									Verify(p, true, &e);
 									if (emitted > before)
 										return true;
 								}
@@ -1951,6 +2036,7 @@ namespace LegSurf
 	int CandRuns = 0;
 	bool GlueMode = false;
 	std::vector<Cand>* RiseNearMisses = nullptr;
+	bool RiseProbe = false;
 
 	void Candidates(const World& w, const Sit& s, const Plan* prev, const Emit& emit, Budget& b, bool nested, double* prepass)
 	{

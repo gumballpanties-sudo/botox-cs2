@@ -6,6 +6,8 @@ namespace MovementInternal
 {
 	// first pass of a cmd: search, then the plan kept only if the game's own movement lands where the search said
 	void LegSurfRun(CUserCmd* pCommand, const PreState& pre, const LegSurf::Switches& sw, bool& owns);
+	// this cmd of another ride on the wall (normal, the box's gap): LegSurfRun tries the thin line keeper on it and nothing else
+	void LegSurfTakeOver(uint32_t command, float nx, float ny, float gap, const Vector3D& origin);
 	// RunLast / later passes: the kept plan written again. True: this cmd is the leg surf's
 	bool LegSurfWrite(CUserCmd* pCommand);
 

@@ -1278,6 +1278,9 @@
     <ClInclude Include="core\features\indicators\shot_stamina_core.h">
       <Filter>core\features\indicators</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\materials\chams_order.h">
+      <Filter>core\features\materials</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\materials\sheen_draw.h">
       <Filter>core\features\materials</Filter>
     </ClInclude>
@@ -1399,6 +1402,9 @@
       <Filter>core\features\movement\shared</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\strafe\advanced_strafe.h">
+      <Filter>core\features\movement\strafe</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\strafe\null_side.h">
       <Filter>core\features\movement\strafe</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\strafe\strafe_common.h">

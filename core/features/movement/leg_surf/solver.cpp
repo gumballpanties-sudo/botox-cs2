@@ -662,9 +662,9 @@ namespace LegSurf
 	}
 
 	// search 0x1807c425730 Air Stuck block (dump 28392 = J1 1:1): acquire, gate, candidates in GlueMode into the 4 slowest, the
-	// first whose next tick still catches wins. Unit budgets only (2000 search, 2000 verify), no clock. Deviations (live 12-14:
+	// first whose next tick still catches wins. Unit budgets only, no clock. Deviations (live 12-14:
 	// 1:1 hung 1 tick, then slid): preBrake on a failed gate, HangFamily keeper in candidates.cpp
-	bool SurfGlue(const World& w, const Body& prim, const Body* sec, Result& out)
+	bool SurfGlue(const World& w, const Body& prim, const Body* sec, bool head, Result& out)
 	{
 		SurfGlueStats& st = LastSurfGlue;
 		st = SurfGlueStats{};
@@ -788,11 +788,11 @@ namespace LegSurf
 		if (p.Rising)
 		{
 			p.LegFlag = p.HasLeg;
-			p.HeadFlag = p.HasHead;
-			go = (p.HasLeg || p.HasHead) && p.MeshPlane && p.Gap < MESH_GATE;
+			p.HeadFlag = head && p.HasHead;
+			go = (p.LegFlag || p.HeadFlag) && p.MeshPlane && p.Gap < MESH_GATE;
 		}
 		else
-			go = Flags(p, true, true);
+			go = Flags(p, true, head);
 		st.Rising = p.Rising;
 		st.Leg = p.LegFlag;
 		st.Head = p.HeadFlag;
@@ -808,16 +808,22 @@ namespace LegSurf
 		const Plan* prev = GluePrev && Seed.Valid && Seed.Tick + 1 == p.Tick ? &Seed.P : nullptr;
 		st.Prev = prev != nullptr;
 		Kept kept[4];
-		int n = 0, pick = -1, budget = SEARCH_BUDGET;
+		// live 12-15: 2000 units with no candidate + 2000 of verify = 16..41 ms a cmd. Lab: cmds > 16 ms 1114 -> 128, air hangs 38 -> 36 %
+		constexpr int EMPTY_BUDGET = 400, VERIFY_BUDGET = 1000;
+		int n = 0, pick = -1, budget = VERIFY_BUDGET;
 		const char* verifyWhy = nullptr;
 		int dropRise = 0, dropSlow = 0;
 		{
 			GlueOn on;
 			Budget b;
+			const int full[2] = { b.Limit[0], b.Limit[1] };
+			b.Limit[0] = b.Limit[1] = EMPTY_BUDGET;
 			// sink b62d0: the 4 slowest by whole u/s, higher end z first on a tie; stop on a hang or a full brake
 			Candidates(w, p, prev, [&](const Cand& c) -> bool
 				{
 					++st.Cands;
+					b.Limit[0] = full[0];
+					b.Limit[1] = full[1];
 					const float s = hypotf(c.R.Vx, c.R.Vy);
 					if (c.R.Vz > RISE_VZ)
 						return ++dropRise, false;
@@ -861,7 +867,7 @@ namespace LegSurf
 				++out.Work;
 				++st.Tried;
 				const char* why = nullptr;
-				if (TrySurf(w, end, true, true, out.Work, budget, &kept[i].C.P, &why))
+				if (TrySurf(w, end, true, head, out.Work, budget, &kept[i].C.P, &why))
 					pick = i;
 				else if (i == 0)
 				{

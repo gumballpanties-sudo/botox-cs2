@@ -26,8 +26,9 @@ namespace
 	constexpr size_t MAX_LIPS = 256;            // of one wall, lower and top edges each
 	constexpr size_t MAX_WALLS = 96;
 	constexpr ULONGLONG WALL_LIFE = 6000;       // ms without seeing it
+	constexpr size_t MAX_QUEUE = 1024;          // pieces waiting for a try
 	constexpr int SAMPLES = 60;                 // traces of one try of a piece
-	constexpr double TEST_BUDGET_MS = 0.5;      // a command
+	constexpr double TEST_BUDGET_MS = 0.25;     // a command (lab 12-15: twice the lips known of the old 0.5 ms that threw its tries away)
 
 	// Props, pipes and beams are convex hulls (de_nuke: 5988 of them), not meshes: the trace's shape has no RnMesh_t, so their
 	// faces come from the map file the map geometry runtime decodes. Their walls carry this instead of a mesh address.
@@ -63,6 +64,16 @@ namespace
 		bool Ducked = false;
 	};
 
+	// the piece the last cmd's time ran out in: its try goes on at Sample
+	struct
+	{
+		uint64_t Lip = 0;                       // KeyOf
+		int Piece = -1;
+		bool Ducked = false;
+		int Sample = 0;
+		uint32_t Version = 0;                   // WallsVersion of that cmd
+	} Trying;
+
 	std::vector<Wall> Walls;
 	uint32_t WallsVersion = 1;                  // another one: the indices of the queue are stale
 	std::vector<Pending> Queue;                 // the nearest last
@@ -91,6 +102,62 @@ namespace
 	std::vector<HullShape> HullShapes;
 	Vector3D HullAt;
 	bool HullsRead = false;
+
+	// What the tries of a lip gave, for when its wall is read again: hull walls are every 128 u, and each time every lip near them was
+	// tried anew, so the tries never ended (live 12-15: 1.5-2 ms of every cmd, half of all the movement's time)
+	struct Tried
+	{
+		uint64_t Since = 0;
+		std::vector<uint8_t> Standing, Ducked, FloorStanding, FloorDucked;
+	};
+	std::unordered_map<uint64_t, Tried> Tries;
+	constexpr uint64_t TRIES_LIFE = 30000;      // ms: a door or a player may have been in the way
+	constexpr size_t MAX_TRIES = 20000;         // lips
+
+	uint64_t KeyOf(const Lip& lip)
+	{
+		const float bits[10] = { lip.A.x, lip.A.y, lip.A.z, lip.B.x, lip.B.y, lip.Normal.x, lip.Normal.y, lip.Lean, lip.Top ? 1.f : 0.f, 0.f };
+		uint64_t words[5], key = 0;
+		std::memcpy(words, bits, sizeof(words));
+		for (const uint64_t word : words)
+		{
+			key = (key ^ word) * 0x9E3779B97F4A7C15ull;
+			key ^= key >> 32;
+		}
+		return key;
+	}
+
+	// before a wall's lips go
+	void Keep(Wall& wall)
+	{
+		if (Tries.size() > MAX_TRIES)
+			Tries.clear();
+		for (Lip& lip : wall.Lips)
+			if (lip.Since)
+				Tries[KeyOf(lip)] = { lip.Since, std::move(lip.Standing), std::move(lip.Ducked), std::move(lip.FloorStanding), std::move(lip.FloorDucked) };
+	}
+
+	// the same lips read again
+	void Recall(Wall& wall)
+	{
+		const uint64_t now = GetTickCount64();
+		for (Lip& lip : wall.Lips)
+		{
+			const auto it = Tries.find(KeyOf(lip));
+			if (it == Tries.end())
+				continue;
+			Tried& tried = it->second;
+			if (now - tried.Since < TRIES_LIFE && tried.Standing.size() == lip.Standing.size() && tried.Ducked.size() == lip.Ducked.size())
+			{
+				lip.Since = tried.Since;
+				lip.Standing = std::move(tried.Standing);
+				lip.Ducked = std::move(tried.Ducked);
+				lip.FloorStanding = std::move(tried.FloorStanding);
+				lip.FloorDucked = std::move(tried.FloorDucked);
+			}
+			Tries.erase(it);
+		}
+	}
 
 	// how far the lines go (the slider)
 	float Distance()
@@ -171,10 +238,12 @@ namespace
 		head_continuation::stitch(tops);
 		wall.Tops = tops.size();
 		wall.Lips.insert(wall.Lips.end(), std::make_move_iterator(tops.begin()), std::make_move_iterator(tops.end()));
+		Recall(wall);
 	}
 
 	void Collect(Wall& wall)
 	{
+		Keep(wall);
 		wall.Lips.clear();
 		wall.Tops = 0;
 
@@ -195,6 +264,9 @@ namespace
 
 	void DropHullWalls()
 	{
+		for (Wall& wall : Walls)
+			if (wall.Mesh == HULLS)
+				Keep(wall);
 		if (std::erase_if(Walls, [](const Wall& wall) { return wall.Mesh == HULLS; }))
 			++WallsVersion;
 	}
@@ -211,6 +283,7 @@ namespace
 		HullShapes.clear();
 		HullsRead = false;
 		DropHullWalls();
+		Tries.clear();
 		if (!geometry)
 			return false;
 
@@ -363,7 +436,8 @@ namespace
 
 	// The hull's top just over the edge, moved under it and through the face, with many depths: whether the plane comes back as
 	// the edge's (it points into the wall then) hangs on the last bits, about one in ten gives it where the lip holds.
-	uint8_t TryPiece(const Lip& lip, int piece, bool ducked, int samples)
+	// i = the sample to go on at; Untested: out of time (one piece is up to 180 traces, 3 times the cmd's allowance live)
+	uint8_t TryPiece(const Lip& lip, int piece, bool ducked, int samples, int& i, double until)
 	{
 		const float top = ducked ? DUCK_TOP : STAND_TOP;
 		const Vector3D mins(-HALF_WIDTH, -HALF_WIDTH, 0.f);
@@ -371,6 +445,7 @@ namespace
 		const float at = (std::min)((static_cast<float>(piece) + 0.5f) * PIECE, lip.Length - 0.5f);
 
 		// another face a hair in front of this one: the hull never comes within its 1/32
+		if (i == 0)
 		{
 			Vector3D from = Beside(lip, at, 0.25f), to = Beside(lip, at, -0.25f);
 			from.z = to.z = lip.A.z - top + 0.05f;
@@ -381,7 +456,7 @@ namespace
 		}
 
 		// a top edge the face goes on over (a seam of the wall, not its top)
-		if (lip.Top)
+		if (lip.Top && i == 0)
 		{
 			Vector3D from = Add(Add(lip.A, lip.Dir, at), lip.Normal, 1.f);
 			from.z += 0.5f;
@@ -392,8 +467,11 @@ namespace
 				return No;
 		}
 
-		for (int i = 0; i < samples; ++i)
+		for (bool first = true; i < samples; ++i, first = false)
 		{
+			if (!first && Milliseconds() >= until)
+				return Untested;
+
 			// how far the top is over the edge, and the approaches the move meets the face with after the edge's plane
 			const float gap = 0.0274f + 0.003f * Part(static_cast<float>(i) * 0.7548777f);
 			const float inside = 0.02f + 0.14f * Part(static_cast<float>(i) * 0.4142136f);
@@ -464,15 +542,40 @@ namespace
 			}
 		}
 
+		// the nearest are all that get a try before the next rebuild (an empty queue rebuilds too)
+		if (Queue.size() > MAX_QUEUE)
+		{
+			std::nth_element(Queue.begin(), Queue.begin() + MAX_QUEUE, Queue.end(), [](const Pending& a, const Pending& b) { return a.Distance < b.Distance; });
+			Queue.resize(MAX_QUEUE);
+		}
 		std::sort(Queue.begin(), Queue.end(), [](const Pending& a, const Pending& b) { return a.Distance > b.Distance; });
+	}
+
+	// the queue or the walls are others than last cmd: the piece it left half tried goes first, found by its lip (the indices moved)
+	void Resume()
+	{
+		Trying.Version = WallsVersion;
+		if (Trying.Piece < 0)
+			return;
+		for (size_t w = 0; w < Walls.size(); ++w)
+			for (size_t l = 0; l < Walls[w].Lips.size(); ++l)
+				if (KeyOf(Walls[w].Lips[l]) == Trying.Lip)
+				{
+					Queue.push_back({ 0.f, static_cast<int>(w), static_cast<int>(l), Trying.Piece, Trying.Ducked });
+					return;
+				}
+		Trying.Piece = -1;
 	}
 
 	void TestLips(const Vector3D& origin)
 	{
 		const ULONGLONG age = GetTickCount64() - QueueTime;
 		// the rebuild walks every lip piece outside the test budget (live 12-14: 2.6-3.1 ms a cmd, the scan bumps the version every cmd)
-		if ((QueueVersion != WallsVersion && age > 250) || (Queue.empty() && age > 250) || age > 800)
+		const bool rebuild = (QueueVersion != WallsVersion && age > 250) || (Queue.empty() && age > 250) || age > 800;
+		if (rebuild)
 			BuildQueue(origin);
+		if (rebuild || Trying.Version != WallsVersion)
+			Resume();
 
 		const double until = Milliseconds() + TEST_BUDGET_MS;
 		while (!Queue.empty() && Milliseconds() < until)
@@ -489,8 +592,20 @@ namespace
 			if (pending.Piece < 0 || static_cast<size_t>(pending.Piece) >= states.size() || pending.Piece >= lip.Pieces || states[pending.Piece] != Untested)
 				continue;
 
+			const uint64_t key = KeyOf(lip);
+			if (Trying.Lip != key || Trying.Piece != pending.Piece || Trying.Ducked != pending.Ducked)
+				Trying = { key, pending.Piece, pending.Ducked, 0, WallsVersion };
+			if (!lip.Since)
+				lip.Since = GetTickCount64();
+
 			const bool carried = lip.Any(pending.Ducked);
-			states[pending.Piece] = TryPiece(lip, pending.Piece, pending.Ducked, carried ? SAMPLES * 3 : SAMPLES);
+			states[pending.Piece] = TryPiece(lip, pending.Piece, pending.Ducked, carried ? SAMPLES * 3 : SAMPLES, Trying.Sample, until);
+			if (states[pending.Piece] == Untested)
+			{
+				Queue.push_back(pending);
+				break;
+			}
+			Trying.Piece = -1;
 
 			// now the rest of it is worth a look
 			if (states[pending.Piece] == Carries && !carried)
@@ -737,6 +852,7 @@ namespace
 			for (size_t i = 0; i < Walls.size(); ++i)
 				if (Walls[i].Mesh != HULLS && (oldest == Walls.size() || Walls[i].Seen < Walls[oldest].Seen))
 					oldest = i;
+			Keep(Walls[oldest]);
 			Walls.erase(Walls.begin() + oldest);
 		}
 
@@ -800,6 +916,7 @@ namespace HeadLips
 	void Reset()
 	{
 		Walls.clear();
+		Tries.clear();
 		HullsRead = false;
 		++WallsVersion;
 		HaveGround = false;
@@ -832,6 +949,7 @@ namespace HeadLips
 		{
 			if (Walls[i].Mesh != HULLS && now - Walls[i].Seen > WALL_LIFE)
 			{
+				Keep(Walls[i]);
 				Walls.erase(Walls.begin() + i);
 				++WallsVersion;
 			}

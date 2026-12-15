@@ -4,6 +4,8 @@
 /* visuals > world page "materials" group rows ( Mori world page: model wetness / model frosting / surface snow, map visual controls: map wireframe ) */
 void menu_vp_surface( )
 {
+	ImGui::Checkbox( "old shaders", &GET_VARIABLE( g_variables.m_old_shaders, bool ) );
+
 	ImGui::Checkbox( "model wetness", &GET_VARIABLE( g_variables.m_model_wetness, bool ) );
 	if ( GET_VARIABLE( g_variables.m_model_wetness, bool ) ) {
 		ImGui::OptionPopup(

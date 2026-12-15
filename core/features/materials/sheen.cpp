@@ -150,7 +150,9 @@ namespace
 	/* CSceneAnimatableObject::SortPrimitives ( scenesystem 0x1800ed4c0, ZOPA pattern ): ( a1, view, prims stride 0x70, count ) */
 	void __fastcall hk_sort( void* a1, void* view, void* entries, const unsigned int count )
 	{
-		o_sort( a1, view, entries, count );
+		const bool sane = entries && count <= ( 1u << 20 ) && !g_ctx.m_unloading;
+		const int ours  = sane ? n_materials::chams_order( static_cast< n_materials::draw_primitive_t* >( entries ), static_cast< int >( count ) ) : 0;
+		o_sort( a1, view, entries, count - static_cast< unsigned int >( ours ) );
 		if ( g_ctx.m_unloading || g_shared.m_weapon < 0 || !entries || count <= 1 || count > ( 1u << 20 ) )
 			return;
 		if ( void* const material = n_materials::handle_material( g_shared.m_material ) )

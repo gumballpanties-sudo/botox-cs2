@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <climits>
 #include <cmath>
 #include <vector>
 
@@ -12,6 +13,24 @@ namespace LegSurf
 		constexpr float DEG2RAD = 0.0174532924f;
 		constexpr float GATE_GAP = 0.25f;
 		constexpr int LOOK_CAP = 512;
+		// a look-ahead test: the approach holds wall gap HOVERS[Hover] up to the tick before a line's crossing; that tick ends at Gap with Into u/s
+		// toward the wall (0, 0 = the approach as it is). The sweep must meet the wall as the line passes the feet / head, so a line early in
+		// the crossing tick needs speed at its start. Gaps under 7/256 end in a hit, the game pushes the hull back out to 1/16
+		constexpr double HOVERS[] = { 0.02734375, 0.033, 0.045, 0.0625, 0.08, 0.10, 0.13, 0.17, 0.22 };
+		constexpr int HOVER_COUNT = static_cast<int>(sizeof(HOVERS) / sizeof(HOVERS[0]));
+		struct Job
+		{
+			int Hover;
+			double Gap, Into;
+		};
+		// best cover first (lab 12-15, 3927 crossings with a bounce: the first 2738, the first 9 3590, all 3766)
+		constexpr Job JOBS[] = { { 0, 0.0, 0.0 }, { 3, 0.031, 3.0 }, { 5, 0.02734375, 0.0 }, { 6, 0.02734375, 9.0 }, { 2, 0.02734375, 0.0 }, { 7, 0.0625, 6.0 }, { 4, 0.02734375, 16.0 },
+			{ 4, 0.031, 3.0 }, { 8, 0.0, 0.0 }, { 5, 0.051, 20.0 }, { 8, 0.15, 30.0 }, { 5, 0.078, 12.0 }, { 4, 0.031, 25.0 }, { 4, 0.02734375, 0.0 }, { 8, 0.031, 3.0 }, { 0, 0.15, 30.0 },
+			{ 1, 0.02734375, 0.0 }, { 6, 0.02734375, 16.0 }, { 6, 0.02734375, 0.0 } };
+		constexpr int JOB_COUNT = static_cast<int>(sizeof(JOBS) / sizeof(JOBS[0]));
+		constexpr int AIM_BUDGET = 250;
+		constexpr double AIM_MS = 3.0;       // a cmd
+		constexpr double AIM_RISE_MS = 30.0; // a rise: a flat wall full of triangle seams never pays
 
 		struct Entry
 		{
@@ -40,17 +59,38 @@ namespace LegSurf
 		{
 			int Last = 0, Cmds = 0, Wall = 0, Lines = 0, Wide = 0, Windows = 0, Cands = 0, Off = 0, Slow = 0, Pool = 0, Tries = 0, Near = 0, NearTries = 0, NearKept = 0, WinAt = -1, KeptAt = -1;
 			int PoseWindows = 0, PoseCands = 0, PoseKept = 0, PoseLater = 0;
+			int Aimed = 0, AimTests = 0;
+			double AimGap = 0.0, AimEnd = 0.0, AimInto = 0.0, AimMs = 0.0;
 			float Vz0 = 0.f, Gap0 = NAN, MinGap = FLT_MAX, WinGap = NAN, WinVz = 0.f;
 			bool WinDucked = false;
 		} rise;
 
+		// what this rise's approach is steered to: tested a few a cmd, kept until its crossing tick is over
+		struct Aim
+		{
+			int Last = 0, Cross = 0, Done = 0;   // live tick, the crossing worked on, crossings up to here have nothing
+			int Job = 0;
+			bool Good = false, Ducked = false, Leg = false, Head = false;
+			float Nx = 0.f, Ny = 0.f;
+			double Ms = 0.0;
+		} aim;
+
+		// the walk up to the crossing (the tick before it, the crossing tick)
+		struct Walk
+		{
+			bool On = false, Dry = false;   // Dry: walked to the top, no (further) line
+			int Live = 0;
+			Body Before, At;
+		} walks[HOVER_COUNT];
+		int lineAhead = 0;   // the furthest crossing tick a walk of this rise met
+
 		void RiseFlush()
 		{
 			if (rise.Cmds && rise.Wall)
-				MESSAGE_INFO("[bounce] rise over: %d cmds from vz %.1f, gap first %.4f min %.4f, wall %d, line %d (gap over gate %d), searched %d (first at cmd %d, vz %.1f, gap %.4f, ducked %d): cands %d, switched off %d, slower %d, pool %d, game tries %d, near misses %d (game tries %d, kept %d), duck pose searched %d (cands %d, kept %d, waited for a later bounce %d), kept %s",
+				MESSAGE_INFO("[bounce] rise over: %d cmds from vz %.1f, gap first %.4f min %.4f, wall %d, line %d (gap over gate %d), searched %d (first at cmd %d, vz %.1f, gap %.4f, ducked %d): cands %d, switched off %d, slower %d, pool %d, game tries %d, near misses %d (game tries %d, kept %d), duck pose searched %d (cands %d, kept %d, waited for a later bounce %d), aimed %d (hover %.4f then gap %.4f at %.0f u/s in, %d tests, %.1f ms), kept %s",
 					rise.Cmds, rise.Vz0, rise.Gap0, rise.MinGap == FLT_MAX ? NAN : rise.MinGap, rise.Wall, rise.Lines, rise.Wide, rise.Windows, rise.WinAt, rise.WinVz, rise.WinGap,
 					rise.WinDucked ? 1 : 0, rise.Cands, rise.Off, rise.Slow, rise.Pool, rise.Tries, rise.Near, rise.NearTries, rise.NearKept, rise.PoseWindows, rise.PoseCands, rise.PoseKept,
-					rise.PoseLater, rise.KeptAt >= 0 ? "yes" : "no");
+					rise.PoseLater, rise.Aimed, rise.AimGap, rise.AimEnd, rise.AimInto, rise.AimTests, rise.AimMs, rise.KeptAt >= 0 ? "yes" : "no");
 			rise = Rise{};
 		}
 
@@ -200,8 +240,10 @@ namespace LegSurf
 			return score;
 		}
 
-		bool Search(Ctx& c, const Sit& p, int budget, bool next, Result& out)
+		// first: stops on the first bounce that keeps its speed, `out` untouched
+		bool Search(Ctx& c, const Sit& p, int budget, bool next, Result& out, bool first = false)
 		{
+			bool any = false;
 			const float cs = cosf(DEG2RAD * p.SlideYaw), sn = sinf(DEG2RAD * p.SlideYaw);
 			const float ref = p.SlideOk ? p.VAlong : p.Speed2D;
 			std::vector<Entry> v;
@@ -226,10 +268,21 @@ namespace LegSurf
 					c.Slow += !next;
 					return false;
 				}
+				if (first)
+				{
+					Body post;
+					TickRec tr = k.R;
+					Run(c.W, p, k.P, &post);
+					c.R.Work++;
+					any = !(0.5f * ref > CoastSpeed(c, p, post, tr)) || !(ref >= 10.f);
+					return any;
+				}
 				v.push_back({ k.P, k.R, head, spd });
 				return false;
 			}, b, false);
 			RiseNearMisses = nullptr;
+			if (first)
+				return any;
 			std::stable_sort(v.begin(), v.end(), [](const Entry& a, const Entry& e) { return a.Speed > e.Speed; });
 
 			std::vector<TickRec> tried;
@@ -410,6 +463,163 @@ namespace LegSurf
 
 	int (*BounceGameCheck)(Result& r) = nullptr;
 
+	namespace
+	{
+		bool InReach(Ctx& c, Sit& s, const Body& b)
+		{
+			s = MakeSit(&b, nullptr, b.Tick);
+			c.R.Work += 2;
+			const bool ok = Acquire(c.W, s);
+			s.LegFlag = ok && s.Rising && c.Sw.Bounce && s.HasLeg;
+			s.HeadFlag = ok && s.Rising && c.Sw.HeadBounce && s.HasHead;
+			return ok;
+		}
+
+		// the approach at one gap up to the next crossing tick after aim.Done. The live approach is hover 0: its walk stays good
+		bool WalkOn(Ctx& c, const Body& prim, const Sit& P, int hover)
+		{
+			Walk& walk = walks[hover];
+			const bool fresh = walk.On && (hover == 0 || walk.Live == prim.Tick) && walk.Before.Tick >= prim.Tick;
+			if (walk.Dry)
+				return false;
+			if (fresh && walk.At.Tick > aim.Done)
+				return true;
+			walk.On = false;
+			RiseGap = HOVERS[hover];
+			Body body = fresh ? walk.At : prim;
+			Sit at = P;
+			at.S = &body;
+			bool ok = fresh ? InReach(c, at, body) : true;
+			for (int i = 1; i < LOOK_CAP && !PastSearchTime(); i++)
+			{
+				Cand io;
+				Body end;
+				walk.Before = body;
+				const TickRec t = Run(c.W, at, ok && at.MeshPlane && at.SlideOk && Commit(c.W, at, io) ? io.P : Coast(), &end);
+				c.R.Work++;
+				if (!t.Ok || t.Ended)
+					break;
+				body = Next(end, c.Live, body.Tick + 1);
+				ok = InReach(c, at, body);
+				if (!at.Rising)
+					break;
+				if (!(at.LegFlag || at.HeadFlag) || body.Tick <= aim.Done)
+					continue;
+				walk.On = true;
+				walk.Live = prim.Tick;
+				walk.At = body;
+				lineAhead = (std::max)(lineAhead, body.Tick);
+				break;
+			}
+			walk.Dry = !walk.On && !PastSearchTime();
+			return walk.On;
+		}
+
+		// can the hull meet the wall as a line passes: the press left over between coast and full press, 0.5 = the middle (lab 12-15: the hits)
+		bool Meets(const World& w, const Sit& cross, float gap, float into)
+		{
+			const float g = w.Rules.Gravity;
+			if (!(g > 0.f))
+				return true;
+			const float vz = cross.S->P.Velocity.z, h = cross.S->P.Ducked ? 54.f : 72.f, z = cross.S->P.Origin.z;
+			const auto meets = [&](const Line& l, float from)
+				{
+					for (const float lz : { l.ZLo, l.ZHi })
+					{
+						const float dz = lz - from, q = vz * vz - 2.f * g * dz;
+						const float t = dz <= 0.f ? 0.f : q < 0.f ? 1.f : (std::min)(1.f, (vz - sqrtf(q)) * 64.f / g);
+						const float push = (std::min)(cross.VMax - into, 0.5f * cross.AccelTick * t) * t / 64.f, left = gap - into * t / 64.f;
+						if (-push - 0.004f <= left && left <= 1.5f * push + 0.004f)
+							return true;
+					}
+					return false;
+				};
+			for (int i = 0; cross.LegFlag && i < cross.LegCount; i++)
+				if (meets(cross.Leg[i], z))
+					return true;
+			for (int i = 0; cross.HeadFlag && i < cross.HeadCount; i++)
+				if (meets(cross.Head[i], z + h))
+					return true;
+			return false;
+		}
+
+		// the job's tick from the one before the crossing: has the crossing tick a bounce then. t / plan = that tick
+		bool JobPays(Ctx& c, const Sit& from, const Sit* cross, const Job& job, TickRec& t, Plan& plan)
+		{
+			const bool wall = from.MeshPlane && from.SlideOk;
+			if (job.Gap > 0.0)
+			{
+				if (!wall)
+					return false;
+				WishAngle(from, 32, job.Gap, job.Into, plan, nullptr, nullptr);
+			}
+			else
+			{
+				Cand io;
+				plan = wall && Commit(c.W, from, io) ? io.P : Coast();
+			}
+			Body end;
+			t = Run(c.W, from, plan, &end);
+			c.R.Work++;
+			if (!t.Ok || t.Ended || (from.SlideOk && Along(from, t.Vx, t.Vy) < from.VAlong - 3.f))
+				return false;
+			if (job.Gap > 0.0 && cross && !Meets(c.W, *cross, from.GapAt(t.Origin.x, t.Origin.y), -(from.Nx * t.Vx + from.Ny * t.Vy)))
+				return false;
+			const Body b = Next(end, c.Live, from.Tick + 1);
+			Sit at;
+			InReach(c, at, b);
+			Result r;
+			RiseProbe = true;
+			const bool pays = (at.LegFlag || at.HeadFlag) && GATE_GAP > at.Gap && Search(c, at, AIM_BUDGET, true, r, true);
+			RiseProbe = false;
+			return pays;
+		}
+
+		// the look ahead until the cmd's time is up: every job at the next crossing, then the crossing after it
+		void AimSearch(Ctx& c, const Body& prim, const Sit& P)
+		{
+			const int runs = CandRuns; // the caller's assist runs only on a tick without a candidate search of its own
+			const double was = RiseGap;
+			while (!aim.Good && aim.Done != INT_MAX && !PastSearchTime())
+			{
+				const Job& job = JOBS[aim.Job];
+				if (WalkOn(c, prim, P, job.Hover))
+				{
+					const Walk& walk = walks[job.Hover];
+					aim.Cross = walk.At.Tick;
+					Sit from, cross;
+					RiseGap = HOVERS[job.Hover];
+					InReach(c, from, walk.Before);
+					InReach(c, cross, walk.At);
+					TickRec t;
+					Plan plan;
+					++rise.AimTests;
+					if (JobPays(c, from, &cross, job, t, plan))
+					{
+						aim.Good = true;
+						break;
+					}
+				}
+				if (PastSearchTime())
+					break;
+				if (++aim.Job >= JOB_COUNT)
+				{
+					// no approach met a line: none on the way up
+					int last = INT_MAX;
+					for (const Walk& k : walks)
+						if (k.On)
+							last = (std::min)(last, k.At.Tick);
+					aim.Job = 0;
+					aim.Done = last;
+					if (last == INT_MAX)
+						break;
+				}
+			}
+			RiseGap = was;
+			CandRuns = runs;
+		}
+	}
+
 	// nearer line at the tick end: head line vs hull top, leg line vs feet (fused mul-adds and fmin / fmax as in a25e0)
 	bool HeadOrLeg(const Sit& s, const TickRec& r)
 	{
@@ -461,10 +671,45 @@ namespace LegSurf
 			out.Gap = P.Gap;
 		}
 		Ctx c{ w, sw, live, P, transition, acqRise, out, out };
+		// the live tick only: the assist's nested searches run other ticks through here
+		const bool liveTick = BounceGameCheck != nullptr;
+		struct NearScope
+		{
+			explicit NearScope(bool on) { QueryNear = on; }
+			~NearScope() { QueryNear = false; }
+		} nearScope(liveTick);
+		if (liveTick)
+		{
+			const bool rose = prim.Tick == aim.Last || prim.Tick == aim.Last + 1;
+			const double spent = rose ? aim.Ms : 0.0;
+			const float nx = acqRise ? P.Nx : aim.Nx, ny = acqRise ? P.Ny : aim.Ny;
+			if (!rose || prim.P.Ducked != aim.Ducked || sw.Bounce != aim.Leg || sw.HeadBounce != aim.Head || fabsf(nx - aim.Nx) + fabsf(ny - aim.Ny) > 0.02f)
+			{
+				aim = Aim{};
+				for (Walk& k : walks)
+					k.On = k.Dry = false;
+				lineAhead = 0;
+			}
+			else if (aim.Cross && prim.Tick >= aim.Cross)
+			{
+				aim = Aim{};
+				aim.Done = prim.Tick;
+				for (Walk& k : walks)
+					k.Dry = false;
+			}
+			aim.Ms = spent;
+			aim.Last = prim.Tick;
+			aim.Ducked = prim.P.Ducked;
+			aim.Leg = sw.Bounce;
+			aim.Head = sw.HeadBounce;
+			aim.Nx = nx;
+			aim.Ny = ny;
+		}
+		RiseGap = liveTick && aim.Good ? HOVERS[JOBS[aim.Job].Hover] : 0.0;
 
-		if (rise.Cmds && prim.Tick != rise.Last && prim.Tick != rise.Last + 1)
+		if (liveTick && rise.Cmds && prim.Tick != rise.Last && prim.Tick != rise.Last + 1)
 			RiseFlush();
-		const bool fresh = !rise.Cmds || prim.Tick != rise.Last;
+		const bool fresh = liveTick && (!rise.Cmds || prim.Tick != rise.Last);
 		if (fresh)
 		{
 			if (!rise.Cmds)
@@ -557,6 +802,52 @@ namespace LegSurf
 		}
 
 		// no bounce this tick: walk the rest of the rise on the approach plan, gates only (d440 L651-1142)
+		if (liveTick && acqRise && !transition && P.MeshPlane && P.SlideOk)
+		{
+			if (!aim.Good && aim.Ms < AIM_RISE_MS)
+			{
+				const double from = AirModel::Clock(), was = SearchUntilMs, until = from + AIM_MS;
+				SearchUntilMs = was > 0.0 ? (std::min)(was, until) : until;
+				AimSearch(c, prim, P);
+				SearchUntilMs = was;
+				aim.Ms += AirModel::Clock() - from;
+				rise.AimMs = aim.Ms;
+				if (aim.Good)
+				{
+					++rise.Aimed;
+					rise.AimGap = RiseGap = HOVERS[JOBS[aim.Job].Hover];
+					rise.AimEnd = JOBS[aim.Job].Gap;
+					rise.AimInto = JOBS[aim.Job].Into;
+					c.Status = -1;
+				}
+			}
+			// the tick before the crossing: the shot, checked again from the real state, the others behind it
+			if (aim.Good && P.Tick + 1 == aim.Cross)
+			{
+				const int runs = CandRuns;
+				TickRec t;
+				Plan plan;
+				const double was = SearchUntilMs, until = AirModel::Clock() + AIM_MS, hover = RiseGap;
+				SearchUntilMs = was > 0.0 ? (std::min)(was, until) : until;
+				bool pays = JobPays(c, P, nullptr, JOBS[aim.Job], t, plan);
+				for (int k = 0; k < JOB_COUNT && !pays && !PastSearchTime(); k++)
+				{
+					RiseGap = HOVERS[JOBS[k].Hover];
+					pays = k != aim.Job && JobPays(c, P, nullptr, JOBS[k], t, plan);
+				}
+				RiseGap = hover;
+				SearchUntilMs = was;
+				CandRuns = runs;
+				if (pays)
+				{
+					c.Rcopy.Type = Kind::Approach;
+					c.Rcopy.P = plan;
+					c.Rcopy.Pred = t;
+					c.Rcopy.Why = "approach, shot";
+					c.Status = 1;
+				}
+			}
+		}
 		const bool status = CommitLazy(c);
 		Body twin;
 		Sit PA;
@@ -565,8 +856,15 @@ namespace LegSurf
 		// unsure: gravity scale is not on Body, sign of sv_gravity alone decides
 		const bool gravity = w.Rules.Gravity > 0.f;
 		// with a duck pose bounce now the walk always runs: a bounce later in the main pose wins over it
-		const bool look = gateAlt ? gravity : gravity && status && !surfOn;
+		bool look = gateAlt ? gravity : gravity && status && !surfOn;
 		bool found = !gravity, altFound = false;
+		// the look ahead has been up this rise: a line it met is the line ahead, and a duck pose bounce now waits only for a bounce it found
+		const bool met = liveTick && lineAhead > prim.Tick;
+		if (liveTick && look && !transition && gateAlt != aim.Good)
+		{
+			look = false;
+			found = !gateAlt;
+		}
 		if (look)
 		{
 			Body body = prim;
@@ -633,11 +931,13 @@ namespace LegSurf
 				return true;
 			}
 		}
-		if (status && (found || altFound || surfOn))
+		if (status && (found || altFound || surfOn || (gateAlt && met)))
 		{
 			Take(out, c.Rcopy);
 			Log("approach", out, P.Gap, found ? 1.f : 0.f);
 		}
+		else if (liveTick)
+			walks[0].On = false; // the next tick is not the walk's
 		return out.Type != Kind::None;
 	}
 }

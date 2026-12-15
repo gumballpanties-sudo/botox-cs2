@@ -1095,6 +1095,15 @@ void __fastcall Prediction::hkWalkOrAir(void* pServices, uint8_t* pMove, bool ch
 		TrialChain.Ended(static_cast<uint32_t>(TrialTick), reinterpret_cast<const float*>(pMove + MOVE_ORIGIN));
 }
 
+bool Prediction::ExactEnd(float origin[3])
+{
+	float before[3];
+	std::memcpy(before, origin, 12);
+	if (RealChain.Have)
+		exact_start::Continue(RealChain.End, origin);
+	return std::memcmp(before, origin, 12) != 0;
+}
+
 int Prediction::RanAsSubstitute(uint32_t cmd)
 {
 	const auto& seen = netState.Seen[cmd & 0xff];

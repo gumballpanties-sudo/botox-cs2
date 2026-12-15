@@ -26,228 +26,242 @@ namespace
 		return p;
 	}
 
-	float EdgeDist(const Vector3D& o, const CornerStuck::Corner& c)
-	{
-		return std::hypot(o.x + c.Vx - c.P.x, o.y + c.Vy - c.P.y);
-	}
-
-	// v turned by the quaternion q (x y z w)
-	Vector3D Rotate(const float q[4], const Vector3D& v)
-	{
-		const Vector3D u(q[0], q[1], q[2]);
-		const Vector3D t = PhysicsMesh::Cross(u, v);
-		const Vector3D t2(2.f * t.x, 2.f * t.y, 2.f * t.z);
-		const Vector3D c = PhysicsMesh::Cross(u, t2);
-		return Vector3D(v.x + q[3] * t2.x + c.x, v.y + q[3] * t2.y + c.y, v.z + q[3] * t2.z + c.z);
-	}
-
 	bool Late(double untilMs)
 	{
 		return untilMs > 0.0 && AirModel::Clock() >= untilMs;
 	}
 
-	// longest run of true, its first index and length (0 = none)
-	int LongestRun(const bool* ok, int n, int& at)
+	bool SameState(const Body& a, const Body& b)
 	{
-		int len = 0;
-		at = -1;
-		for (int i = 0; i < n;)
-		{
-			if (!ok[i])
-			{
-				++i;
-				continue;
-			}
-			int j = i;
-			while (j < n && ok[j])
-				++j;
-			if (j - i > len)
-			{
-				len = j - i;
-				at = i;
-			}
-			i = j;
-		}
-		return len;
+		return std::fabs(a.P.Origin.x - b.P.Origin.x) < 1e-4f && std::fabs(a.P.Origin.y - b.P.Origin.y) < 1e-4f && a.P.Origin.z == b.P.Origin.z &&
+			std::fabs(a.P.Velocity.x - b.P.Velocity.x) < 1e-2f && std::fabs(a.P.Velocity.y - b.P.Velocity.y) < 1e-2f;
 	}
 }
 
 namespace CornerStuck
 {
+	float EdgeDist(const Vector3D& o, const Corner& c)
+	{
+		return std::hypot(o.x + c.Vx - c.P.x, o.y + c.Vy - c.P.y);
+	}
+
 	bool Held(const Body& b, const TickRec& r)
 	{
 		return r.Ok && !r.Ended && r.Origin.z == b.P.Origin.z && std::hypot(r.Origin.x - b.P.Origin.x, r.Origin.y - b.P.Origin.y) < 0.01f;
 	}
 
-	bool FindCorners(const World& w, const Body& b, float reach, std::vector<Corner>& out, int& tris)
+	int Slips::Find(float x, float y) const
+	{
+		for (int i = 0; i < (std::min)(Count, 8); ++i)
+			if (std::fabs(Places[i].X - x) < 1.f / 1024.f && std::fabs(Places[i].Y - y) < 1.f / 1024.f)
+				return i;
+		return -1;
+	}
+
+	void Slips::Note(const Vector3D& at, bool held)
+	{
+		if (held)
+		{
+			++Row;
+			HeldX = at.x;
+			HeldY = at.y;
+			return;
+		}
+		if (Row > 0 && Row < 16)
+		{
+			int i = Find(HeldX, HeldY);
+			if (i < 0)
+			{
+				i = Count++ % 8;
+				Places[i] = { HeldX, HeldY, 0 };
+			}
+			++Places[i].Times;
+		}
+		Row = 0;
+	}
+
+	bool Slips::Bad(const Vector3D& at) const
+	{
+		const int i = Find(at.x, at.y);
+		return i >= 0 && Places[i].Times >= 2;
+	}
+
+	Brake::Brake(const World& w, bool ducked)
+		: Full((ducked ? w.Rules.MaxSpeed * DUCK_WISH : w.Rules.MaxSpeed) * w.Rules.AirAccelerate / 64.f), Fall(w.Rules.Gravity / 64.f)
+	{
+	}
+
+	float Brake::Run(float& speed, float& vz, float most) const
+	{
+		float gone = 0.f;
+		for (int tick = 0; tick < 128 && speed > 0.f && Full > 0.f; ++tick)
+		{
+			const float b = Step(vz), next = (std::max)(0.f, speed - b), go = (speed * speed - next * next) / (128.f * b);
+			if (gone + go >= most)
+			{
+				speed = std::sqrt((std::max)(0.f, speed * speed - 128.f * b * (most - gone)));
+				return most;
+			}
+			gone += go;
+			speed = next;
+			vz -= Fall;
+		}
+		return gone;
+	}
+
+	void AddWallEdges(const Vector3D c[3], const Vector3D* inside, std::vector<WallEdge>& out)
+	{
+		Vector3D n = PhysicsMesh::Cross(PhysicsMesh::Sub(c[1], c[0]), PhysicsMesh::Sub(c[2], c[0]));
+		const float len = PhysicsMesh::Length(n);
+		if (!(len > 0.001f) || std::fabs(n.z / len) > VERTICAL_NZ)
+			return;
+		if (inside && PhysicsMesh::Dot(n, PhysicsMesh::Sub(*inside, c[0])) > 0.f)
+			n = Vector3D(-n.x, -n.y, -n.z);
+		const float flat = std::hypot(n.x, n.y);
+		for (int i = 0; i < 3; ++i)
+		{
+			const Vector3D& a = c[i];
+			const Vector3D& e = c[(i + 1) % 3];
+			if (std::fabs(a.x - e.x) > SAME_XY || std::fabs(a.y - e.y) > SAME_XY || std::fabs(a.z - e.z) < MIN_EDGE)
+				continue;
+			out.push_back({ a.x, a.y, (std::min)(a.z, e.z), (std::max)(a.z, e.z), n.x / flat, n.y / flat, (c[0].x + c[1].x + c[2].x) / 3.f, (c[0].y + c[1].y + c[2].y) / 3.f, inside != nullptr });
+		}
+	}
+
+	bool FindCorners(const World& w, const Body& b, float reach, std::vector<Corner>& out, int& edgesRead)
 	{
 		out.clear();
 		const Vector3D& o = b.P.Origin;
 		const float half = w.HullHalf, h = b.P.Ducked ? 54.f : w.Rules.Maxs.z;
-		std::vector<std::array<Vector3D, 3>> list;
-		bool nonMesh = false;
-		if (!QueryTris(w, Vector3D(o.x - half - reach, o.y - half - reach, o.z - 64.f), Vector3D(o.x + half + reach, o.y + half + reach, o.z + h + 8.f), list, nonMesh))
-			return false;
-		// QueryTris finds its meshes by probes from the box's middle: a corner's own mesh can stay unseen (lab de_nuke -748 -1294 at z 35).
-		// The hull swept flat out to the reach finds the walls around it. Posed meshes too (static props: live 12-14 de_nuke pillar
-		// 1408 -800 never seen, the steer chased a corner of the world mesh 8 u inside it): their triangles come in the prop's space
+		const Vector3D lo(o.x - half - reach, o.y - half - reach, o.z - 64.f), hi(o.x + half + reach, o.y + half + reach, o.z + h + 8.f);
+		std::vector<WallEdge> edges;
+		if (!MapEdges(lo, hi, edges))
 		{
+			// the map file is not decoded: only the meshes the probes happen to hit (lab 12-15: 31 % of places next to a mesh corner see nothing,
+			// convex hulls never: live de_nuke pillar 1408 -800 unseen from inside its pocket)
+			std::vector<std::array<Vector3D, 3>> list;
+			bool nonMesh = false;
+			if (!QueryTris(w, lo, hi, list, nonMesh))
+				return false;
+			for (const auto& t : list)
+				AddWallEdges(t.data(), nullptr, edges);
+			// QueryTris probes from the box's middle: the hull swept flat out to the reach finds the walls around it
 			uintptr_t seen[8] = {};
-			int nSeen = 0;
-			const Vector3D mins(-half, -half, 0.f), maxs(half, half, h);
-			const Vector3D lo(o.x - half - reach, o.y - half - reach, o.z - 64.f), hi(o.x + half + reach, o.y + half + reach, o.z + h + 8.f);
 			for (int i = 0; i < 8; ++i)
 			{
 				const float a = 0.7853982f * i;
-				const Vector3D to(o.x + std::cos(a) * reach, o.y + std::sin(a) * reach, o.z);
 				CGameTrace tr{};
-				if (!TraceHull(w, o, to, mins, maxs, tr) || !(tr.Fraction < 1.f) || TrickCore::StartSolid(tr))
+				if (!TraceHull(w, o, Vector3D(o.x + std::cos(a) * reach, o.y + std::sin(a) * reach, o.z), Vector3D(-half, -half, 0.f), Vector3D(half, half, h), tr) || !(tr.Fraction < 1.f) ||
+					TrickCore::StartSolid(tr))
 					continue;
-				const uintptr_t mesh = PhysicsMesh::ShapeMesh(tr);
-				const uintptr_t shape = *reinterpret_cast<const uintptr_t*>(reinterpret_cast<uintptr_t>(&tr) + 0x20);  // one per placed instance
-				bool dup = !mesh;
-				for (int k = 0; k < nSeen && !dup; ++k)
-					dup = seen[k] == shape;
-				if (dup)
+				const uintptr_t mesh = PhysicsMesh::MeshOf(tr);
+				if (!mesh || std::find(std::begin(seen), std::end(seen), mesh) != std::end(seen))
 					continue;
-				seen[nSeen++] = shape;
-				float pos[3], rot[4];
-				PhysicsMesh::PoseOf(tr, pos, rot);
-				const bool posed = std::fabs(pos[0]) > 0.001f || std::fabs(pos[1]) > 0.001f || std::fabs(pos[2]) > 0.001f ||
-					std::fabs(rot[0]) > 0.0001f || std::fabs(rot[1]) > 0.0001f || std::fabs(rot[2]) > 0.0001f;
-				const Vector3D at(pos[0], pos[1], pos[2]);
-				const float inv[4] = { -rot[0], -rot[1], -rot[2], rot[3] };
-				Vector3D llo = lo, lhi = hi;
-				if (posed)
-				{
-					llo = Vector3D(FLT_MAX, FLT_MAX, FLT_MAX);
-					lhi = Vector3D(-FLT_MAX, -FLT_MAX, -FLT_MAX);
-					for (int k = 0; k < 8; ++k)
+				seen[i] = mesh;
+				PhysicsMesh::ForTriangles(mesh, lo, hi, [&](int, const Vector3D c[3]) -> bool
 					{
-						const Vector3D l = Rotate(inv, PhysicsMesh::Sub(Vector3D(k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y, k & 4 ? hi.z : lo.z), at));
-						llo = Vector3D((std::min)(llo.x, l.x), (std::min)(llo.y, l.y), (std::min)(llo.z, l.z));
-						lhi = Vector3D((std::max)(lhi.x, l.x), (std::max)(lhi.y, l.y), (std::max)(lhi.z, l.z));
-					}
-				}
-				// a posed mesh counts only if one of its faces turned by the pose matches the hit's normal (wrong pose rule = left out)
-				std::vector<std::array<Vector3D, 3>> got;
-				bool faceMatch = !posed;
-				PhysicsMesh::ForTriangles(mesh, llo, lhi, [&](int, const Vector3D l[3]) -> bool
-					{
-						Vector3D c[3] = { l[0], l[1], l[2] };
-						if (posed)
-							for (Vector3D& v : c)
-								v = PhysicsMesh::Add(Rotate(rot, v), at, 1.f);
-						const float minZ = (std::min)({ c[0].z, c[1].z, c[2].z }), maxZ = (std::max)({ c[0].z, c[1].z, c[2].z });
-						if (minZ > hi.z || maxZ < lo.z)
-							return true;
-						got.push_back({ c[0], c[1], c[2] });
-						if (!faceMatch)
-						{
-							const Vector3D n = PhysicsMesh::Cross(PhysicsMesh::Sub(c[1], c[0]), PhysicsMesh::Sub(c[2], c[0]));
-							const float len = PhysicsMesh::Length(n);
-							faceMatch = len > 0.001f && std::fabs(n.x * tr.Normal.x + n.y * tr.Normal.y + n.z * tr.Normal.z) > 0.999f * len;
-						}
+						AddWallEdges(c, nullptr, edges);
 						return true;
 					});
-				if (posed)
-					++(faceMatch ? PosedRead : PosedRejected);
-				if (faceMatch)
-					list.insert(list.end(), got.begin(), got.end());
 			}
 		}
-		tris = static_cast<int>(list.size());
+		edgesRead = static_cast<int>(edges.size());
 
-		struct Seg
+		std::map<std::pair<long, long>, std::vector<const WallEdge*>> cols;
+		for (const WallEdge& e : edges)
+			cols[{ std::lround(e.X * 16.f), std::lround(e.Y * 16.f) }].push_back(&e);
+
+		// two faces on one vertical edge, both at the hull's height, each one's middle behind the other's plane (outer corner)
+		struct Pair
 		{
-			float Z0, Z1, Nx, Ny;
-			Vector3D Mid, At;
+			Corner C;
+			float From, To;                  // the height the two faces and the hull share
+			size_t Column;
+			float Bend;
 		};
-		std::map<std::pair<long, long>, std::vector<Seg>> cols;
-		for (const auto& t : list)
+		std::vector<Pair> pairs;
+		size_t column = 0;
+		for (const auto& [key, col] : cols)
 		{
-			Vector3D n = PhysicsMesh::Cross(PhysicsMesh::Sub(t[1], t[0]), PhysicsMesh::Sub(t[2], t[0]));
-			const float len = PhysicsMesh::Length(n);
-			if (!(len > 0.001f) || std::fabs(n.z / len) > VERTICAL_NZ)
-				continue;
-			const float flat = std::hypot(n.x, n.y);
-			const Vector3D mid((t[0].x + t[1].x + t[2].x) / 3.f, (t[0].y + t[1].y + t[2].y) / 3.f, (t[0].z + t[1].z + t[2].z) / 3.f);
-			for (int i = 0; i < 3; ++i)
-			{
-				const Vector3D& a = t[i];
-				const Vector3D& e = t[(i + 1) % 3];
-				if (std::fabs(a.x - e.x) > SAME_XY || std::fabs(a.y - e.y) > SAME_XY || std::fabs(a.z - e.z) < MIN_EDGE)
-					continue;
-				cols[{ std::lround(a.x * 16.f), std::lround(a.y * 16.f) }].push_back({ (std::min)(a.z, e.z), (std::max)(a.z, e.z), n.x / flat, n.y / flat, mid, a });
-			}
-		}
-
-		for (const auto& [key, segs] : cols)
-		{
-			int ia = -1, ib = -1;
-			float lowest = FACES_APART;
-			for (size_t i = 0; i < segs.size(); ++i)
-				for (size_t j = i + 1; j < segs.size(); ++j)
+			const size_t first = pairs.size();
+			++column;
+			for (size_t i = 0; i < col.size(); ++i)
+				for (size_t j = i + 1; j < col.size(); ++j)
 				{
-					const float d = segs[i].Nx * segs[j].Nx + segs[i].Ny * segs[j].Ny;
-					if (d < lowest && d > -FACES_APART)
+					const WallEdge& A = *col[i];
+					const WallEdge& B = *col[j];
+					const float bend = A.Nx * B.Nx + A.Ny * B.Ny, from = (std::max)({ A.Z0, B.Z0, o.z }), to = (std::min)({ A.Z1, B.Z1, o.z + h });
+					if (!(bend < FACES_APART) || !(bend > -FACES_APART) || to - from < MIN_OVERLAP ||
+						!((A.MidX - A.X) * B.Nx + (A.MidY - A.Y) * B.Ny < 0.f && (B.MidX - A.X) * A.Nx + (B.MidY - A.Y) * A.Ny < 0.f))
+						continue;
+					const float zlo = (std::max)(A.Z0, B.Z0), zhi = (std::min)(A.Z1, B.Z1);
+					const auto same = [](float ax, float ay, float bx, float by) { return ax * bx + ay * by > 0.999f; };
+					const auto known = std::find_if(pairs.begin() + first, pairs.end(), [&](const Pair& p)
+						{
+							return (same(p.C.NAx, p.C.NAy, A.Nx, A.Ny) && same(p.C.NBx, p.C.NBy, B.Nx, B.Ny)) || (same(p.C.NAx, p.C.NAy, B.Nx, B.Ny) && same(p.C.NBx, p.C.NBy, A.Nx, A.Ny));
+						});
+					if (known != pairs.end())
 					{
-						lowest = d;
-						ia = static_cast<int>(i);
-						ib = static_cast<int>(j);
+						known->C.ZLo = known->C.P.z = (std::min)(known->C.ZLo, zlo);
+						known->C.ZHi = (std::max)(known->C.ZHi, zhi);
+						if (to - from > known->To - known->From)
+						{
+							known->From = from;
+							known->To = to;
+						}
+						continue;
 					}
+					const float bl = std::hypot(A.Nx + B.Nx, A.Ny + B.Ny);
+					Corner c;
+					c.P = Vector3D(A.X, A.Y, zlo);
+					c.NAx = A.Nx; c.NAy = A.Ny;
+					c.NBx = B.Nx; c.NBy = B.Ny;
+					c.ZLo = zlo; c.ZHi = zhi;
+					c.Convex = A.Convex && B.Convex;
+					c.Bx = (A.Nx + B.Nx) / bl;
+					c.By = (A.Ny + B.Ny) / bl;
+					c.Vx = c.Bx > 0.f ? -half : half;
+					c.Vy = c.By > 0.f ? -half : half;
+					c.Dist = EdgeDist(o, c);
+					if (c.Dist <= reach)
+						pairs.push_back({ c, from, to, column, bend });
 				}
-			if (ia < 0)
-				continue;
+		}
+		std::sort(pairs.begin(), pairs.end(), [](const Pair& x, const Pair& y) { return x.C.Dist < y.C.Dist || (x.C.Dist == y.C.Dist && x.Bend < y.Bend); });
 
-			const Seg& A = segs[ia];
-			const Seg& B = segs[ib];
-			const Vector3D p = A.At;
-			// outer corner: each face's middle lies behind the other face's plane
-			if (!((A.Mid.x - p.x) * B.Nx + (A.Mid.y - p.y) * B.Ny < 0.f && (B.Mid.x - p.x) * A.Nx + (B.Mid.y - p.y) * A.Ny < 0.f))
-				continue;
-
-			float zlo = FLT_MAX, zhi = -FLT_MAX;
-			for (const Seg& s : segs)
+		// a small box from here to there: free the whole way
+		const auto clear = [&](const Vector3D& from, const Vector3D& to)
 			{
-				zlo = (std::min)(zlo, s.Z0);
-				zhi = (std::max)(zhi, s.Z1);
-			}
-			const float overlap = (std::min)(zhi, o.z + h) - (std::max)(zlo, o.z);
-			if (overlap < MIN_OVERLAP)
+				CGameTrace tr{};
+				return TraceHull(w, from, to, Vector3D(-0.25f, -0.25f, -0.25f), Vector3D(0.25f, 0.25f, 0.25f), tr) && !TrickCore::StartSolid(tr) && !(tr.Fraction < 1.f);
+			};
+		std::vector<size_t> taken;
+		int tested = 0, open = 0;
+		for (Pair& p : pairs)
+		{
+			if (open >= MAX_CORNERS || tested >= MAX_TESTED)
+				break;
+			if (std::find(taken.begin(), taken.end(), p.Column) != taken.end())
 				continue;
-
-			const float bl = std::hypot(A.Nx + B.Nx, A.Ny + B.Ny);
-			if (!(bl > 0.01f))
+			++tested;
+			// a real one at the middle of the shared height: solid at the edge, free from just outside it to in front of both faces (a block flush
+			// with one of them makes it a flat wall). Sweeps, and the box on the edge: map meshes are shells, a box inside one touches nothing.
+			// 0.25 u along the faces (lab 12-15, 124 corners that catch / 34 that never do: kept 97 / 29 %; 3 u 79 / 26 %: door frames, 2 u
+			// steps gone; the hull itself 0.5 u over each face 71 / 5 %)
+			Corner& c = p.C;
+			const float z = 0.5f * (p.From + p.To), off = (std::min)(0.7f / (c.Bx * c.NAx + c.By * c.NAy), 3.f);
+			const float sa = c.NBx * -c.NAy + c.NBy * c.NAx > 0.f ? -0.25f : 0.25f, sb = c.NAx * -c.NBy + c.NAy * c.NBx > 0.f ? -0.25f : 0.25f;  // away from the edge
+			const Vector3D edge(c.P.x - c.Bx * 0.1f, c.P.y - c.By * 0.1f, z), outside(c.P.x + c.Bx * off, c.P.y + c.By * off, z);
+			if (clear(edge, edge) || !clear(outside, Vector3D(c.P.x + c.NAx - c.NAy * sa, c.P.y + c.NAy + c.NAx * sa, z)) ||
+				!clear(outside, Vector3D(c.P.x + c.NBx - c.NBy * sb, c.P.y + c.NBy + c.NBx * sb, z)))
 				continue;
-			Corner c;
-			c.P = Vector3D(p.x, p.y, zlo);
-			c.NAx = A.Nx; c.NAy = A.Ny;
-			c.NBx = B.Nx; c.NBy = B.Ny;
-			c.ZLo = zlo; c.ZHi = zhi;
-			c.Bx = (A.Nx + B.Nx) / bl;
-			c.By = (A.Ny + B.Ny) / bl;
-			c.Vx = c.Bx > 0.f ? -half : half;
-			c.Vy = c.By > 0.f ? -half : half;
-			c.Dist = EdgeDist(o, c);
-			if (c.Dist > reach)
-				continue;
-
-			// open outside (the winding gave the normals): a small box just out of the corner, at the shared height, must not start solid
-			const float zm = 0.5f * ((std::max)(zlo, o.z) + (std::min)(zhi, o.z + h));
-			const Vector3D q(p.x + c.Bx, p.y + c.By, zm);
-			CGameTrace tr{};
-			if (!TraceHull(w, q, q, Vector3D(-0.25f, -0.25f, -0.25f), Vector3D(0.25f, 0.25f, 0.25f), tr) || TrickCore::StartSolid(tr))
-				continue;
-			// the pocket itself open: the hull with its edge on the corner, 0.05 u out, over the height it shares with the corner; shut =
-			// sorted last. Live de_nuke 1024 -1536: another mesh sticks out past it (1024.25 -1537), the hull never gets there, steer
-			// chased it all session. Not dropped: a real corner shut at this height opens lower (lab: dropping lost 4 catches)
-			{
-				const float z0 = (std::max)(zlo, o.z), z1 = (std::min)(zhi, o.z + h);
-				const Vector3D at(p.x - c.Vx + c.Bx * 0.05f, p.y - c.Vy + c.By * 0.05f, z0);
-				CGameTrace pt{};
-				c.Blocked = !TraceHull(w, at, at, Vector3D(-half, -half, 0.f), Vector3D(half, half, z1 - z0), pt) || TrickCore::StartSolid(pt);
-			}
+			// the pocket itself open: the hull with its edge on the corner, 0.05 u out, over the height it shares with the corner; shut = sorted
+			// last. Not dropped: a real corner shut at this height opens lower (lab: dropping lost 4 catches)
+			const Vector3D at(c.P.x - c.Vx + c.Bx * 0.05f, c.P.y - c.Vy + c.By * 0.05f, p.From);
+			CGameTrace pt{};
+			c.Blocked = !TraceHull(w, at, at, Vector3D(-half, -half, 0.f), Vector3D(half, half, p.To - p.From), pt) || TrickCore::StartSolid(pt);
+			open += !c.Blocked;
+			taken.push_back(p.Column);
 			out.push_back(c);
 		}
 		std::sort(out.begin(), out.end(), [](const Corner& a, const Corner& c) { return a.Blocked != c.Blocked ? c.Blocked : a.Dist < c.Dist; });
@@ -259,6 +273,48 @@ namespace CornerStuck
 		out = Found{};
 		const float toward = std::atan2(-c.By, -c.Bx) * 57.29577951f;
 		const bool duck = b.P.Ducked;
+
+		// the bend's points for both faces, as places of the hull's edge next to the corner's
+		static_assert(std::size(AIMS) == std::size(AIMS_SLOW) && std::size(AIMS) == std::size(AIMS_SHALLOW) && std::size(AIMS) == std::size(AIMS_CONVEX));
+		constexpr int AIM_N = 2 * static_cast<int>(std::size(AIMS));
+		const float bend = c.NAx * c.NBx + c.NAy * c.NBy;
+		const bool slow = std::fabs(b.P.Velocity.z) < SLOW_FALL;
+		const auto& points = c.Convex ? AIMS_CONVEX : bend > 0.61f && bend < 0.86f ? AIMS_SHALLOW : slow ? AIMS_SLOW : AIMS;
+		const auto bad = [&](const Vector3D& o) { return slow && hint.Slipped && hint.Slipped->Bad(o); };
+		float aimX[AIM_N], aimY[AIM_N];
+		for (int i = 0; i < AIM_N; ++i)
+		{
+			const bool onB = i & 1;
+			const float nx = onB ? c.NBx : c.NAx, ny = onB ? c.NBy : c.NAy, ox = onB ? c.NAx : c.NBx, oy = onB ? c.NAy : c.NBy;
+			const float side = ox * -ny + oy * nx < 0.f ? -1.f : 1.f;  // along the face, off its end
+			aimX[i] = (points[i / 2][0] * nx - points[i / 2][1] * ny * side) / 256.f;
+			aimY[i] = (points[i / 2][0] * ny + points[i / 2][1] * nx * side) / 256.f;
+		}
+		const auto aimDist = [&](const Vector3D& o)
+			{
+				float d = FLT_MAX;
+				for (int i = 0; i < AIM_N; ++i)
+					d = (std::min)(d, std::hypot(o.x + c.Vx - c.P.x - aimX[i], o.y + c.Vy - c.P.y - aimY[i]));
+				return d;
+			};
+
+		// rising: the steer's reach is the wider riseRange, the pocket wanted before the apex (lab jump 16 u at range 10: 26.4 -> 33.9 %).
+		// Steer option: + how far the closing speed carries under full brake, the brake must start that far out (lab side 48 u back,
+		// 150-450 u/s, range 10, 6 ms: touching the face 30.7 -> 65.6 %, 4 u off it 16.1 -> 66.2 %)
+		const Brake air(w, duck);
+		const float brake = air.Step(b.P.Velocity.z);
+		const float tx = c.P.x - (b.P.Origin.x + c.Vx), ty = c.P.y - (b.P.Origin.y + c.Vy);
+		const float tl = std::hypot(tx, ty), vc = tl > 1e-3f ? (tx * b.P.Velocity.x + ty * b.P.Velocity.y) / tl : 0.f;
+		const float plainRange = b.P.Velocity.z > 0.f ? (std::max)(snapRange, riseRange) : snapRange;
+		float range = plainRange + (riseRange > 0.f && vc > 0.f ? air.Stop(vc, b.P.Velocity.z) : 0.f);
+		if (riseRange > 0.f && hint.Valid && std::fabs(hint.KeptX - c.P.x) < 0.1f && std::fabs(hint.KeptY - c.P.y) < 0.1f)
+			range = (std::max)(range, KEEP_RANGE + air.Stop(std::hypot(b.P.Velocity.x, b.P.Velocity.y), b.P.Velocity.z));
+		out.Range = range;
+		// commit rollouts: not while moving away from the corner (flat) out of the plain reach, no commit can end on it (live: 1000-4000
+		// sims a cmd), nor when it is further than COMMIT_TICKS can carry the hull (flat speed + 30 u/s of air accel a tick). Not the
+		// speed reach: a 4-tick press cannot end in the pocket from there
+		const float carry = (std::hypot(b.P.Velocity.x, b.P.Velocity.y) + 30.f * COMMIT_TICKS) * COMMIT_TICKS / 64.f + TOUCH;
+		const bool closing = c.Dist < carry && (tx * b.P.Velocity.x + ty * b.P.Velocity.y > 0.f || c.Dist < plainRange);
 
 		// one press that holds: the cmd's plan. Depth = ticks the same press keeps the hull held from here, up to HOLD_DEPTH; the deepest
 		// wins, a full one ends the search (user 12-14 "hold longer once stuck": live chains of 1..10 cmd hangs, the pick held a tick
@@ -286,52 +342,108 @@ namespace CornerStuck
 					out.Type = Kind::Hold;
 					out.P = p;
 					out.Pred = first;
+					out.Dist = 0.f;
+					out.Look = out.Ahead = 0;
 					out.Window = 1;
 					out.WindowLo = out.WindowHi = p.Yaw0;
 				}
 				return n >= HOLD_DEPTH;
 			};
 
-		// one press kept `ticks` ticks from b: end + its first tick. False: landed / not simulated
-		const auto run = [&](float yaw, int cut, int ticks, Body& at, TickRec& first) -> bool
-			{
-				const LegSurf::Plan p = Press(yaw, duck, cut);
-				Body cur = b, next;
-				for (int t = 0; t < ticks; ++t)
-				{
-					const TickRec r = SimPlan(w, cur, p, &next);
-					++out.Sims;
-					if (!r.Ok || r.Ended)
-						return false;
-					if (t == 0)
-						first = r;
-					cur = next;
-				}
-				at = cur;
-				return true;
-			};
 		// held last cmd: the same press (HOLD_DEPTH sims while the hull hangs), else the window moved a little with the speed the held
 		// tick left: out from the last yaw half a degree at a time, both press kinds (lab: flickers 381 -> 221, catches 16.5 -> 25.9 %)
-		if (hint.Valid && hint.Held && c.Dist < HOLD_NEAR)
+		if (hint.Valid && hint.Held && c.Dist < TOUCH)
 		{
-			const int lastN = hint.P.Type == 2 ? hint.P.N : 0;
-			if (consider(hint.P.Yaw0, lastN))
+			if (consider(hint.P.Yaw0, hint.P.Type == 2 ? hint.P.N : 0))
 				return true;
 			for (int i = 1; i <= 12 && !out.OutOfTime; ++i)
 				for (int sgn = -1; sgn <= 1 && !out.OutOfTime; sgn += 2)
-					for (int ci = 0; ci <= (lastN > 1 ? 2 : 1); ++ci)
+					for (int cut = 0; cut <= 1; ++cut)
 					{
 						if (Late(untilMs))
 						{
 							out.OutOfTime = true;
 							break;
 						}
-						if (consider(hint.P.Yaw0 + sgn * 0.5f * i, ci < 2 ? ci : lastN))
+						if (consider(hint.P.Yaw0 + sgn * 0.5f * i, cut))
 							return true;
 					}
 			if (bestDepth > 0 && out.OutOfTime)
 				return true;
 		}
+
+		// the steer aims where a full air brake after the press stops the hull, not where the press ends (live 12-14: 250+ u/s side
+		// approaches flew past a 10 u steer). Near the corner the plain stop point (speed left = no hold); further out the stop line
+		// meets the corner's faces (planes through its edge, solid behind both): the speed into a face dies there, the rest slides on
+		// (plain stop point everywhere: fast runs straight in braked instead of hitting the faces, lab 37.6 -> 19.5 %)
+		const auto stopDist = [&](const Vector3D& o, float vx, float vy, float vz)
+			{
+				if (c.Dist < STOP_NEAR)
+				{
+					const float sp = std::hypot(vx, vy), k = sp > 1e-3f ? air.Stop(sp, vz) / sp : 0.f;
+					return EdgeDist(Vector3D(o.x + vx * k, o.y + vy * k, o.z), c);
+				}
+				float px = o.x + c.Vx - c.P.x, py = o.y + c.Vy - c.P.y;
+				for (int leg = 0, last = -1; leg < 3; ++leg)
+				{
+					const float sp = std::hypot(vx, vy);
+					if (!(sp > 1e-3f))
+						break;
+					const float ux = vx / sp, uy = vy / sp;
+					float hit = air.Stop(sp, vz);
+					int face = -1;
+					for (int f = 0; f < 2; ++f)
+					{
+						const float nx = f ? c.NBx : c.NAx, ny = f ? c.NBy : c.NAy, ox = f ? c.NAx : c.NBx, oy = f ? c.NAy : c.NBy;
+						const float d0 = px * nx + py * ny, dv = ux * nx + uy * ny;
+						if (f == last || d0 < 0.f || !(dv < 0.f))
+							continue;
+						const float t = -d0 / dv;
+						if (t < hit && (px + ux * t) * ox + (py + uy * t) * oy < 0.f)
+						{
+							hit = t;
+							face = f;
+						}
+					}
+					px += ux * hit;
+					py += uy * hit;
+					if (face < 0)
+						break;
+					last = face;
+					float left = sp;
+					air.Run(left, vz, hit);
+					const float nx = face ? c.NBx : c.NAx, ny = face ? c.NBy : c.NAy, un = ux * nx + uy * ny;
+					vx = (ux - un * nx) * left;
+					vy = (uy - un * ny) * left;
+				}
+				return std::hypot(px, py);
+			};
+
+		// out of hold, commit and steer reach: nothing below can pick a press (a far corner the speed reach found costs no fan)
+		if (c.Dist >= TOUCH && !closing && !(c.Dist < range))
+			return false;
+
+		const auto coastDist = [&](const Body& at)
+			{
+				LegSurf::Plan coast = Press(0.f, duck, 0);
+				coast.Fwd0 = false;
+				const TickRec r = SimPlan(w, at, coast);
+				++out.Sims;
+				return r.Ok && !r.Ended ? aimDist(r.Origin) : 1.f;
+			};
+
+		// out of the glue zone the fan goes all the way round: past the corner along a face the brake / the way back is up to 135 deg off
+		// "toward" (lab 12-15: 5 ticks on the fan's edge, sliding on). One coast there instead of the 1/64 presses
+		const bool away = c.Dist >= GLUE_NEAR;
+		const float step = away ? 360.f / YAWS : YAW_STEP;
+		const auto yawAt = [&](int k) { return toward + step * static_cast<float>(k - YAWS / 2); };
+		const auto yaws = [&](int cut) { return away && cut ? 1 : YAWS; };
+
+		// a press that leaves the hull hanging where it is, off the corner's edge: never the steer's pick (it would hang there for good)
+		const auto pinned = [&](const Vector3D& o)
+			{
+				return c.Dist >= TOUCH && o.z == b.P.Origin.z && std::hypot(o.x - b.P.Origin.x, o.y - b.P.Origin.y) < 0.01f;
+			};
 
 		// every yaw, whole-tick press then 1/64 press: held ones by kind; each press's end, for the commit look
 		bool ok[2][YAWS] = {};
@@ -341,14 +453,14 @@ namespace CornerStuck
 		float snapYaw = 0.f;
 		int snapCut = 0;
 		for (int cut = 0; cut <= 1 && !out.OutOfTime; ++cut)
-			for (int k = 0; k < YAWS; ++k)
+			for (int k = 0; k < yaws(cut); ++k)
 			{
 				if (Late(untilMs))
 				{
 					out.OutOfTime = true;
 					break;
 				}
-				const LegSurf::Plan p = Press(toward - 90.f + YAW_STEP * k, duck, cut);
+				const LegSurf::Plan p = Press(yawAt(k), duck, cut);
 				const TickRec r = SimPlan(w, b, p, &ends[cut][k]);
 				++out.Sims;
 				if (!r.Ok || r.Ended)
@@ -357,23 +469,19 @@ namespace CornerStuck
 				ok[cut][k] = Held(b, r);
 				const float end = EdgeDist(r.Origin, c);
 				minD = (std::min)(minD, end);
-				// near the corner the steer's score adds where a coast tick after puts the hull: speed left over drifts it out of the
-				// contact band, every tick out of the band is a hold chance lost (lab 12-14 eve: along 49.9 -> 56.1 %, jumps +1..4 pt)
-				float d = end;
-				if (c.Dist < GLUE_NEAR)
-				{
-					LegSurf::Plan coast = Press(0.f, duck, 0);
-					coast.Fwd0 = false;
-					const TickRec r2 = SimPlan(w, ends[cut][k], coast);
-					++out.Sims;
-					d += (r2.Ok && !r2.Ended) ? EdgeDist(r2.Origin, c) : 1.f;
-				}
+				if (pinned(r.Origin))
+					continue;
+				// near the corner the steer's score is how far from AIMS the end + a coast tick after it put the hull (speed left over drifts it
+				// out again). The coast tick already charges that speed: stop point + coast counted it twice
+				float d = c.Dist < GLUE_NEAR ? aimDist(r.Origin) : stopDist(r.Origin, r.Vx, r.Vy, r.Vz);
+				if (c.Dist < GLUE_NEAR && d <= snapD + 1e-4f)
+					d += coastDist(ends[cut][k]);
 				if (d < snapD - 1e-4f || (std::fabs(d - snapD) <= 1e-4f && r.Origin.z > snapZ))
 				{
 					snapD = d;
 					snapEnd = end;
 					snapZ = r.Origin.z;
-					snapYaw = toward - 90.f + YAW_STEP * k;
+					snapYaw = yawAt(k);
 					snapCut = cut;
 				}
 			}
@@ -382,7 +490,7 @@ namespace CornerStuck
 		// bits; an even run's middle falls between two yaws that hold); the deepest
 		int winLen = 0;
 		float winLo = 0.f, winHi = 0.f;
-		for (int cut = 0; cut <= 1 && c.Dist < HOLD_NEAR; ++cut)
+		for (int cut = 0; cut <= 1 && c.Dist < TOUCH; ++cut)
 			for (int at = 0; at < YAWS;)
 			{
 				if (!ok[cut][at])
@@ -423,48 +531,83 @@ namespace CornerStuck
 				out.WindowLo = winLo;
 				out.WindowHi = winHi;
 			}
-			return true;
+			if (!bad(b.P.Origin))
+				return true;
 		}
 
-		// on the corner already (a press ends on its edge) but no fan yaw holds: windows narrower than 3 deg, 1 deg steps
-		if (minD < 0.1f && c.Dist < HOLD_NEAR)
-			for (int cut = 0; cut <= 1 && !out.OutOfTime; ++cut)
-				for (int k = 1; k < (YAWS - 1) * 3; ++k)
+		// presses solved for AIMS: the speed change that ends this tick there = its yaw and length (N/64 of the tick); the model's miss fed
+		// back twice. A face in the way keeps some off: then the steer swings the hull round its end first
+		Body aimed[AIM_N];
+		float aimedYaw[AIM_N];
+		int aimedN[AIM_N], nAimed = 0;
+		for (int i = 0; i < AIM_N && c.Dist < GLUE_NEAR && brake > 0.f && !out.OutOfTime; ++i)
+		{
+			const float wantX = c.P.x - c.Vx + aimX[i], wantY = c.P.y - c.Vy + aimY[i];
+			float goX = wantX, goY = wantY, best = FLT_MAX;
+			for (int pass = 0; pass < 3 && best > 1.f / 512.f; ++pass)
+			{
+				if (Late(untilMs))
 				{
-					if (k % 3 == 0)
-						continue;
-					if (Late(untilMs))
-					{
-						out.OutOfTime = true;
-						break;
-					}
-					if (consider(toward - 90.f + k, cut))
-						return true;
+					out.OutOfTime = true;
+					break;
 				}
-		if (bestDepth > 0)
-			return true;
+				// the press builds the speed up over its length: that part of the tick moves at half of it
+				float dx = 0.f, dy = 0.f, share = 1.f;
+				for (int k = 0; k < 3; ++k)
+				{
+					dx = ((goX - b.P.Origin.x) * 64.f - b.P.Velocity.x) / share;
+					dy = ((goY - b.P.Origin.y) * 64.f - b.P.Velocity.y) / share;
+					share = 1.f - 0.5f * (std::min)(1.f, std::hypot(dx, dy) / brake);
+				}
+				const int n = std::clamp(static_cast<int>(std::lround(64.f * std::hypot(dx, dy) / brake)), 1, 64) % 64;  // 0 = whole tick
+				const float yaw = std::atan2(dy, dx) * 57.29577951f;
+				Body next;
+				const TickRec r = SimPlan(w, b, Press(yaw, duck, n), &next);
+				++out.Sims;
+				if (!r.Ok || r.Ended)
+					break;
+				const float ex = wantX - r.Origin.x, ey = wantY - r.Origin.y;
+				if (std::hypot(ex, ey) < best)
+				{
+					best = std::hypot(ex, ey);
+					aimed[nAimed] = next;
+					aimedYaw[nAimed] = yaw;
+					aimedN[nAimed] = n;
+				}
+				goX += ex;
+				goY += ey;
+			}
+			if (!(best < FLT_MAX))
+				continue;
+			const float d = aimDist(aimed[nAimed].P.Origin) + coastDist(aimed[nAimed]);
+			if (d < snapD - 1e-4f && !pinned(aimed[nAimed].P.Origin))
+			{
+				snapD = d;
+				snapEnd = EdgeDist(aimed[nAimed].P.Origin, c);
+				snapYaw = aimedYaw[nAimed];
+				snapCut = aimedN[nAimed];
+			}
+			++nAimed;
+		}
 
-		// commit (no steering otherwise): one press kept 1..COMMIT_TICKS ticks whose end is in the pocket with a hold after it. The
-		// press goes out this cmd only; the next cmd finds the same rest of it (or the hold). Ends nearest the corner get the hold fan
+		// commit: one press whose end has a hold after it, kept 1 tick (the solved ones too), else 2 .. COMMIT_TICKS: the quickest lock wins.
+		// The press goes out this cmd only; the next cmd finds the hold (or the same rest of the press). Ends nearest AIMS get the hold fan
 		struct End
 		{
-			float D;
-			int Cut, K, Ticks;
+			float D, Yaw;
+			int Cut;
+			const Body* At;
 		};
 		std::vector<End> cands;
-		// moving away from the corner (flat) and out of the magnet: no commit can end on it, skip the rollouts (live: 1000-4000 sims a cmd)
-		const float tx = c.P.x - (b.P.Origin.x + c.Vx), ty = c.P.y - (b.P.Origin.y + c.Vy);
-		// nor when the corner is further than COMMIT_TICKS can carry the hull (flat speed + 30 u/s of air accel a tick)
-		const float carry = (std::hypot(b.P.Velocity.x, b.P.Velocity.y) + 30.f * COMMIT_TICKS) * COMMIT_TICKS / 64.f + COMMIT_NEAR;
-		// rising: the steer's reach is the wider riseRange, the pocket wanted before the apex (lab jump 16 u at range 10: 26.4 -> 33.9 %)
-		const float range = b.P.Velocity.z > 0.f ? (std::max)(snapRange, riseRange) : snapRange;
-		const bool closing = (tx * b.P.Velocity.x + ty * b.P.Velocity.y > 0.f && c.Dist < carry) || c.Dist < range;
-		for (int t = 1; closing && t <= COMMIT_TICKS && !out.OutOfTime; ++t)
+		for (int t = 1; t <= COMMIT_TICKS && !out.OutOfTime; ++t)
+		{
+			cands.clear();
 			for (int cut = 0; cut <= 1 && !out.OutOfTime; ++cut)
-				for (int k = 0; k < YAWS; ++k)
+				for (int k = 0; k < yaws(cut); ++k)
 				{
 					if (!alive[cut][k])
 						continue;
+					const float yaw = yawAt(k);
 					if (t > 1)
 					{
 						if (Late(untilMs))
@@ -473,7 +616,7 @@ namespace CornerStuck
 							break;
 						}
 						Body next;
-						const TickRec r = SimPlan(w, ends[cut][k], Press(toward - 90.f + YAW_STEP * k, duck, cut), &next);
+						const TickRec r = SimPlan(w, ends[cut][k], Press(yaw, duck, cut), &next);
 						++out.Sims;
 						if (!r.Ok || r.Ended)
 						{
@@ -482,30 +625,23 @@ namespace CornerStuck
 						}
 						ends[cut][k] = next;
 					}
-					const float d = EdgeDist(ends[cut][k].P.Origin, c);
-					if (d < COMMIT_NEAR)
-						cands.push_back({ d, cut, k, t });
+					if (EdgeDist(ends[cut][k].P.Origin, c) <= TOUCH)
+						cands.push_back({ aimDist(ends[cut][k].P.Origin), yaw, cut, &ends[cut][k] });
 				}
-		// the rollouts overwrite ends[]: the look re-runs a candidate's press from the start (t sims) before its hold fan
-		std::sort(cands.begin(), cands.end(), [](const End& x, const End& y) { return x.D < y.D || (x.D == y.D && x.Ticks < y.Ticks); });
-		int bestHolds = 0;
-		for (size_t i = 0; i < cands.size() && i < LOOK_K && !out.OutOfTime; ++i)
-		{
-			const End& e = cands[i];
-			if (Late(untilMs))
+			for (int i = 0; t == 1 && i < nAimed; ++i)
+				if (EdgeDist(aimed[i].P.Origin, c) <= TOUCH)
+					cands.push_back({ aimDist(aimed[i].P.Origin), aimedYaw[i], aimedN[i], &aimed[i] });
+			std::sort(cands.begin(), cands.end(), [](const End& x, const End& y) { return x.D < y.D; });
+
+			int looks = 0;
+			for (size_t i = 0; i < cands.size() && looks < LOOKS && !out.OutOfTime; ++i)
 			{
-				out.OutOfTime = true;
-				break;
-			}
-			const float yaw = toward - 90.f + YAW_STEP * e.K, d = e.D;
-			const LegSurf::Plan p = Press(yaw, duck, e.Cut);
-			Body at;
-			TickRec first;
-			if (!run(yaw, e.Cut, e.Ticks, at, first))
-				continue;
-			int holds = 0;
-			for (int cut = 0; cut <= 1 && !out.OutOfTime; ++cut)
-				for (int k = 0; k < YAWS; k += LOOK_STRIDE)
+				const End& e = cands[i];
+				if (std::any_of(cands.begin(), cands.begin() + i, [&](const End& x) { return SameState(*x.At, *e.At); }) || bad(e.At->P.Origin))
+					continue;
+				++looks;
+				bool holds = false;
+				for (int k = 0; k < YAWS && !holds; k += LOOK_STRIDE)
 				{
 					if (Late(untilMs))
 					{
@@ -513,63 +649,56 @@ namespace CornerStuck
 						break;
 					}
 					++out.Sims;
-					holds += Held(at, SimPlan(w, at, Press(toward - 90.f + YAW_STEP * k, duck, cut)));
+					holds = Held(*e.At, SimPlan(w, *e.At, Press(toward - 90.f + YAW_STEP * k, duck, 0)));
 				}
-			if (holds > bestHolds)
-			{
-				bestHolds = holds;
+				if (!holds)
+					continue;
+				const LegSurf::Plan p = Press(e.Yaw, duck, e.Cut);
+				const TickRec first = SimPlan(w, b, p);
+				++out.Sims;
+				if (!first.Ok || first.Ended)
+					continue;
 				out.Type = Kind::Commit;
 				out.P = p;
 				out.Pred = first;
-				out.Dist = d;
-				out.Ahead = e.Ticks;
+				out.Dist = EdgeDist(e.At->P.Origin, c);
+				out.Look = 1;
+				out.Ahead = t;
+				break;
 			}
+
+			// on the corner already (a press ends on its edge) but no fan yaw holds: windows narrower than 3 deg, 1 deg steps. A hold now beats
+			// the commit. After the first looks: before them it ate a slow corner's whole allowance (lab 12-15, 2 ms: 53.6 vs 75.4 % caught)
+			if (t == 1 && minD < 0.1f && c.Dist < TOUCH && !bad(b.P.Origin))
+			{
+				for (int k = 1; k < (YAWS - 1) * 3 && !out.OutOfTime; ++k)
+				{
+					if (k % 3 == 0)
+						continue;
+					if (Late(untilMs))
+						out.OutOfTime = true;
+					else if (consider(toward - 90.f + k, 0))
+						return true;
+				}
+				if (bestDepth > 0)
+					return true;
+			}
+			if (out.Look > 0 || !closing)
+				break;
 		}
-		out.Look = bestHolds;
-		if (bestHolds > 0)
+		if (out.Look > 0 || bestDepth > 0)
 			return true;
 
-		// still on the corner: other press lengths (N/64 of the tick pressed = other push strengths), every fan yaw; each length's
-		// longest run of holding yaws, its middle, the deepest. Last, time left only: before the commit it ate the live allowance
-		// (lab 12-14 eve, 6 ms: falling 28.1 -> 32.9 %, along 40.5 -> 52.0 % moved here; it rarely holds)
-		if (minD < 0.1f && c.Dist < HOLD_NEAR && !out.OutOfTime)
-		{
-			for (const int n : LENGTHS)
-			{
-				bool okN[YAWS] = {};
-				for (int k = 0; k < YAWS; ++k)
-				{
-					if (Late(untilMs))
-					{
-						out.OutOfTime = true;
-						break;
-					}
-					okN[k] = Held(b, SimPlan(w, b, Press(toward - 90.f + YAW_STEP * k, duck, n)));
-					++out.Sims;
-				}
-				int at = 0;
-				const int len = LongestRun(okN, YAWS, at);
-				if (len > 0 && consider(toward - 90.f + YAW_STEP * (at + len / 2), n))
-				{
-					out.Window = len;
-					return true;
-				}
-				if (out.OutOfTime)
-					break;
-			}
-			if (bestDepth > 0)
-				return true;
-		}
-
 		// magnet: the hull's edge within snapRange of the corner's (SNAP: the user brought it there; steer option: wider, rising wider
-		// still) -> the press that ends nearest it (the pocket is ~0.05 u: only small steps reach it). Further out the cmd stays the user's
+		// still, + the closing speed's stop distance) -> the press whose stop point is nearest it (the pocket is ~0.05 u: only small steps
+		// reach it). Further out the cmd stays the user's
 		// not to a Blocked corner (the hull does not fit its pocket at this height: live 12-14 1400 -792, a corner inside a prop, steered
 		// into the prop's face 8 u off it for 5 jumps; lab: no catch lost)
 		if (!c.Blocked && c.Dist < range && snapD < FLT_MAX)
 		{
-			Body at;
-			TickRec first;
-			if (!run(snapYaw, snapCut, 1, at, first))
+			const TickRec first = SimPlan(w, b, Press(snapYaw, duck, snapCut));
+			++out.Sims;
+			if (!first.Ok || first.Ended)
 				return false;
 			out.Type = Kind::Snap;
 			out.P = Press(snapYaw, duck, snapCut);

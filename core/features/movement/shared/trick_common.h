@@ -6,6 +6,8 @@
 #include "../movement_internal.h"
 #include "../../prediction/run_command_trial.h"
 
+#include <cstring>
+
 namespace TrickCore
 {
 	// FL_ONGROUND (1), MOVETYPE_NOCLIP (7), MOVETYPE_LADDER (9):
@@ -27,8 +29,51 @@ namespace TrickCore
 	// the game's player bbox trace past our recorder hook: its prologue is a jmp now, so never byte-check / sig-scan it elsewhere
 	void* GameTrace();
 
+	// the first pass of a cmd begins: the next trace builds its context anew, what the last cmd's traces gave is gone
+	void NewCommand();
+
 	// the player's trace context: the hull swept from start to end against what blocks the player
 	bool TraceHull(const char* caller, const Vector3D& start, const Vector3D& end, const Vector3D& mins, const Vector3D& maxs, CGameTrace& trace);
+
+	// the traces of one cmd by their exact input bits: the searches ask for 33-40 % of theirs again (lab 12-15), nothing moves meanwhile
+	class TraceMemo
+	{
+	public:
+		void Clear() { ++Epoch; }
+
+		// the place of this trace's result; hit false: the caller traces into it now
+		CGameTrace& At(const Vector3D& start, const Vector3D& end, const Vector3D& mins, const Vector3D& maxs, bool& hit)
+		{
+			const float input[12] = { start.x, start.y, start.z, end.x, end.y, end.z, mins.x, mins.y, mins.z, maxs.x, maxs.y, maxs.z };
+			uint64_t key[6], hash = 0;
+			std::memcpy(key, input, sizeof(key));
+			for (const uint64_t k : key)
+			{
+				hash = (hash ^ k) * 0x9E3779B97F4A7C15ull;
+				hash ^= hash >> 32;
+			}
+
+			Entry& e = Entries[hash % SIZE];
+			hit = e.Epoch == Epoch && !std::memcmp(e.Key, key, sizeof(key));
+			if (!hit)
+			{
+				e.Epoch = Epoch;
+				std::memcpy(e.Key, key, sizeof(key));
+			}
+			return e.Trace;
+		}
+
+	private:
+		static constexpr size_t SIZE = 1024;   // 320 KB, in the L2 cache; 4096 saves 1.5 % more traces (lab 12-15)
+		struct Entry
+		{
+			uint64_t Key[6];
+			uint32_t Epoch;
+			alignas(16) CGameTrace Trace;      // the game's trace writes it
+		};
+		Entry Entries[SIZE];
+		uint32_t Epoch;                        // all zero at load (.bss): Clear() before the first At()
+	};
 
 	// debug: the game's own player traces (TryPlayerMove, ground checks) while set, only on the setter's thread; TraceHull's own
 	// calls are never in it
@@ -48,7 +93,7 @@ namespace TrickCore
 	};
 	inline GameSweepLog* GameSweeps = nullptr;
 
-	// a field of the pawn / services by schema name, cached (0 when this build has none)
+	// a field of the pawn / services by schema name, cached by the names' addresses: string literals only (0 when this build has none)
 	uint32_t Field(const char* className, const char* fieldName);
 
 	template <typename T>

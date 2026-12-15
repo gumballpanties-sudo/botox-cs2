@@ -181,27 +181,30 @@ namespace
 		return false;
 	}
 
-	// with the world-group tick conversion
 	float NextJumpFrac(const MovementInternal::TrialPlayer& start)
 	{
 		if (!start.HasJumpPress)
 			return 0.f;
 
-		int tick = start.TickBase;
-		const uintptr_t base = NativeJump::Base();
-		const uintptr_t pawn = reinterpret_cast<uintptr_t>(Globals::LocalPlayerPawn);
-		const uintptr_t identity = TrickCore::Read<uintptr_t>(pawn, TrickCore::Field("CEntityInstance", "m_pEntity"), 0);
-		if (base && identity)
-		{
-			int converted = 0;
-			if (NativeJump::FromGlobal(base, tick, TrickCore::Read<uint32_t>(identity, 0x38, 0), converted))
-				tick = converted;
-		}
-
+		const int tick = MovementInternal::MoveTick(start.TickBase);
 		const float penalty = ConVarFloat("sv_jump_spam_penalty_time", TICK_INTERVAL);
 		const float fraction = static_cast<float>(start.JumpPressTick - tick) + start.JumpPressFrac + penalty * 64.f;
 		const float next = (std::max)(0.f, (std::floor(fraction * 64.f) + 1.f) / 64.f);
 		return std::isfinite(next) ? next : 0.f;
+	}
+}
+
+namespace MovementInternal
+{
+	int MoveTick(int tickBase)
+	{
+		const uintptr_t base = Jump::NativeJump::Base();
+		const uintptr_t pawn = reinterpret_cast<uintptr_t>(Globals::LocalPlayerPawn);
+		const uintptr_t identity = TrickCore::Read<uintptr_t>(pawn, TrickCore::Field("CEntityInstance", "m_pEntity"), 0);
+		int converted = 0;
+		if (base && identity && Jump::NativeJump::FromGlobal(base, tickBase, TrickCore::Read<uint32_t>(identity, 0x38, 0), converted))
+			return converted;
+		return tickBase;
 	}
 }
 

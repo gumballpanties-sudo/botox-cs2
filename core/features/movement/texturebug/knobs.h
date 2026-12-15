@@ -1,6 +1,7 @@
 #pragma once
 // Texturebug knobs (config + menu).
 #include "../shared/move_vars.h"
+#include <cstdint>
 
 namespace TextureBugVars
 {
@@ -14,4 +15,6 @@ namespace SurfGlueVars
 {
 	inline bool Enabled = false;          // "surf glue"
 	inline Keybind Key;                   // "surf glue key"
+	inline bool Held() { return Enabled && Key.IsActive(); }
+	inline uint32_t HeadRideCommand = 0;  // the last cmd head_surf.cpp held a lip in: it brakes there itself
 }

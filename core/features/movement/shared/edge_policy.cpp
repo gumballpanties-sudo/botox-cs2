@@ -620,11 +620,26 @@ namespace
 		return in.HoldCeil > 0.0 && gap > in.HoldCeil ? (gap - in.HoldCeil) * 400.0 : 0.0;
 	}
 
+	constexpr double BRAKE_COST = 1.5 / 23.4375; // a u/s; 1.5 a full standing push: over FRAGILE
+	constexpr int BRAKE_TRIES = 150;    // of the side that brakes, then mostly the other one until a catch lives
+	constexpr double BRAKE_BACK = 60.0; // u/s back a unit off the stop
+
 	// head surf: nearer the face than the floor holds are full stops, the chain breaks
 	constexpr double FLOOR = 6.0;
 	double FloorCost(const Input& in, double gap)
 	{
 		return in.Head && gap < head_policy::GAP_FLOOR ? FLOOR : 0.0;
+	}
+
+	// the speed along a braked ride wants: 0, or back to where it stopped
+	double BrakeTo(const Input& in)
+	{
+		return std::clamp(-in.Offset * BRAKE_BACK, -in.WishSpeed, in.WishSpeed);
+	}
+
+	double SpeedCost(const Input& in, const Vec& velocity)
+	{
+		return in.Brake ? BRAKE_COST * std::fabs(Along(in, velocity) - BrakeTo(in)) : 0.0;
 	}
 
 	// a hold: what it is worth, by the game's own answer
@@ -641,7 +656,7 @@ namespace
 		const double gap = GapOf(in, outcome.Origin);
 		if (gap < 0.0003 || gap >= WINDOW)
 			value -= 10.0;
-		value -= DriftCost(in, gap) + FloorCost(in, gap);
+		value -= DriftCost(in, gap) + FloorCost(in, gap) + SpeedCost(in, outcome.Velocity);
 		return true;
 	}
 
@@ -691,7 +706,7 @@ namespace
         // Only opposing travel is endpoint braking; otherwise keep the normal
         // progress safeguard and do not disable ordinary inward alignment.
         const bool endpointBrake=endpointSide*Along(in,in.Velocity)<-.5;
-        out.EndpointBraking=endpointBrake&&in.AllowEndBrake;
+        out.EndpointBraking=in.Brake||(endpointBrake&&in.AllowEndBrake);
         if(endpointBrake&&!in.AllowEndBrake){out.EndpointStop=true;return true;}
         const bool protect=in.PreserveProgress&&!out.EndpointBraking;
         const auto preserves=[&](const Outcome& o){return !protect||head_policy::progress(Along(in,in.Velocity),Along(in,o.Velocity));};
@@ -808,9 +823,12 @@ namespace
         bool bestProgress=false;
 		double best = -1e9, bestScore = -1e9;
 		bool bestRobust = true;
+		bool bestAlive = false;
 		bool back = false;
 		out.Ideal = plan.Best(now, DEPTH, &back);
         if(protect)back=false;
+		if (in.Brake)
+			back = Along(in, in.Velocity) > BrakeTo(in);
 
 		if (count)
 		{
@@ -820,7 +838,8 @@ namespace
 			for (int i = 0; i < in.MaxTries * 3 && out.Tries < in.MaxTries; ++i)
 			{
 				// mostly the push the plan wants; head surf: a catch with the push back is never taken, so none is tried
-				const int which = count < 2 ? 0 : protect ? 0 : (i % 4 == 3) != back ? 1 : 0;
+				const bool turn = in.Brake && !bestAlive && out.Tries >= BRAKE_TRIES;
+				const int which = count < 2 ? 0 : protect ? 0 : (i % 4 == 3) != (back != turn) ? 1 : 0;
 				double lowest, highest;
 				Approaches(rail, i, 0.997 * steps[which] / rail.Inside, in.Gap, lowest, highest, in.Head);
 
@@ -852,7 +871,9 @@ namespace
 
 				// stuck between planes: caught, and all of the speed gone
 				const double before = std::fabs(Dot(Moving(in, move), rail.Dir));
-				if (in.KeepSpeed > 0.0 && before > 12.0)
+				if (in.Brake)
+					value -= SpeedCost(in, outcome.Velocity);
+				else if (in.KeepSpeed > 0.0 && before > 12.0)
 					value -= in.KeepSpeed * (std::max)(1.0 - std::fabs(Dot(outcome.Velocity, rail.Dir)) / before, 0.0);
 
 				// the next command has to be able to as well
@@ -869,10 +890,13 @@ namespace
 				const double score = value - (fragile > 0 ? FRAGILE : 0.0) - FloorCost(in, gap);
 
 				const bool goodProgress=preserves(outcome);
-				if (!have || (goodProgress!=bestProgress?goodProgress:score>bestScore))
+				// braking: a full stop the next command cannot leave (live 12-15: 104 -> 0 u/s, 0 of 48 ahead, off) never beats a catch it can
+				const bool alive = !in.Brake || !ahead.Crosses || ahead.Rails > 0;
+				if (!have || (goodProgress!=bestProgress?goodProgress:alive!=bestAlive?alive:score>bestScore))
 				{
 					have = true;
                     bestProgress=goodProgress;
+					bestAlive = alive;
 					best = value;
 					bestScore = score;
 					bestRobust = fragile <= 0 && FloorCost(in, gap) == 0.0;
@@ -887,6 +911,8 @@ namespace
 
 				// as good as the plan's best, or a few to choose from
 				if ((bestProgress&&bestRobust&&best >= out.Ideal - 0.08) || out.Catches >= (in.Trace ? 24 : 10))
+					break;
+				if (in.Brake && bestRobust && out.Ahead != 0 && (Along(in, out.Result.Velocity) < Along(in, in.Velocity)) == back)
 					break;
 
 				// a hold is better than this, and nothing much better is to be had
@@ -909,6 +935,9 @@ namespace
 		if (!haveHold)
 			return false;
 
+		// only catches that stop the travel, and the hold falls past the edge: as good as none
+		if (in.Head && have && holdInside < 0.004)
+			out.Missed = true;
 		out.ProgressLost=!holdProgress;
 		out.What = Kind::Hold;
 		out.FragileMask = -1;
@@ -1167,8 +1196,8 @@ namespace
 	// this command does not pass the level edge and the next one does: a move whose end the next one catches from
 	void PlanNext(const Input& in, const Rail& rail, EvaluateFn evaluate, void* pContext, Output& out)
 	{
-		// falls onto it only: on a ride (vz -6 / -19) the next command's own search does it, this one costs it time
-		if (!in.NextAt || out.What == Kind::Catch || std::fabs(rail.Dir.z) >= LEVEL || rail.Inside <= 0.0 || in.Velocity.z > -8.0 * in.HalfFall)
+		// the falls between two catches of a ride too: without it they crossed at gap 0.0272 only (lab 12-15: hits 381 -> 395 of 600)
+		if (!in.NextAt || out.What == Kind::Catch || std::fabs(rail.Dir.z) >= LEVEL || rail.Inside <= 0.0 || in.Velocity.z > 0.f)
 			return;
 		const double now = FallOf(in, rail, 0.0);
 		if (now >= rail.Inside || rail.Inside - now >= FallOf(in, rail, 2.0))
@@ -1211,6 +1240,7 @@ namespace
 			out.Next = 2;
 			out.NextGap = reached;
 			out.What = Kind::Creep;
+			out.ProgressLost = false;
 			out.Move = move;
 			out.Result = outcome;
 			out.InsideAfter = InsideAfter(in, rail, outcome.Origin);
@@ -1241,6 +1271,14 @@ namespace EdgePolicy
 		}
 
 		return true;
+	}
+
+	bool PieceApproach(const Input& piece, double part, double reach, int index, Move& move)
+	{
+		double lowest, highest;
+		Approaches(Rail{}, index, 0.997 * reach, piece.Gap, lowest, highest, true);
+		const double factor = lowest + (highest - lowest) * Frac(piece.Seed * 0.7548776662 + index * 0.61803398875);
+		return MoveFor(piece, 1.0, piece.Gap * factor * 64.0 / part - Closing(piece, piece.Velocity), move);
 	}
 
 	bool HopelessPhase(double inside, double velocityZ, double halfFall, double accel)
@@ -1287,7 +1325,7 @@ namespace EdgePolicy
         if(in.PreserveProgress&&std::fabs(in.Rails[near].Dir.z)<LEVEL){
             const int side=int(LevelSide(in,in.Rails[near]));
             const bool braking=side*Along(in,in.Velocity)<-.5;
-            out.EndpointBraking=braking&&in.AllowEndBrake;
+            out.EndpointBraking=in.Brake||(braking&&in.AllowEndBrake);
             if(braking&&!in.AllowEndBrake){out.EndpointStop=true;return out;}}
 
 		if (in.Gap >= WINDOW)

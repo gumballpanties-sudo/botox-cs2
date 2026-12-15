@@ -19,6 +19,7 @@
 #include "../movement/edgebug/eb_logic.h"
 #include "jump_stamina_core.h"
 #include "../movement/shared/move_vars.h"
+#include "../movement/texturebug/knobs.h"
 #include "../view/view.h"
 
 namespace MovementInternal
@@ -663,7 +664,7 @@ namespace
 				MESSAGE_INFO( "[mvfx] cs vz=%.3f tick=%d", vz, tick );
 		}
 
-		const bool ls_as   = ls_hit && MovementInternal::LegSurfHitType == 5;
+		const bool ls_as   = ( ls_hit && MovementInternal::LegSurfHitType == 5 ) || ( SurfGlueVars::Held( ) && SurfGlueVars::HeadRideCommand && tick - static_cast< int >( SurfGlueVars::HeadRideCommand ) <= 2 );
 		const bool as_phys = ( ( pinned && vel.x == 0.f && vel.y == 0.f ) || ls_as ) && !cs_phys;
 		if ( fresh( as_phys, d.m_as_off ) ) {
 			d.m_fired_as++;

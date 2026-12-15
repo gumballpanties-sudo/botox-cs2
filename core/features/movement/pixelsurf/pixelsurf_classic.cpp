@@ -606,6 +606,13 @@ namespace
 			(search.Velocity.z > KICK_VZ && after.z < search.Origin.z - KICK_DROP);
 	}
 
+	// a joint between two blocks over a level ledge: the next block's end stops the box dead while it is inside the skin
+	bool Stopped(const Search& search, const Vector3D& velocity)
+	{
+		const float before = hypotf(search.Velocity.x, search.Velocity.y);
+		return !OnRidge && search.GradX == 0.f && search.GradY == 0.f && before > 30.f && hypotf(velocity.x, velocity.y) < 0.4f * before;
+	}
+
 	Trial RunTrial(Search& search, const Way& way, int ticks)
 	{
 		Trial out;
@@ -1491,6 +1498,8 @@ namespace
 					search.GapOf(after.Origin, search.NormalX, search.NormalY, search.Point) - search.GapOf(search.Origin, search.NormalX, search.NormalY, search.Point),
 					after.Velocity.z, State.Held);
 		}
+		if (same && Stopped(search, after.Velocity))
+			same = false;
 		if (cut > 0.f && after.Ok && Every(CutLog, 1000))
 			MESSAGE_INFO("[ps] cut %d/64 turn %.1f %s: live - model d %.4f %.4f %.4f, vz %.2f, landed %d/%d", static_cast<int>(cut * 64.f + 0.5f), plan.CutTurn,
 				same ? "matches" : "OFF", after.Origin.x - expected.Origin.x, after.Origin.y - expected.Origin.y, after.Origin.z - expected.Origin.z,
@@ -1524,7 +1533,8 @@ namespace
 			return false;
 		const float vz = SlopeVz(search.GradX, search.GradY, after.Velocity);
 		const float height = after.Origin.z - TopAt(edge, after.Origin);
-		if (!(vz > ON_EDGE_SPEED && vz <= 2.f && height > -0.2f && height < 0.2f) || Kicked(search, after.Origin, after.Velocity, after.Landed, KICK_VZ_PICK))
+		if (!(vz > ON_EDGE_SPEED && vz <= 2.f && height > -0.2f && height < 0.2f) || Kicked(search, after.Origin, after.Velocity, after.Landed, KICK_VZ_PICK) ||
+			Stopped(search, after.Velocity))
 			return false;
 		room = GapTo(search, edge, after.Origin);
 		return true;
@@ -2592,6 +2602,8 @@ namespace MovementInternal
 	bool ClassicBindHeld();
 	extern uint32_t TextureBugEngineCommand; // texturebug_entry.cpp: last cmd the tb slot's engine owned
 	uint32_t ClassicHeldCommand = 0; // indicators: last cmd this ride sat on the edge
+	uint32_t ClassicLostCommand = 0;  // pixelsurf.cpp: last cmd on a (mesh) ledge that found no way to stay there, and the wall:
+	float ClassicLostWall[3] = {};    // normal, the box's gap to it
 	uint32_t ClassicUnderCommand = 0; // pixelsurf.cpp: last cmd with no ride and the ledge over the falling feet ("under it")
 	bool SurfLetGo(uint32_t command, const PreState& pre); // pixelsurf.cpp
 	bool SurfPinned(uint32_t command);
@@ -2835,6 +2847,21 @@ namespace MovementInternal
 			if (State.Held == 0 && std::strcmp(SteerWhy, "under it") == 0)
 				ClassicUnderCommand = pCommand->CommandNumber;
 			way = FindWay(search, same);
+			const bool onEdge = State.Held > 0 || (search.Velocity.z > ON_EDGE_SPEED && search.Velocity.z < 0.f && std::fabs(search.Origin.z - search.LedgeZ) < 0.2f);
+			if (onEdge && !State.Hold && !HeldAbove && !HaveCrossCatch)
+			{
+				// 1 u inside the face, down on the top: a prop's hull keeps the wall search (its holds show in no model)
+				const float off = 1.f + search.Gap + 16.f * (std::fabs(search.NormalX) + std::fabs(search.NormalY));
+				const Vector3D in(search.Origin.x - search.NormalX * off, search.Origin.y - search.NormalY * off, search.LedgeZ + 0.25f);
+				CGameTrace top;
+				if (TraceHull("ps lost", in, Vector3D(in.x, in.y, in.z - 1.f), Vector3D(-0.5f, -0.5f, 0.f), Vector3D(0.5f, 0.5f, 0.1f), top) && PhysicsMesh::MeshOf(top))
+				{
+					ClassicLostCommand = pCommand->CommandNumber;
+					ClassicLostWall[0] = search.NormalX;
+					ClassicLostWall[1] = search.NormalY;
+					ClassicLostWall[2] = search.Gap + 1.f / 32.f;
+				}
+			}
 			// lab 12-13: flush ledges hold on the wall search's pick, the 1-tick catch drops them a tick later
 			if (HaveCrossCatch && !State.Hold)
 			{

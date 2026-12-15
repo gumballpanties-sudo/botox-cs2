@@ -1,5 +1,6 @@
 #include "leg_surf.h"
 #include "../shared/trick_plan.h"
+#include "../shared/step_yaw.h"
 #include "../texturebug/knobs.h"
 
 #include <algorithm>
@@ -349,6 +350,7 @@ namespace LegSurf
 		uint32_t startedFor = 0;
 		After startState;
 		float startRemainder = 0.f;
+		GameTimes startTimes;
 
 		// the player at the start of the cmd's tick as prediction has it (the pre-state origin can be the drawn one, a fraction
 		// of a tick behind: every plan then lands v * that fraction off the game's own run)
@@ -361,7 +363,13 @@ namespace LegSurf
 			if (startedFor != pCommand->CommandNumber)
 			{
 				startState = After{};
-				if (!RunCommandTrial::CommandStart(pController, pPawn, pCommand, [&]() { ReadPlayer(pPawn, startState, &startRemainder); }))
+				const auto read = [&]()
+					{
+						ReadPlayer(pPawn, startState, &startRemainder);
+						ReadGameTimes(Read<uintptr_t>(reinterpret_cast<uintptr_t>(pPawn), Field("C_BasePlayerPawn", "m_pMovementServices"), 0),
+							Read<int>(reinterpret_cast<uintptr_t>(pController), Field("CBasePlayerController", "m_nTickBase"), 0), startTimes);
+					};
+				if (!RunCommandTrial::CommandStart(pController, pPawn, pCommand, read))
 					return false;
 				startedFor = pCommand->CommandNumber;
 			}
@@ -370,29 +378,37 @@ namespace LegSurf
 			return out.Ok;
 		}
 
-		// one tick of the cmd as it is now through the game's movement
-		bool Trial(CUserCmd* pCommand, After& out)
+		// `ticks` ticks of the cmd as it is now (the same cmd again each tick) through the game's movement; tick() sees each end, true stops
+		int TrialRun(CUserCmd* pCommand, int ticks, const std::function<bool(int, const After&)>& tick)
 		{
-			out = After{};
 			C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
 			CCSPlayerController* pController = Globals::LocalPlayerController;
 			After at;
 			float remainder = 0.f;
 			if (!Start(pCommand, at, remainder))
-				return false;
+				return 0;
 
 			std::vector<CUserCmd*> before;
 			if (!RunCommandTrial::Unpredicted(pController, pPawn, pCommand, before))
-				return false;
+				return 0;
 
 			const Stopwatch sw;
-			RunCommandTrial::Run(pController, pPawn, pCommand, before, 1, [&](int) -> bool
+			const int ran = RunCommandTrial::Run(pController, pPawn, pCommand, before, ticks, [&](int t) -> bool
 				{
-					ReadPlayer(pPawn, out, nullptr);
-					return true;
+					After a;
+					ReadPlayer(pPawn, a, nullptr);
+					return tick(t, a);
 				}, false);
 			trialMs += sw.Ms();
 			++trials;
+			return ran;
+		}
+
+		// one tick of the cmd as it is now through the game's movement
+		bool Trial(CUserCmd* pCommand, After& out)
+		{
+			out = After{};
+			TrialRun(pCommand, 1, [&](int, const After& a) { out = a; return true; });
 			return out.Ok;
 		}
 
@@ -420,7 +436,10 @@ namespace LegSurf
 		{
 			const bool before = body.P.Ducked;
 			bool after = before;
-			if (inDuck || before)
+			// ducked with duck held stays ducked (no trial: the raw cmd lacks a keepDuck hold and would unduck)
+			if (inDuck && before)
+				after = true;
+			else if (inDuck || before)
 			{
 				After t;
 				Body twin;
@@ -557,7 +576,7 @@ namespace LegSurf
 				prim = &alt;
 				sec = &body;
 			}
-			if (SurfGlue(w, *prim, sec, r))
+			if (SurfGlue(w, *prim, sec, sw.Head, r))
 				return nullptr;
 			return LastSurfGlue.Why && *LastSurfGlue.Why ? LastSurfGlue.Why : "sg: nothing found";
 		}
@@ -715,8 +734,12 @@ namespace LegSurf
 		struct SurfHold
 		{
 			uint32_t Command = 0;
-			float Nx = 0.f, Ny = 0.f, Gap = 0.f;
+			float Nx = 0.f, Ny = 0.f, D = 0.f;   // the wall plane: gap = D + n . origin
+			float Line = FLT_MAX;                // its leg line (none seen: FLT_MAX)
 			bool Head = false;
+			bool Thin = false;                   // the last cmd was held by a Thin plan
+			int Cut = 0;                         // its cut
+			float ThinLine = FLT_MAX;            // the line's height
 			int Kept = 0;
 			ULONGLONG Log = 0, MissLog = 0;
 		} surfHold;
@@ -726,47 +749,892 @@ namespace LegSurf
 		// while a surf is held (user 12-14 "every surf on it lags"): held ticks searched the full 14 ms. Lab 5 ms: avg cmd about half,
 		// ps rows same, tb engine rows -6..9 % to the end (3 ms: -13..15 %)
 		constexpr double HOLD_SEARCH_MS = 5.0;
-		constexpr double KEEP_MS = 1.5;
 		const char* const KEEPER_WHY = "surf keeper";
 
-		// deviation (user 12-14 "surf longer", nuke clip lip: held 30 ticks, then the one planned cmd failed the kept check or the search
-		// lost the line and the ride ended): presses through the game's own movement, the first one the game holds again takes the tick.
-		// Small pushes into the wall first, leaning the way it slides; then coast and bigger ones. Cmd restored after each.
-		bool SurfKeep(CUserCmd* pCommand, CBaseUserCmdPB* pBase, const Body& body, bool inDuck, Result& r, const char* after)
+		// deviation (user 12-14 "surf longer", 12-15 "surfs but falls off", nuke clip lip): keeps a surf the game held last cmd. Live = lab 12-15:
+		// a whole-tick press whose speed into the wall is ~2.6 u/s holds the lip (forward or back side of the wall normal, any speed); each
+		// held tick leaves the box 1/32 u/s off the wall, so the gap creeps to ~0.0215 in ~40 ticks and nothing holds there. Late in the creep
+		// some presses make the game snap the box back in (gap ~0.004, speed into the wall); then only a press out, then in, holds, and the
+		// creep starts over. So: presses by the into-speed wanted, run in the model with the ticks after, longest life first.
+		namespace Keep
 		{
-			static constexpr struct { int K; float Lean; } ORDER[] = {
-				{ 1, 0.f }, { 2, 0.f }, { 1, 15.f }, { 2, 15.f }, { 4, 0.f }, { 0, 0.f }, { 1, -15.f }, { 4, 15.f }, { 2, -15.f }, { 8, 0.f }, { 1, 30.f },
-				{ 2, 30.f }, { 4, 30.f }, { 8, 15.f }, { 16, 0.f }, { 4, -15.f }, { 8, 30.f }, { 16, 15.f }, { 1, 45.f }, { 4, 45.f }, { 32, 0.f },
-				{ 64, 0.f }, { 16, 30.f }, { 8, -30.f }, { 64, 30.f }, { 1, 60.f }, { 4, 60.f }, { 16, 45.f }, { 64, 45.f }, { 8, 60.f } };
-			const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : body.ViewYaw;
-			const float into = atan2f(-surfHold.Ny, -surfHold.Nx) * 57.29578f;
-			// the tangent (-ny, nx) is into - 90: lean that way when it slides that way
-			const float slide = -surfHold.Ny * body.P.Velocity.x + surfHold.Nx * body.P.Velocity.y;
-			const float sign = slide >= 0.f ? -1.f : 1.f;
-			const Stopwatch clock;
-			int tries = 0;
-			for (const auto& o : ORDER)
+			constexpr float CREEP = 1.f / 2048.f;   // gap a held tick adds
+			constexpr float GAP_END = 0.0215f;      // no hold past it
+			constexpr float SNAP_GAP = 0.012f;      // from here on snaps are looked for (lab 12-15: found in 70 % of the ticks here, 90 % at 0.0145)
+			constexpr float KICKED = 0.3f;          // speed into the wall after a snap
+			constexpr int TICKS = 8, TRIALS = 4;
+			constexpr int FRESH = 32;               // a life like this = the creep started over
+			constexpr int LIFE_OK = 16;             // an engine plan with this life is left alone
+			constexpr double MS = 2.0;
+			constexpr float SLOW = 40.f;            // no press brakes the ride under this
+
+			struct Pick
 			{
-				if (tries > 0 && clock.Ms() > KEEP_MS)
+				Plan P;
+				int Ticks = 0, Life = 0;
+				float Z = 0.f, Along = 0.f, Score = -FLT_MAX;   // Z = the lowest of the first and the last tick
+				// no height or speed is worth a dead end
+				bool Dead() const { return Ticks < 3; }
+				bool Over(const Pick& o) const { return Dead() != o.Dead() ? !Dead() : Score > o.Score; }
+			};
+
+			struct Frame
+			{
+				float Nx, Ny, D;      // wall plane: gap = D + n . origin
+				float Low;            // feet under this have no snap: the lip - 1/64 (no line: none)
+				float Into, Sign;     // yaw straight into the wall; + leans = the way it slides
+				float Accel;          // one tick's air accel
+				bool Duck;
+				Frame(const World& w, const Body& b, bool duck) : Frame(w, b, duck, surfHold.Nx, surfHold.Ny, surfHold.D, surfHold.Line - 0.02f) {}
+				// d = the plane: gap - n . origin
+				Frame(const World& w, const Body& b, bool duck, float nx, float ny, float d, float low) : Nx(nx), Ny(ny), D(d), Low(low), Duck(duck)
+				{
+					Into = atan2f(-Ny, -Nx) * 57.29578f;
+					// the tangent (-ny, nx) is into - 90
+					Sign = -Ny * b.P.Velocity.x + Nx * b.P.Velocity.y >= 0.f ? -1.f : 1.f;
+					Accel = (b.P.Ducked ? w.Rules.MaxSpeed * DUCK_WISH : w.Rules.MaxSpeed) * w.Rules.AirAccelerate * b.P.Friction / 64.f;
+				}
+				float Gap(const Body& b) const { return D + Nx * b.P.Origin.x + Ny * b.P.Origin.y; }
+				float In(const Body& b) const { return -(Nx * b.P.Velocity.x + Ny * b.P.Velocity.y); }
+				float Along(const Body& b) const { return -Sign * (-Ny * b.P.Velocity.x + Nx * b.P.Velocity.y); }
+
+				// lean of a `part` tick press that moves the box at `want` u/s into the wall (the accel's first half goes in before the move);
+				// side + = forward. in / along = its speed, in = what the whole press leaves
+				float Lean(float want, float side, float part, float& in, float& along) const { return LeanFor(Accel, want, side, part, in, along); }
+				// coast n/64, then press
+				Plan Press(const Body& b, int n, float want, float side) const
+				{
+					float in = In(b), along = Along(b);
+					Plan p;
+					p.Duck = Duck;
+					p.Yaw0 = p.Yaw1 = Norm180(Into + Sign * Lean(want, side, (64 - n) / 64.f, in, along));
+					p.Fwd0 = n == 0;
+					p.Fwd1 = n > 0;
+					p.Type = n > 0 ? 2 : 1;
+					p.N = n;
+					return p;
+				}
+				// n/64 at want0 (out of the wall), the rest at want1
+				Plan OutIn(const Body& b, int n, float want0, float side0, float want1, float side1) const
+				{
+					float in = In(b), along = Along(b);
+					Plan p;
+					p.Duck = Duck;
+					p.Type = 2;
+					p.N = n;
+					p.Fwd0 = p.Fwd1 = true;
+					p.Yaw0 = Norm180(Into + Sign * Lean(want0, side0, n / 64.f, in, along));
+					p.Yaw1 = Norm180(Into + Sign * Lean(want1, side1, (64 - n) / 64.f, in, along));
+					return p;
+				}
+			};
+
+			// not a stop: a tick that takes most of the way off is the game's stop-dead, the ride is over
+			bool Holds(const Frame& f, const Body& from, const TickRec& t, const Body& end)
+			{
+				return t.Ok && !t.Ended && t.Vz > -9.5f && t.Vz <= RISE_VZ && t.Origin.z > from.P.Origin.z - 0.1f && hypotf(t.Vx, t.Vy) >= 1.f &&
+					f.Along(end) > (f.Along(end) < f.Along(from) - 1.f ? (std::max)(SLOW, 0.6f * f.Along(from)) : 1.f);
+			}
+
+			// fn(plan) for the presses worth a try from `b`, likely ones first; fn true = enough. wide = the whole list; back = the ones that
+			// brake, for when nothing else holds
+			template <typename Fn>
+			void Presses(const Frame& f, const Body& b, bool wide, bool back, Fn&& fn)
+			{
+				const float side = back ? -1.f : 1.f;
+				if (f.In(b) > KICKED)
+				{
+					// lab 12-15, 98 snapped states: these keep 91 of them at the height a later snap needs
+					struct Pair { int N; float Want0, Side0, Want1; };
+					static constexpr Pair HIGH[] = { { 8, 0.f, -1.f, 5.5f }, { 12, -0.3f, 1.f, 1.5f }, { 16, -2.1f, 1.f, 1.5f }, { 8, 0.f, -1.f, 4.f }, { 8, -2.1f, -1.f, 4.f },
+						{ 8, 0.f, -1.f, 2.f }, { 48, 1.2f, 1.f, -0.5f }, { 56, 0.9f, 1.f, -0.5f }, { 44, 0.3f, -1.f, 2.5f } };
+					if (!back)
+						for (const Pair& h : HIGH)
+							if (fn(f.OutIn(b, h.N, h.Want0, h.Side0, h.Want1, 1.f)))
+								return;
+					for (const int n : { 8, 16, 32 })
+						for (const float out : { 1.f, -1.f })
+							if (fn(f.OutIn(b, n, 0.5f * f.In(b), out, 0.f, side)))
+								return;
+					for (const float out : { 1.f, -1.f })
+						for (const int n : { 20, 12, 16, 24, 8 })
+							for (const float want : { 0.f, -0.3f, 0.3f })
+								for (const float in : { 2.6f, 2.f, 3.2f })
+									if ((wide || (n != 24 && n != 8 && want == 0.f)) && fn(f.OutIn(b, n, want, out, in, side)))
+										return;
+				}
+				// on the lip's top edge only a coast holds and it drifts in to gap 0: coast a part, then off the wall = down to the usual height
+				else if (wide && !back && f.In(b) > 0.f)
+				{
+					for (const int n : { 32, 40, 48, 24, 16, 56, 8 })
+						for (const float want : { -0.1f, -0.5f, -1.5f })
+							for (const float out : { 1.f, -1.f })
+								if (fn(f.Press(b, n, want, out)))
+									return;
+				}
+				// late in the creep: the snaps sit in a thin band
+				else if (wide && !back && f.Gap(b) >= SNAP_GAP && b.P.Origin.z >= f.Low)
+					for (const int n : { 0, 1, 2, 3, 4, 6, 8 })
+						for (int k = 0; k < 22; ++k)
+							if (fn(f.Press(b, n, 1.4f + 0.05f * k, side)))
+								return;
+				for (const float want : { 2.6f, 2.f, 3.2f, 4.2f })
+					if (fn(f.Press(b, 0, want, side)))
+						return;
+				if (!wide && back)
+					return;
+				for (const int n : { 2, 8, 1, 4, 16, 32 })
+					for (const float want : { 2.4f, 2.f, 3.f, 4.f })
+						if ((wide || want == 2.4f) && fn(f.Press(b, n, want, side)))
+							return;
+				if (wide)
+					for (const float want : { 1.f, 1.5f, 5.5f, 7.f })
+						if (fn(f.Press(b, 0, want, side)))
+							return;
+			}
+
+			// ticks (up to max) the model keeps holding from `at` without a brake, the first press that holds each tick; at = the last one's end
+			int Chain(const World& w, const Frame& f, Body& at, int max, int& sims, double until)
+			{
+				int ticks = 0;
+				for (bool more = true; more && ticks < max && AirModel::Clock() < until;)
+				{
+					more = false;
+					Presses(f, at, false, false, [&](const Plan& p)
+						{
+							Body next;
+							++sims;
+							if (!Holds(f, at, SimPlan(w, at, p, &next), next))
+								return false;
+							at = next;
+							++ticks;
+							return more = true;
+						});
+				}
+				return ticks;
+			}
+
+			// a press that held, rated: the ticks the hull may go on (the chain, at its full length the creep that is left too), a lip the snap
+			// still reaches, less the speed it cost
+			Pick Rate(const World& w, const Frame& f, const Plan& p, const Body& from, Body at, int& sims, double until)
+			{
+				const float first = at.P.Origin.z;
+				Pick k;
+				k.P = p;
+				k.Ticks = 1 + Chain(w, f, at, TICKS - 1, sims, until);
+				// the gap left to creep; drifting in (a ride on the lip's top edge) it ends at 0
+				const float in = f.In(at), gap = f.Gap(at);
+				const float left = in > 0.004f ? (std::min)(gap * 64.f / in, (GAP_END - gap) / CREEP) : (GAP_END - gap) / CREEP;
+				k.Life = k.Ticks < TICKS ? k.Ticks : TICKS + static_cast<int>(std::clamp(left, 0.f, 200.f));
+				k.Z = at.P.Origin.z;
+				const bool high = first >= f.Low;
+				k.Z = (std::min)(k.Z, first);
+				k.Along = f.Along(at);
+				k.Score = k.Life + (k.Ticks >= TICKS && at.P.Origin.z >= f.Low ? high ? 15.f : 5.f : 0.f) - 0.4f * (std::max)(0.f, f.Along(from) - k.Along);
+				// lip height not seen yet (the first ticks after a catch): every 1/64 step down counts
+				if (f.Low > 1e6f)
+					k.Score -= 8.f * 64.f * (std::max)(0.f, from.P.Origin.z - k.Z);
+				return k;
+			}
+		}
+
+		const char* const THIN_WHY = "thin line keeper";
+
+		// A line flush in the wall (a brush's top or bottom right behind its face, live 12-15 "1 tick" seams). Inside the 7/256 skin the cast
+		// answers with the floor there for a sweep whose speed into the wall is about gap / hull height of its fall speed; a bit more and it is
+		// the wall. Where the upper brush is lower than the box, a whole tick at that speed also grazes its top edge on the 1/32 push up: the
+		// wall clip leaves the box 1/2048 u further off each tick and past 7/256 nothing holds. A tick cut in two falls less a piece: floor, no
+		// graze, and the box drifts in. Lab 12-15: 98 % of the held states have such a tick, at any speed along
+		namespace Thin
+		{
+			constexpr double MS = 2.0;
+			constexpr float GAP_MIN = 0.003f;
+			constexpr int FALLS = 16, STEPS = 40, LOOK = 4, TRIALS = 5, NODES = 6000, HIGH = 4, CUTS = 9, SIMS = 40;
+
+			// held state in the units the contacts are decided in: height over the line and fall carried over in 1/64 u
+			struct At
+			{
+				int H = 2;
+				float Vz = 0.f, Rest = 0.f;
+				float Out = 0.f;                 // u the gap grew
+				float Mid = 0.f;                 // u/s into the wall at the cut
+			};
+
+			struct Way
+			{
+				Plan P;
+				int Cut = 0;
+				float Want = 0.f, Out = 0.f;
+			};
+
+			// what the cast answers h/64 over the line for a fall of d/64 and k float steps into the wall in n/64 of a tick, asked once each (n in eighths)
+			struct Table
+			{
+				const World& W;
+				const Body& B;
+				const Keep::Frame& F;
+				Vector3D O, Maxs;
+				float Step = 0.f, Gap = 0.f, Tall = 72.f, G = 800.f;
+				int H = 0, Casts = 0, Nodes = 0;
+				double Until = 0.0;
+				int8_t Got[HIGH][CUTS][FALLS + 2][STEPS + 1];
+
+				Table(const World& w, const Body& b, const Keep::Frame& f, double until) : W(w), B(b), F(f), O(b.P.Origin), Maxs(w.Rules.Maxs), G(w.Rules.Gravity), Until(until)
+				{
+					Maxs.z = Tall = b.P.Ducked ? 54.f : w.Rules.Maxs.z;
+					Gap = f.Gap(b);
+					const float at = (std::max)(std::fabs(f.Nx * O.x), std::fabs(f.Ny * O.y));
+					// near the map's middle a float step is finer than the windows need
+					Step = (std::max)(std::nextafter(at, FLT_MAX) - at, 1.f / 131072.f);
+					std::memset(Got, -1, sizeof(Got));
+				}
+				// 0 nothing, 1 the wall, 2 the floor; d 0 = the 1/32 push up after a floor, FALLS + 1 = the same with a 1/64 of carried rest
+				int Cast(int h, int n, int d, int k)
+				{
+					int8_t& got = Got[(std::min)(h - 2, HIGH - 1)][(n + 4) / 8][d][k];
+					if (got < 0)
+						got = static_cast<int8_t>(Sweep(k * Step, n / 64.f, (!d ? 2.f : d > FALLS ? 3.f : -d) / 64.f, h - H));
+					return got;
+				}
+				// a sweep of `part` of a tick's way along, `move` into the wall and `up`, from `over`/64 over the box
+				int Sweep(float move, float part, float up, int over = 0, float* fraction = nullptr)
+				{
+					++Casts;
+					const float in = F.In(B) / 64.f;
+					const Vector3D to(O.x + part * (B.P.Velocity.x / 64.f + F.Nx * in) - F.Nx * move, O.y + part * (B.P.Velocity.y / 64.f + F.Ny * in) - F.Ny * move, O.z + over / 64.f + up);
+					const Vector3D from(O.x, O.y, O.z + over / 64.f);
+					CGameTrace tr;
+					if (!TraceHull(W, from, to, W.Rules.Mins, Maxs, tr) || TrickCore::StartSolid(tr))
+						return 1;
+					if (fraction)
+						*fraction = tr.Fraction;
+					return !(tr.Fraction < 1.f) ? 0 : tr.Normal.z >= W.Rules.Standable ? 2 : 1;
+				}
+				// the box's height over the line, from a fall that meets it
+				bool FindLine(float known = FLT_MAX)
+				{
+					const float over = (O.z - known) * 64.f;
+					if (over > 1.5f && over < HIGH + 1.5f)
+					{
+						H = static_cast<int>(std::lround(over));
+						return true;
+					}
+					const int first = (std::max)(1, static_cast<int>(0.9f * Gap * 14.f / 64.f / Tall / Step));
+					for (int k = first, i = 0; k <= STEPS && i < 24; ++i, k += 1 + i / 8)
+					{
+						float fraction = 1.f;
+						if (Sweep(k * Step, 1.f, -14.f / 64.f, 0, &fraction) != 2)
+							continue;
+						H = 2 + static_cast<int>(std::lround(fraction * 14.f));
+						return H - 2 < HIGH;
+					}
+					return false;
+				}
+				// n/64 of a tick from s at v into the wall; false = the box is lost
+				bool Piece(At& s, int n, float& v)
+				{
+					const float half = 0.5f * G * n / 4096.f, down = -(s.Vz - half) * n / 64.f - s.Rest;
+					const int d = static_cast<int>(std::nearbyint(down));
+					const float rest = d - down;
+					const int k = static_cast<int>(std::nearbyint((std::max)(v, 0.f) * n / 4096.f / Step));
+					if (d > FALLS || d < 0)
+						return false;
+					if (v < 0.f || s.H - d >= 2)
+					{
+						if (s.H - d < 2 || (k > 0 && k <= STEPS && d > 0 && Cast(s.H, n, d, k) == 1) || k > STEPS)
+							return false;
+						s.H -= d;
+						s.Vz -= 2.f * half;
+						s.Rest = rest;
+						s.Out -= v * n / 4096.f;
+						return true;
+					}
+					// out of the skin there is nothing to stand on
+					if (k < 1 || k > STEPS || Gap + s.Out - k * Step >= HOLD_GAP || Cast(s.H, n, d, k) != 2)
+						return false;
+					s.Vz = 1.f / 32.f - half;
+					// what is left of the piece moves on at 1/32 u/s up
+					const float more = rest + n * (1.f - (s.H - 2.f) / d) / 2048.f;
+					const int up = static_cast<int>(std::nearbyint(more));
+					s.Rest = more - up;
+					if (up >= 0 && up < 2 && Cast(2, n, up ? FALLS + 1 : 0, k) == 0)
+					{
+						s.H = 4 + up;
+						s.Out -= v * n / 4096.f;
+					}
+					else
+					{
+						s.H = 2 + up;
+						v = -1.f / 32.f;
+						s.Out += n / 4096.f / 32.f;
+					}
+					return s.H >= 2;
+				}
+				// ways to hold a tick from s, those that go on for `look` more ticks; take(cut, want, want of the rest (NAN: coast), end) true = enough
+				bool Ways(const At& s, int last, int look, const std::function<bool(int, float, float, const At&)>& take)
+				{
+					const int from = last ? last : 28;
+					for (int i = 0; i < 2 * 57; ++i)
+					{
+						const int n = from + (i & 1 ? (i + 1) / 2 : -i / 2);
+						if (n < 8 || n > 64)
+							continue;
+						const float unit = Step * 4096.f / n, base = Gap / Tall * (0.5f * G * n / 4096.f - s.Vz);
+						const int lo = (std::max)(1, static_cast<int>(0.7f * base / unit)), hi = (std::min)(STEPS, lo + 10);
+						for (int k = lo; k <= hi; ++k)
+							for (const float off : { 0.f, 0.35f, -0.35f })
+							{
+								if (++Nodes > NODES || (Nodes % 64 == 0 && AirModel::Clock() > Until))
+									return false;
+								At m = s;
+								const float want = (k + off) * unit;
+								float v = want;
+								if (!Piece(m, n, v))
+									continue;
+								// the rest of the tick: coast, a step out, or down on the line again
+								const float unit2 = n < 64 ? Step * 4096.f / (64 - n) : 0.f;
+								const int down2 = n < 64 ? static_cast<int>((0.5f * G * (64 - n) / 4096.f - m.Vz) * (64 - n) / 64.f) : 0, k2 = static_cast<int>(0.85f * k * down2 / (std::max)(1.f, (0.5f * G * n / 4096.f - s.Vz) * n / 64.f));
+								const float rests[4] = { NAN, -unit2, (std::max)(1, k2) * unit2, (k2 + 1) * unit2 };
+								for (int j = 0; j < (n < 64 ? 4 : 1); ++j)
+								{
+									At e = m;
+									float v2 = std::isnan(rests[j]) ? v : rests[j];
+									e.Mid = v;
+									if ((n < 64 && !Piece(e, 64 - n, v2)) || Gap + e.Out >= HOLD_GAP + (look ? -1e-5f : 5e-4f) || e.Vz < -9.5f)
+										continue;
+									if (look > 0 && !Ways(e, n, look - 1, [](int, float, float, const At&) { return true; }))
+										continue;
+									if (take(n, want, rests[j], e))
+										return true;
+								}
+							}
+					}
+					return false;
+				}
+			};
+		}
+
+		const char* const THIN_CATCH_WHY = "thin line catch";
+		float thinCatchLine = FLT_MAX; // the line of the last one
+
+		// the commit tick of a fall inside the skin that crosses such a line: pressed so the sweep meets the floor (into the wall = the fall *
+		// gap / (hull height - x)). Asked from the cast first, about 10 a tick. The engine's own families find every other one (lab 12-15)
+		bool ThinCatch(const World& w, const Body& body, float viewYaw, bool inDuck, Result& r)
+		{
+			const float fall = -body.P.Velocity.z;
+			if (r.Type != Kind::Surf || r.Head || !r.LineValid || r.Pred.Vz > -9.5f || !(fall > 9.5f) || (body.P.Ducked || inDuck) != body.P.Ducked)
+				return false;
+			const Keep::Frame f(w, body, body.P.Ducked, r.Nx, r.Ny, r.Gap - (r.Nx * body.P.Origin.x + r.Ny * body.P.Origin.y), FLT_MAX);
+			const float gap = f.Gap(body);
+			if (!(gap > Thin::GAP_MIN) || gap >= HOLD_GAP)
+				return false;
+			const Stopwatch clock;
+			Thin::Table t(w, body, f, AirModel::Clock() + Thin::MS);
+			const float speed = fall + 0.5f * w.Rules.Gravity / 64.f;
+			Result best;
+			bool ahead = false;
+			float line = FLT_MAX;
+			int sims = 0;
+			for (const float x : { -6.f, 8.f, -14.f, 14.f, -1.5f, 4.f, -24.f, 20.f, 28.f, -36.f, 36.f, 44.f })
+			{
+				const float want = speed * gap / (t.Tall - x);
+				if (t.Sweep(want / 64.f, 1.f, -speed / 64.f) != 2)
+					continue;
+				for (const int n : { 64, 56, 48, 40, 32, 24, 16 })
+				{
+					float in = f.In(body), along = f.Along(body);
+					Plan p;
+					p.Duck = f.Duck;
+					p.Yaw0 = p.Yaw1 = StepYaw::Reachable(viewYaw, Norm180(f.Into + f.Sign * f.Lean(want, 1.f, n / 64.f, in, along)));
+					p.Fwd0 = true;
+					p.Type = n < 64 ? 2 : 1;
+					p.N = n < 64 ? n : 0;
+					++sims;
+					Body at;
+					const TickRec q = SimPlan(w, body, p, &at);
+					if (!q.Ok || q.Ended || !(q.Vz > -9.5f) || q.Vz > RISE_VZ || f.Gap(at) >= HOLD_GAP || !(f.Along(at) > 0.6f * f.Along(body)))
+						continue;
+					Thin::Table next(w, at, f, t.Until);
+					Thin::At s;
+					const bool found = next.FindLine();
+					s.H = next.H;
+					s.Vz = at.P.Velocity.z;
+					s.Rest = at.P.Remainder * 64.f;
+					const bool on = found && next.Ways(s, 0, 2, [](int, float, float, const Thin::At&) { return true; });
+					if (best.Type == Kind::None || on)
+					{
+						best = r;
+						best.P = p;
+						best.Duck = p.Duck;
+						best.Pred = q;
+						best.Why = THIN_CATCH_WHY;
+						ahead = on;
+						line = next.H ? at.P.Origin.z - next.H / 64.f : FLT_MAX;
+					}
+					if (on || AirModel::Clock() > t.Until)
+						break;
+				}
+				if (ahead || AirModel::Clock() > t.Until)
 					break;
-				Plan p;
-				p.Type = o.K > 0 && o.K < 64 ? 2 : 1;
-				p.N = o.K;
-				p.Fwd0 = o.K > 0;
-				p.Fwd1 = false;
-				p.Yaw0 = p.Yaw1 = Norm180(into + sign * o.Lean);
-				p.Duck = body.P.Ducked || inDuck;
+			}
+			if (best.Type == Kind::None)
+				return false;
+			static ULONGLONG log = 0;
+			if (TrickCore::Every(log, 250))
+				MESSAGE_INFO("[leg surf] thin line caught: cut %d/64, z %.4f -> %.4f, vz %.2f -> %.2f, gap %.5f, %.1f u/s, %s, %d sims %.2f ms", best.P.N, body.P.Origin.z, best.Pred.Origin.z, body.P.Velocity.z,
+					best.Pred.Vz, gap, hypotf(body.P.Velocity.x, body.P.Velocity.y), ahead ? "rides on" : "no next tick found", sims, clock.Ms());
+			r = best;
+			thinCatchLine = line;
+			return true;
+		}
+
+		// such a line within 24 u under a box falling along the wall: the glue's glide stays on the wall for it
+		bool ThinAhead(const World& w, const Body& body, const Result& r)
+		{
+			if (!r.LineValid || !(body.P.Velocity.z < 0.f))
+				return false;
+			// asked at the skin's inside, wherever the box is on its way in
+			const float gap = 0.02f, off = r.Gap - gap;
+			Body close = body;
+			close.P.Origin.x -= r.Nx * off;
+			close.P.Origin.y -= r.Ny * off;
+			const Keep::Frame f(w, close, body.P.Ducked, r.Nx, r.Ny, gap - (r.Nx * close.P.Origin.x + r.Ny * close.P.Origin.y), FLT_MAX);
+			Thin::Table t(w, close, f, 0.0);
+			for (const float x : { -6.f, 8.f, -14.f, 20.f, 36.f })
+				if (t.Sweep(24.f * gap / (t.Tall - x), 1.f, -24.f) == 2)
+					return true;
+			return false;
+		}
+
+		const char* const THIN_GLUE_WHY = "thin line glue";
+		float thinGlueLine = FLT_MAX;
+
+		// the surf glue bind on such a line (user 12-15 "make this also affect surf glue"): whole ticks back along the wall at the same tiny
+		// speed into it until the box stands; from rest 1/64 of a tick, leaned almost along the wall, and the game's stop-dead hangs it there
+		bool ThinGlue(CUserCmd* pCommand, CBaseUserCmdPB* pBase, const World& w, const Body& body, bool inDuck, Result& r)
+		{
+			if (surfHold.Command + 1 != pCommand->CommandNumber || surfHold.Head || (body.P.Ducked || inDuck) != body.P.Ducked || body.P.Velocity.z > 0.f)
+				return false;
+			const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : body.ViewYaw;
+			const Keep::Frame f(w, body, body.P.Ducked);
+			const float gap = f.Gap(body), speed = f.Along(body), in0 = f.In(body);
+			if (!(gap > Thin::GAP_MIN) || gap >= HOLD_GAP)
+				return false;
+			const Stopwatch clock;
+			const double until = AirModel::Clock() + Thin::MS;
+			Thin::Table t(w, body, f, until);
+			if (!t.FindLine(surfHold.Thin ? surfHold.ThinLine : FLT_MAX))
+				return false;
+			const float line = body.P.Origin.z - t.H / 64.f;
+			struct Stop { Plan P; float End = FLT_MAX; };
+			Stop best[4];
+			int count = 0, sims = 0;
+			bool loose = false;
+			const auto look = [&](Plan p) -> bool
+				{
+					p.Duck = f.Duck;
+					++sims;
+					Body at;
+					const TickRec q = SimPlan(w, body, p, &at);
+					if (!q.Ok || q.Ended || !(q.Vz > -9.5f) || q.Vz > 0.1f || !(q.Origin.z > line + 1.5f / 64.f) || f.Gap(at) >= HOLD_GAP || f.Gap(at) < Thin::GAP_MIN)
+						return false;
+					float end = hypotf(q.Vx, q.Vy);
+					// faster than it came in = no brake; on the move the next tick has to find the line again
+					if (end >= 1.f)
+					{
+						if (end > (loose ? 50.f : speed - 2.f))
+							return false;
+						Thin::Table next(w, at, f, until);
+						Thin::At s;
+						s.Vz = at.P.Velocity.z;
+						s.Rest = at.P.Remainder * 64.f;
+						if (!next.FindLine(line))
+							return false;
+						s.H = next.H;
+						if (!next.Ways(s, 0, 0, [](int, float, float, const Thin::At&) { return true; }))
+							return false;
+						// each grazing tick takes 1/2048 u of the skin: not enough left to stop in = the hard brakes last
+						if ((HOLD_GAP - next.Gap) * 2048.f < end / f.Accel + 1.f)
+							end += 300.f;
+					}
+					else
+					{
+						// a stand falls 6 or 7/64 a tick: a spot where the floor answers both hangs on, any other one goes last
+						Body stand = at;
+						stand.P.Velocity = Vector3D(0.f, 0.f, 0.f);
+						Thin::Table next(w, stand, f, until);
+						next.FindLine(line);
+						const int lo = (std::max)(1, static_cast<int>(0.7f * next.Gap * 6.f / 64.f / next.Tall / next.Step));
+						for (const int d : { 6, 7 })
+						{
+							bool floor = false;
+							for (int k = lo; k < lo + 8 && k <= Thin::STEPS && !floor; ++k)
+								floor = next.Cast((std::max)(2, next.H), 64, d, k) == 2;
+							end += floor ? 0.f : 1.f;
+						}
+					}
+					int j = count < 4 ? count++ : 4;
+					for (; j > 0 && end < best[j - 1].End; --j)
+						if (j < 4)
+							best[j] = best[j - 1];
+					if (j < 4)
+						best[j] = { p, end };
+					return loose || (count >= 3 && best[0].End < 1.f);
+				};
+			const auto done = [&]() { return sims >= 60 || AirModel::Clock() > until; };
+			const auto lean = [](float c) { return acosf(std::clamp(c, -1.f, 1.f)) * 57.29578f; };
+			const auto yaw = [&](float off) { return StepYaw::Reachable(viewYaw, Norm180(f.Into + f.Sign * off)); };
+			// the same box standing: what meets the floor once the speed along is gone
+			Body still = body;
+			still.P.Velocity.x = -f.Nx * in0;
+			still.P.Velocity.y = -f.Ny * in0;
+			Thin::Table t0(w, still, f, until);
+			t0.H = t.H;
+			// speeds into the wall at which n/64 of a tick from s stands on the line (or falls onto nothing yet): fn(speed), true = enough
+			const auto floors = [&](Thin::Table& tab, const Thin::At& s, int n, const std::function<bool(float)>& fn) -> bool
+				{
+					const float part = 0.5f * w.Rules.Gravity * n / 4096.f, unit = t.Step * 4096.f / n;
+					const int d = static_cast<int>(std::nearbyint((part - s.Vz) * n / 64.f - s.Rest));
+					if (s.H - d >= 2)
+						return fn(0.2f * unit) || fn(-0.6f * unit);
+					if (d > Thin::FALLS)
+						return false;
+					const int lo = (std::max)(1, static_cast<int>(0.7f * gap / t.Tall * (part - s.Vz) / unit));
+					for (int k = lo; k <= (std::min)(Thin::STEPS, lo + 10) && !done(); ++k)
+						if (tab.Cast(s.H, n, d, k) == 2)
+							for (const float off : { 0.f, 0.35f, -0.35f })
+								if (fn((k + off) * unit))
+									return true;
+					return false;
+				};
+			Thin::At s;
+			s.H = t.H;
+			s.Vz = body.P.Velocity.z;
+			s.Rest = body.P.Remainder * 64.f;
+			if (hypotf(body.P.Velocity.x, body.P.Velocity.y) < 1.f)
+			{
+				// the press leaves `want` into the wall (both accel halves), the coast after it carries the sweep that meets the floor
+				for (const int n : { 1, 2, 3 })
+				{
+					const float full = f.Accel * n / 64.f;
+					if (full >= 0.98f || done())
+						break;
+					if (floors(t0, s, 64 - n, [&](float want)
+							{
+								Plan p;
+								p.Fwd0 = true;
+								p.Type = 2;
+								p.N = n;
+								for (const float side : { 1.f, -1.f })
+								{
+									p.Yaw0 = p.Yaw1 = yaw(side * lean((want - in0) / full));
+									if (look(p))
+										return true;
+								}
+								return false;
+							}))
+						break;
+				}
+			}
+			else
+			{
+				// back along the wall: the accel's first half before the move, the rest after it
+				const float stop = speed * 64.f / f.Accel;
+				const int whole = static_cast<int>(std::lround(stop));
+				const int cuts[9] = { whole, whole + 1, whole - 1, whole + 2, whole - 2, whole * 3 / 4, whole / 2, whole / 3, whole / 5 };
+				for (int c = 0; c < 9 && stop < 63.f && !done(); ++c)
+				{
+					// the last of it: to a stand, 1/64 of a tick that sets the speed into the wall, coast. A part of the brake when the whole one
+					// meets nothing: the next tick starts from other bits
+					const int n = cuts[c];
+					if (n < 1 || n > 60)
+						continue;
+					const float full = f.Accel * n / 64.f, tiny = f.Accel / 64.f;
+					if (floors(t, s, n, [&](float want)
+							{
+								Thin::At m = s;
+								float v = want;
+								if (done() || !t.Piece(m, n, v))
+									return done();
+								const float in1 = v + want - in0;
+								const bool stands = std::fabs(speed - full) < 1.f;
+								return floors(stands ? t0 : t, m, 64 - n, [&](float want2)
+									{
+										Plan p;
+										p.Type = 2;
+										p.Count = 3;
+										p.Cut[0] = static_cast<uint8_t>(n);
+										p.Cut[1] = static_cast<uint8_t>(n + 1);
+										p.Cut[2] = 64;
+										p.Fwd[0] = p.Fwd[1] = 1;
+										p.Yaw[0] = yaw(-lean((want - in0) / (0.5f * full)));
+										p.Yaw[1] = p.Yaw[2] = yaw((n > stop ? 1.f : -1.f) * lean((want2 - in1) / tiny));
+										return look(p) || done();
+									});
+							}))
+						break;
+				}
+				for (const int n : { 64, 56, 48, 40, 32, 24 })
+				{
+					if (stop < 63.f || done())
+						break;
+					const float full = f.Accel * n / 64.f, rest = f.Accel * (64 - n) / 64.f;
+					if (floors(t, s, n, [&](float want)
+							{
+								Plan p;
+								p.Fwd0 = true;
+								p.Type = n < 64 ? 2 : 1;
+								p.N = n < 64 ? n : 0;
+								p.Yaw0 = p.Yaw1 = yaw(-lean((want - in0) / (0.5f * full)));
+								if (look(p) || done())
+									return true;
+								// the rest pressed back in: no drift from the accel's late half
+								if (n < 64)
+								{
+									p.Fwd1 = true;
+									p.Yaw1 = yaw(-lean((-0.25f * t.Step * 4096.f / n - (2.f * want - in0)) / (0.5f * rest)));
+									return look(p);
+								}
+								return false;
+							}))
+						break;
+				}
+			}
+			// no stand here (far from the map's middle a float step is too coarse for it): a nudge along the wall, braked again next tick from
+			// other bits
+			loose = count == 0 && speed < 40.f;
+			for (const int n : { 64, 48, 32, 16, 56, 40, 24 })
+			{
+				if (!loose || count || done())
+					break;
+				const float full = f.Accel * n / 64.f;
+				for (const float side : { 1.f, -1.f })
+					if (count == 0)
+						floors(speed < 5.f ? t0 : t, s, n, [&](float want)
+							{
+								Plan p;
+								p.Fwd0 = true;
+								p.Type = n < 64 ? 2 : 1;
+								p.N = n < 64 ? n : 0;
+								p.Yaw0 = p.Yaw1 = yaw(side * lean((want - in0) / (0.5f * full)));
+								return look(p) || done();
+							});
+			}
+			const double searchMs = clock.Ms();
+			for (int i = 0; i < count; ++i)
+			{
 				TrickCore::CommandSave save;
 				if (!save.Save(pCommand, viewYaw))
 					return false;
 				const CommandRecord record = Record;
 				After a;
-				++tries;
-				const bool held = WritePlan(pCommand, p, viewYaw, body.FwdNow, body.LeftNow) && Trial(pCommand, a) && !a.Ground && a.Walk &&
-					a.Velocity.z > -9.5f && a.Velocity.z <= RISE_VZ && a.Origin.z > body.P.Origin.z - 0.1f && hypotf(a.Velocity.x, a.Velocity.y) >= 1.f;
+				const bool held = WritePlan(pCommand, best[i].P, viewYaw, body.FwdNow, body.LeftNow) && Trial(pCommand, a) && !a.Ground && a.Walk && a.Velocity.z > -9.5f && a.Velocity.z <= 0.1f &&
+					a.Origin.z > line + 1.5f / 64.f && hypotf(a.Velocity.x, a.Velocity.y) < (loose ? 50.f : (std::max)(1.f, speed));
 				save.Restore(pCommand);
 				Record = record;
 				if (!held)
+					continue;
+				const float end = hypotf(a.Velocity.x, a.Velocity.y);
+				static ULONGLONG log = 0;
+				if (TrickCore::Every(log, 500))
+					MESSAGE_INFO("[surf glue] thin line: %.1f -> %.1f u/s, cut %d/64, gap %.5f -> %.5f, z %.4f (line + %.0f/64), try %d of %d, %d sims %.2f ms, all %.2f ms", hypotf(body.P.Velocity.x, body.P.Velocity.y), end,
+						best[i].P.N, gap, f.D + f.Nx * a.Origin.x + f.Ny * a.Origin.y, a.Origin.z, (a.Origin.z - line) * 64.f, i + 1, count, sims, searchMs, clock.Ms());
+				const int work = r.Work;
+				r = Result{};
+				r.Type = Kind::SurfGlue;
+				r.P = best[i].P;
+				r.Pred.Ok = true;
+				r.Pred.Ended = false;
+				r.Pred.Origin = a.Origin;
+				r.Pred.Vx = a.Velocity.x;
+				r.Pred.Vy = a.Velocity.y;
+				r.Pred.Vz = a.Velocity.z;
+				r.Duck = body.P.Ducked;
+				r.LineValid = true;
+				r.Nx = surfHold.Nx;
+				r.Ny = surfHold.Ny;
+				r.Gap = gap;
+				r.Parked = end < 1.f;
+				r.Work = work + sims;
+				r.Why = THIN_GLUE_WHY;
+				thinGlueLine = line;
+				return true;
+			}
+			static ULONGLONG missLog = 0;
+			if (TrickCore::Every(missLog, 500))
+				MESSAGE_INFO("[surf glue] thin line: nothing holds, %d model holds the game dropped (%.1f u/s, vz %.2f, gap %.5f, z %.4f = line + %.0f/64, into %.4f, %d sims %.2f ms)", count,
+					hypotf(body.P.Velocity.x, body.P.Velocity.y), body.P.Velocity.z, gap, body.P.Origin.z, (body.P.Origin.z - line) * 64.f, in0, sims, clock.Ms());
+			return false;
+		}
+
+		bool ThinKeep(CUserCmd* pCommand, CBaseUserCmdPB* pBase, const World& w, const Body& body, bool inDuck, Result& r)
+		{
+			const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : body.ViewYaw;
+			const Keep::Frame f(w, body, body.P.Ducked || inDuck);
+			const float gap = f.Gap(body);
+			if (f.Duck != body.P.Ducked || !(gap > Thin::GAP_MIN) || gap >= HOLD_GAP || !(body.P.Velocity.z < 0.f))
+				return false;
+			static uint32_t failed = 0;
+			if (failed == pCommand->CommandNumber)
+				return false;
+			failed = pCommand->CommandNumber;
+			const Stopwatch clock;
+			Thin::Table t(w, body, f, AirModel::Clock() + Thin::MS);
+			Thin::Way best[Thin::TRIALS];
+			int count = 0, sims = 0, look = Thin::LOOK;
+			if (t.FindLine(surfHold.Thin ? surfHold.ThinLine : FLT_MAX))
+			{
+				const float line = body.P.Origin.z - t.H / 64.f;
+				Thin::At s;
+				s.H = t.H;
+				s.Vz = body.P.Velocity.z;
+				s.Rest = body.P.Remainder * 64.f;
+				for (; look >= 0 && count == 0 && AirModel::Clock() < t.Until; look -= 2, t.Nodes = 0)
+					t.Ways(s, surfHold.Thin ? surfHold.Cut : 0, look, [&](int n, float want, float want2, const Thin::At& e)
+						{
+							if (sims >= Thin::SIMS || AirModel::Clock() > t.Until)
+								return true;
+							// the press in the model: the yaw as the cmd can say it
+							float in = f.In(body), along = f.Along(body);
+							Plan p;
+							p.Duck = f.Duck;
+							p.Yaw0 = p.Yaw1 = StepYaw::Reachable(viewYaw, Norm180(f.Into + f.Sign * f.Lean(want, 1.f, n / 64.f, in, along)));
+							p.Fwd0 = true;
+							p.Type = n < 64 ? 2 : 1;
+							p.N = n < 64 ? n : 0;
+							if (!std::isnan(want2))
+							{
+								p.Fwd1 = true;
+								in = e.Mid;
+								p.Yaw1 = StepYaw::Reachable(viewYaw, Norm180(f.Into + f.Sign * f.Lean(want2, 1.f, 1.f - n / 64.f, in, along)));
+							}
+							++sims;
+							Body at;
+							const TickRec q = SimPlan(w, body, p, &at);
+							if (!Keep::Holds(f, body, q, at) || q.Origin.z < line + 1.5f / 64.f || f.Gap(at) >= HOLD_GAP + 5e-4f || f.Gap(at) < Thin::GAP_MIN)
+								return false;
+							const float out = f.Gap(at) - gap;
+							int j = count < Thin::TRIALS ? count++ : Thin::TRIALS;
+							for (; j > 0 && out < best[j - 1].Out; --j)
+								if (j < Thin::TRIALS)
+									best[j] = best[j - 1];
+							if (j < Thin::TRIALS)
+								best[j] = { p, n, want, out };
+							return out < 1e-5f;
+						});
+			}
+			const double modelMs = clock.Ms();
+			static ULONGLONG log = 0, missLog = 0;
+			for (int i = 0; i < count; ++i)
+			{
+				TrickCore::CommandSave save;
+				if (!save.Save(pCommand, viewYaw))
+					return false;
+				const CommandRecord record = Record;
+				After a;
+				const bool keeps = WritePlan(pCommand, best[i].P, viewYaw, body.FwdNow, body.LeftNow) && Trial(pCommand, a) && !a.Ground && a.Walk && a.Velocity.z > -9.5f &&
+					a.Velocity.z <= RISE_VZ && a.Origin.z > body.P.Origin.z - (t.H - 1.5f) / 64.f && hypotf(a.Velocity.x, a.Velocity.y) >= 1.f;
+				save.Restore(pCommand);
+				Record = record;
+				if (!keeps)
+					continue;
+				if (TrickCore::Every(log, 500))
+					MESSAGE_INFO("[leg surf] thin line: cut %d/64 at %.5f u/s in, gap %.5f -> %.5f, z %.4f -> %.4f (line + %d/64), vz %.3f, %.1f u/s, looked %d ahead, try %d of %d, %d casts %d nodes %d sims %.2f ms, all %.2f ms, %d kept this ride",
+						best[i].Cut, best[i].Want, gap, f.D + f.Nx * a.Origin.x + f.Ny * a.Origin.y, body.P.Origin.z, a.Origin.z, t.H, a.Velocity.z, hypotf(a.Velocity.x, a.Velocity.y), look + 2, i + 1, count,
+						t.Casts, t.Nodes, sims, modelMs, clock.Ms(), surfHold.Kept);
+				const int work = r.Work;
+				r = Result{};
+				r.Type = Kind::Surf;
+				r.P = best[i].P;
+				r.Pred.Ok = true;
+				r.Pred.Ended = false;
+				r.Pred.Origin = a.Origin;
+				r.Pred.Vx = a.Velocity.x;
+				r.Pred.Vy = a.Velocity.y;
+				r.Pred.Vz = a.Velocity.z;
+				r.Duck = best[i].P.Duck;
+				r.LineValid = true;
+				r.Nx = surfHold.Nx;
+				r.Ny = surfHold.Ny;
+				r.Gap = gap;
+				r.Work = work + sims;
+				r.Why = THIN_WHY;
+				++surfHold.Kept;
+				surfHold.Thin = true;
+				surfHold.Cut = best[i].Cut;
+				surfHold.ThinLine = body.P.Origin.z - t.H / 64.f;
+				return true;
+			}
+			if (TrickCore::Every(missLog, 500))
+				MESSAGE_INFO("[leg surf] thin line: nothing holds, %d model holds the game dropped (gap %.5f, z %.4f, line + %d/64, vz %.3f, at %.4f %.4f, %.1f u/s, %d casts %d nodes %d sims %.2f ms)", count, gap,
+					body.P.Origin.z, t.H, body.P.Velocity.z, body.P.Origin.x, body.P.Origin.y, hypotf(body.P.Velocity.x, body.P.Velocity.y), t.Casts, t.Nodes, sims, clock.Ms());
+			return false;
+		}
+
+		bool SurfKeep(CUserCmd* pCommand, CBaseUserCmdPB* pBase, const World& w, const Body& body, bool inDuck, Result& r, const char* after, float beat = -FLT_MAX, bool calm = false)
+		{
+			const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : body.ViewYaw;
+			const Keep::Frame f(w, body, body.P.Ducked || inDuck);
+			// a press standing where the duck key ducks this cmd: the model would run the wrong hull
+			if (f.Duck != body.P.Ducked)
+				return false;
+			const Stopwatch clock;
+			const double until = AirModel::Clock() + Keep::MS;
+			Keep::Pick best[Keep::TRIALS];
+			int count = 0, sims = 0, held = 0;
+			// early in the creep the first press that rides on is as good as any
+			const float gap = f.Gap(body);
+			const bool kicked = f.In(body) > Keep::KICKED, early = gap < Keep::SNAP_GAP && !kicked;
+			// calm: only a press that rides on at full height and speed, before the creep's late part (no engine search that cmd)
+			if (calm && (!early || gap < 0.f || body.P.Origin.z < f.Low))
+				return false;
+			std::vector<Body> ends;
+			const auto look = [&](const Plan& p)
+				{
+					Body at;
+					++sims;
+					if (!Keep::Holds(f, body, SimPlan(w, body, p, &at), at))
+						return clock.Ms() > Keep::MS;
+					++held;
+					// presses that end on the same spot ride on alike
+					for (const Body& e : ends)
+						if (e.P.Origin.z == at.P.Origin.z && std::fabs(f.Gap(e) - f.Gap(at)) < 2e-5f && std::fabs(f.In(e) - f.In(at)) < 0.05f && std::fabs(f.Along(e) - f.Along(at)) < 2.f)
+							return false;
+					ends.push_back(at);
+					const Keep::Pick pick = Keep::Rate(w, f, p, body, at, sims, until);
+					if (pick.Score > beat && (beat == -FLT_MAX || !pick.Dead()))
+					{
+						int j = count < Keep::TRIALS ? count++ : Keep::TRIALS;
+						for (; j > 0 && pick.Over(best[j - 1]); --j)
+							if (j < Keep::TRIALS)
+								best[j] = best[j - 1];
+						if (j < Keep::TRIALS)
+							best[j] = pick;
+					}
+					const bool good = pick.Ticks >= Keep::TICKS && pick.Along > f.Along(body) - 3.f;
+					return (early && good && pick.Z >= body.P.Origin.z) || (!early && good && pick.Life >= Keep::FRESH && (!kicked || pick.Z >= f.Low)) || clock.Ms() > Keep::MS;
+				};
+			Keep::Presses(f, body, !calm, false, look);
+			if (calm && !(count > 0 && best[0].Ticks >= Keep::TICKS && best[0].Z >= body.P.Origin.z && best[0].Along > f.Along(body) - 3.f))
+				return false;
+			if (count == 0)
+				Keep::Presses(f, body, true, true, look);
+			const double modelMs = clock.Ms();
+			if ((count == 0 || best[0].Dead()) && !kicked && ThinKeep(pCommand, pBase, w, body, inDuck, r))
+				return true;
+			for (int i = 0; i < count; ++i)
+			{
+				const Plan& p = best[i].P;
+				TrickCore::CommandSave save;
+				if (!save.Save(pCommand, viewYaw))
+					return false;
+				const CommandRecord record = Record;
+				After a;
+				const bool keeps = WritePlan(pCommand, p, viewYaw, body.FwdNow, body.LeftNow) && Trial(pCommand, a) && !a.Ground && a.Walk &&
+					a.Velocity.z > -9.5f && a.Velocity.z <= RISE_VZ && a.Origin.z > body.P.Origin.z - 0.1f && hypotf(a.Velocity.x, a.Velocity.y) >= 1.f;
+				save.Restore(pCommand);
+				Record = record;
+				if (!keeps)
 					continue;
 				const int work = r.Work;
 				r = Result{};
@@ -783,18 +1651,20 @@ namespace LegSurf
 				r.LineValid = true;
 				r.Nx = surfHold.Nx;
 				r.Ny = surfHold.Ny;
-				r.Gap = surfHold.Gap;
-				r.Work = work + tries;
+				r.Gap = gap;
+				r.Work = work + sims;
 				r.Why = KEEPER_WHY;
 				++surfHold.Kept;
+				surfHold.Thin = false;
 				if (TrickCore::Every(surfHold.Log, 500))
-					MESSAGE_INFO("[leg surf] surf keeper: held after \"%s\" with a %d/64 press, lean %+.0f (%d tries, %.2f ms), z %.4f -> %.4f, vz %.3f, %.1f u/s, %d kept this ride", after,
-						o.K, o.Lean, tries, clock.Ms(), body.P.Origin.z, a.Origin.z, a.Velocity.z, hypotf(a.Velocity.x, a.Velocity.y), surfHold.Kept);
+					MESSAGE_INFO("[leg surf] surf keeper: held after \"%s\", life %d score %.1f (%d ticks in the model), try %d of %d, %d presses hold, %d sims %.2f ms, all %.2f ms, gap %.5f -> %.5f, z %.4f -> %.4f, vz %.3f, %.1f u/s, %d kept this ride, lip %.3f", after,
+						best[i].Life, best[i].Score, best[i].Ticks, i + 1, count, held, sims, modelMs, clock.Ms(), gap, f.D + f.Nx * a.Origin.x + f.Ny * a.Origin.y, body.P.Origin.z, a.Origin.z, a.Velocity.z,
+						hypotf(a.Velocity.x, a.Velocity.y), surfHold.Kept, surfHold.Line < 1e6f ? surfHold.Line : 0.f);
 				return true;
 			}
-			if (TrickCore::Every(surfHold.MissLog, 500))
-				MESSAGE_INFO("[leg surf] surf keeper: the game held none of %d presses after \"%s\" (z %.4f, vz %.3f, %.1f u/s, wall %.3f %.3f, gap %.5f, %.2f ms)", tries, after,
-					body.P.Origin.z, body.P.Velocity.z, hypotf(body.P.Velocity.x, body.P.Velocity.y), surfHold.Nx, surfHold.Ny, surfHold.Gap, clock.Ms());
+			if (beat == -FLT_MAX && TrickCore::Every(surfHold.MissLog, 500))
+				MESSAGE_INFO("[leg surf] surf keeper: none after \"%s\", %d presses hold in the model, %d tried in the game, %d sims %.2f ms (z %.4f, v %.3f %.3f %.3f, at %.4f %.4f, wall %.3f %.3f, gap %.5f, into %.3f)", after, held, count, sims,
+					modelMs, body.P.Origin.z, body.P.Velocity.x, body.P.Velocity.y, body.P.Velocity.z, body.P.Origin.x, body.P.Origin.y, f.Nx, f.Ny, gap, f.In(body));
 			return false;
 		}
 
@@ -812,6 +1682,25 @@ namespace LegSurf
 		// last cmd kept with a glue brake: the next one brakes first, the engine search only behind it
 		uint32_t glueBrakeCommand = 0;
 
+		// the wall stands beside the hull at the feet: no top under it to hang on, only a head lip can come
+		bool WallBeside(const World& w, const Body& body)
+		{
+			Sit k;
+			k.S = &body;
+			k.Tick = body.Tick;
+			if (!Acquire(w, k) || !k.Hit)
+				return false;
+			const float h = body.P.Ducked ? 54.f : 72.f;
+			for (const float in : { k.Gap + 0.03125f, k.Gap + 0.00390625f })
+			{
+				const Vector3D from(body.P.Origin.x - in * k.Nx, body.P.Origin.y - in * k.Ny, body.P.Origin.z);
+				CGameTrace tr{};
+				if (!TraceHull(w, from, Vector3D(from.x, from.y, from.z - 0.125f), Vector3D(-16.f, -16.f, 0.f), Vector3D(16.f, 16.f, h), tr) || !TrickCore::StartSolid(tr))
+					return false;
+			}
+			return true;
+		}
+
 		bool GlueBrake(CUserCmd* pCommand, CBaseUserCmdPB* pBase, const World& w, const Body& body, bool inDuck, Result& r, float beat = FLT_MAX)
 		{
 			const float s0 = hypotf(body.P.Velocity.x, body.P.Velocity.y);
@@ -821,7 +1710,7 @@ namespace LegSurf
 			k.S = &body;
 			k.Tick = body.Tick;
 			r.Work += 2;
-			if (!Acquire(w, k) || !k.Hit || !(k.Gap < 0.25f))
+			if (!Acquire(w, k) || !k.Hit || !(k.Gap < 0.25f) || !k.HasLeg)
 				return false;
 			const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : body.ViewYaw;
 			// frame: d = travel along the wall, i = into the wall
@@ -829,10 +1718,13 @@ namespace LegSurf
 			if (tx * body.P.Velocity.x + ty * body.P.Velocity.y < 0.f)
 				tx = -tx, ty = -ty;
 			const float ix = -k.Nx, iy = -k.Ny;
-			const float coastVz = body.P.Velocity.z - w.Rules.Gravity * (1.f / 64.f);
+			// botox csgo tb steer's probe (surf_steer::look_ticks, user 12-14 "glue on head surfs"): each push held look ticks, out on the first
+			// tick the game drops the hull, a stop ends it early; slowest end wins. Lab airhead 46.6 -> 50.0 %; csgo headings / part-tick pushes lost
+			const int look = k.AccelTick > 0.f ? static_cast<int>((std::min)(32.f, (std::max)(3.f, 2.f + ceilf(0.5f * s0 / k.AccelTick)))) : 3;
+			const float fall = w.Rules.Gravity * (1.f / 64.f), cap = (std::min)(s0 - 1.f, beat);
 			Plan best;
 			After bestA;
-			float bestS = (std::min)(s0 - 1.f, beat);
+			float bestS = FLT_MAX, bestEnd = FLT_MAX;
 			int tries = 0;
 			for (const float theta : { 180.f, 170.f, 160.f, 150.f, 135.f, 120.f, 105.f })
 			{
@@ -845,19 +1737,33 @@ namespace LegSurf
 				if (!save.Save(pCommand, viewYaw))
 					return false;
 				const CommandRecord record = Record;
-				After a;
 				++tries;
-				const bool ran = WritePlan(pCommand, p, viewYaw, body.FwdNow, body.LeftNow) && Trial(pCommand, a);
+				After first;
+				Vector3D o = body.P.Origin, v = body.P.Velocity;
+				bool held = false;
+				float end = FLT_MAX;
+				if (WritePlan(pCommand, p, viewYaw, body.FwdNow, body.LeftNow))
+					TrialRun(pCommand, look, [&](int t, const After& a) -> bool
+						{
+							held = a.Ok && !a.Ground && a.Walk && a.Velocity.z > v.z - fall + 3.f && a.Velocity.z <= RISE_VZ && o.z - a.Origin.z < 2.f;
+							if (t == 1)
+								first = a;
+							o = a.Origin;
+							v = a.Velocity;
+							end = hypotf(a.Velocity.x, a.Velocity.y);
+							return !held || end < 1.f;
+						});
 				save.Restore(pCommand);
 				Record = record;
-				if (!ran || a.Ground || !a.Walk || !(a.Velocity.z > coastVz + 3.f) || a.Velocity.z > RISE_VZ || !(body.P.Origin.z - a.Origin.z < 2.f))
+				const float s = hypotf(first.Velocity.x, first.Velocity.y);
+				if (!held || !(s < cap))
 					continue;
-				const float s = hypotf(a.Velocity.x, a.Velocity.y);
-				if (s < bestS || (s == bestS && a.Origin.z > bestA.Origin.z))
+				if (end < bestEnd || (end == bestEnd && s < bestS))
 				{
+					bestEnd = end;
 					bestS = s;
 					best = p;
-					bestA = a;
+					bestA = first;
 				}
 			}
 			r.Work += tries;
@@ -866,8 +1772,8 @@ namespace LegSurf
 				++glueBrake.Fails;
 				static ULONGLONG failLog = 0;
 				if (TrickCore::Every(failLog, 1000))
-					MESSAGE_INFO("[surf glue] brake: the game caught none of %d pushes back along the wall (%.1f u/s, vz %.2f, z %.3f, gap %.5f, wall %.3f %.3f, head %d leg %d)", tries, s0,
-						body.P.Velocity.z, body.P.Origin.z, k.Gap, k.Nx, k.Ny, k.HasHead ? 1 : 0, k.HasLeg ? 1 : 0);
+					MESSAGE_INFO("[surf glue] brake: the game held none of %d pushes back along the wall for %d ticks (%.1f u/s, vz %.2f, z %.3f, gap %.5f, wall %.3f %.3f, head %d leg %d)",
+						tries, look, s0, body.P.Velocity.z, body.P.Origin.z, k.Gap, k.Nx, k.Ny, k.HasHead ? 1 : 0, k.HasLeg ? 1 : 0);
 				return false;
 			}
 			const int work = r.Work;
@@ -957,6 +1863,9 @@ namespace LegSurf
 					why = nullptr;
 					++live.GameJudged;
 				}
+				// a near miss (no bounce in the model) matches the game exactly when nothing happens: that is no bounce
+				else if (!why && !gameBounce)
+					why = "no bounce";
 				if (!why && !exact)
 				{
 					r.Pred.Ok = true;
@@ -976,9 +1885,9 @@ namespace LegSurf
 				live.FirstD = a.Origin - q.Pred.Origin;
 				live.FirstVz = a.Velocity.z;
 				live.FirstPredVz = q.Pred.Vz;
-				// the model's sweeps for the tick the game refused
+				// the model's sweeps for a bounce the game refused (a near miss has none to show)
 				static ULONGLONG bumpLog = 0;
-				if (live.W && live.B && TrickCore::Every(bumpLog, 300))
+				if (live.W && live.B && q.Pred.Vz <= RISE_VZ && TrickCore::Every(bumpLog, 300))
 				{
 					AirModel::BumpLog dbg;
 					AirModel::Debug = &dbg;
@@ -996,6 +1905,15 @@ namespace LegSurf
 					for (int i = 0; i < stepCount && n > 0 && n < static_cast<int>(sizeof(line)); i++)
 						n += snprintf(line + n, sizeof(line) - n, " | %.6f btn 0x%llx %d fwd %.3g left %.3g yaw %.6g", steps[i].When, static_cast<unsigned long long>(steps[i].Buttons),
 							steps[i].Pressed ? 1 : 0, steps[i].Fwd, steps[i].Left, steps[i].Yaw);
+					float own[6];
+					const int tick = s.Tick + live.W->Times.Shift, ownCount = GameCuts(*live.W, tick, s.P, own);
+					if (n > 0 && n < static_cast<int>(sizeof(line)))
+						n += snprintf(line + n, sizeof(line) - n, " | game's own cuts in the model %d:", ownCount);
+					for (int i = 0; i < ownCount && n > 0 && n < static_cast<int>(sizeof(line)); i++)
+						n += snprintf(line + n, sizeof(line) - n, " %.6f", own[i]);
+					if (n > 0 && n < static_cast<int>(sizeof(line)))
+						snprintf(line + n, sizeof(line) - n, " (tick %d, landed %d + %.6f at vz %.1f, jump %d + %.6f vz %.4f)", tick, live.W->Times.LandTick, live.W->Times.LandFrac,
+							live.W->Times.LandVz, live.W->Times.JumpTick, live.W->Times.JumpFrac, live.W->Times.JumpVz);
 					MESSAGE_INFO("%s", line);
 					for (int i = 0; i < dbg.Count; i++)
 					{
@@ -1035,7 +1953,8 @@ namespace LegSurf
 		// the assist's nested Search runs the Air Stuck block too (any vz, type 5 ends it), then surf / bounce on leg | head
 		if (sw.SurfGlue)
 		{
-			sw.Leg = sw.Head = true;
+			sw.Leg = true;
+			sw.Head = false;
 			if (!SurfGluePath(cmd, w, body, sw, inDuck, r))
 				return nullptr;
 			const int work = r.Work;
@@ -1053,6 +1972,22 @@ namespace LegSurf
 
 namespace MovementInternal
 {
+	static uint32_t TakeOverCommand = 0;
+	void LegSurfTakeOver(uint32_t command, float nx, float ny, float gap, const Vector3D& origin)
+	{
+		using namespace LegSurf;
+		TakeOverCommand = command;
+		const ULONGLONG log = surfHold.Log, missLog = surfHold.MissLog;
+		surfHold = SurfHold{};
+		surfHold.Log = log;
+		surfHold.MissLog = missLog;
+		surfHold.Command = command - 1;
+		surfHold.Nx = nx;
+		surfHold.Ny = ny;
+		surfHold.D = gap - (nx * origin.x + ny * origin.y);
+		surfHold.Thin = true;
+	}
+
 	void LegSurfRun(CUserCmd* pCommand, const PreState& pre, const LegSurf::Switches& sw, bool& owns)
 	{
 		using namespace LegSurf;
@@ -1083,7 +2018,8 @@ namespace MovementInternal
 		// search L973-974: the surf glue bind searches both lines; the binds themselves name the hits
 		Switches eff = sw;
 		eff.Leg = sw.Leg || sw.SurfGlue;
-		eff.Head = sw.Head || sw.SurfGlue;
+		// head lips are the head surf's under glue, it stops on them itself (user 12-15; lab 89 % stay, the engine's glue 50 %)
+		eff.Head = sw.Head && !sw.SurfGlue;
 		SteerHold = !sw.SurfGlue;
 		if (!sw.SurfGlue)
 			GlueJumpEnd("bind released");
@@ -1095,7 +2031,7 @@ namespace MovementInternal
 
 		// a rise / head surf ride had the last cmd: the surf glue bind still searches (glue mid-ride, user 12-14), takes only its own ticks
 		const bool otherRide = RunHeld && !ownedLast && (eff.Leg || sw.AnyBounce());
-		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || TextureBugActive || EdgeAssistMoves(command) || (otherRide && !sw.SurfGlue))
+		if (EdgeBugActive || PixelSurfActive || PixelRecodeActive || TextureBugActive || EdgeAssistMoves(command) || (otherRide && (!sw.SurfGlue || SurfGlueVars::HeadRideCommand + 1 == command)))
 		{
 			static ULONGLONG ownerLog = 0;
 			if (TrickCore::Every(ownerLog, 1000))
@@ -1136,6 +2072,8 @@ namespace MovementInternal
 				body.P.OnGround = at.Ground;
 				body.P.Ducked = at.Ducked;
 				body.P.ApexPending = at.Apex;
+				w.Times = startTimes;
+				w.Times.Shift = startTimes.LiveTick - body.Tick;
 				body.Walk = at.Walk;
 				if (std::isfinite(remainder))
 					body.P.Remainder = remainder;
@@ -1153,7 +2091,10 @@ namespace MovementInternal
 		}
 
 		const auto started = std::chrono::steady_clock::now();
-		const bool inDuck = (pre.Buttons & IN_DUCK) != 0;
+		// deviation (user 12-14 nuke clip lip "falls off" uncrouched): a ride the duck pose ducked keeps the duck like a held one
+		// (lab: the next plan unducked and fell, 2 held; duck held from the catch rides 56)
+		const bool keepDuck = sw.DuckPose && ride.On && body.P.Ducked && Last.Command + 1 == command && Last.P.Duck;
+		const bool inDuck = (pre.Buttons & IN_DUCK) != 0 || keepDuck;
 		// a held surf last cmd: a cmd the search or the game refuses gets the keeper presses (SurfKeep) before the ride ends
 		const bool keepable = surfHold.Command + 1 == command && body.P.Velocity.z <= RISE_VZ && (eff.Leg || eff.Head) && !sw.SurfGlue;
 		// the surf glue bind's cmds: Interium's unit budgets only, no clock (it cut head line verifies mid-way: live 12-14 19:15 "none
@@ -1173,7 +2114,8 @@ namespace MovementInternal
 		if (sw.SurfGlue)
 		{
 			const Stopwatch glueClock;
-			const bool keep = GlueKeep(pCommand, pBase, body, inDuck, r);
+			const bool thin = surfHold.Thin && ThinGlue(pCommand, pBase, w, body, inDuck, r);
+			const bool keep = thin || GlueKeep(pCommand, pBase, body, inDuck, r);
 			// another ride's cmd (hs / risebug) or the glue's own brake last cmd: the game-judged brake first. Mid-ride the engine search is
 			// skipped (lab: no catch mid-ride; live 12-14 19:15 hs ride: 4..10 ms a cmd, never verified = the lag)
 			const bool brakeFirst = !keep && (otherRide || glueBrakeCommand + 1 == command);
@@ -1203,9 +2145,11 @@ namespace MovementInternal
 						r.Work = alt.Work;
 				}
 			}
-			if (brake)
+			// a line flush in the wall the ride is on: none of the others can stand on it
+			const bool late = !keep && !brake && glueWhy && !otherRide && !surfHold.Thin && ThinGlue(pCommand, pBase, w, body, inDuck, r);
+			if (brake || late)
 				glueWhy = nullptr;
-			if (keep || brake)
+			if (keep || brake || late)
 			{
 				LastSurfGlue = SurfGlueStats{};
 				LastSurfGlue.Why = r.Why;
@@ -1228,6 +2172,8 @@ namespace MovementInternal
 			SurfGluePrevOff();
 			r = Result{};
 			r.Duck = body.P.Ducked;
+			if (sw.SurfGlue)
+				SearchUntilMs = AirModel::Clock() + HOLD_SEARCH_MS;
 		}
 		if (otherRide && !hung)
 			return RideEnd("another ride kept the cmd");
@@ -1259,8 +2205,24 @@ namespace MovementInternal
 			else
 				why = "rising";
 		}
+		// the glue too: a tick it finds no brake for rides on
+		else if ((keepable || (sw.SurfGlue && surfHold.Command + 1 == command)) && !surfHold.Head && surfHold.Thin && ThinKeep(pCommand, pBase, w, body, inDuck, r))
+			why = nullptr;
+		else if (TakeOverCommand == command)
+			return RideEnd("the ledge ride keeps its cmd");
+		else if (keepable && !surfHold.Head && SurfKeep(pCommand, pBase, w, body, inDuck, r, "a calm hold", -FLT_MAX, true))
+			why = nullptr;
 		else if (eff.Leg || eff.Head)
+		{
 			why = SurfPath(pCommand, w, body, eff, inDuck, r);
+			// a glide down a wall with no leg line kept the head surf from its lip. A top under the feet keeps it: that glide is what lands
+			// the hull on the ledge (lab 12-15, ledge jumps 84 -> 0.8 % without it)
+			if (sw.SurfGlue && r.Type == Kind::Surf && !LastLine.HasLeg && WallBeside(w, body) && !ThinAhead(w, body, r))
+			{
+				r = Result{};
+				why = "no leg line, the head surf has the cmd";
+			}
+		}
 		else
 			why = "falling, leg surf off";
 		r.Work += glueWork;
@@ -1283,7 +2245,9 @@ namespace MovementInternal
 		}
 
 		double assistMs = 0.0;
-		if (!hung && eff.AssistFov > 0.f && eff.MaxTicks > 0)
+		// an approach aimed at a bounce the search already found ahead stays as it is
+		const bool aimed = body.P.Velocity.z > RISE_VZ && r.Type == Kind::Approach && RiseGap > 0.0;
+		if (!hung && !aimed && eff.AssistFov > 0.f && eff.MaxTicks > 0)
 		{
 			const Stopwatch assistClock;
 			Result steer;
@@ -1293,12 +2257,22 @@ namespace MovementInternal
 				r = steer;
 			assistMs = assistClock.Ms();
 		}
+		if (eff.Leg && !hung && ThinCatch(w, body, pBase->ViewAngles ? pBase->ViewAngles->Angle.y : pre.ViewAngles.y, inDuck, r))
+			why = nullptr;
 		if (r.Type == Kind::None && keepable && !hung)
 		{
 			const char* after = why ? why : (r.Why && *r.Why ? r.Why : "nothing found");
-			if (SurfKeep(pCommand, pBase, body, inDuck, r, after))
+			if (SurfKeep(pCommand, pBase, w, body, inDuck, r, after))
 				why = nullptr;
 		}
+		const auto seeLine = [&](float feet)
+			{
+				const float line = body.P.Origin.z - LastLine.LegDz;
+				if (LastLine.HasLeg && std::fabs(feet - line) < 0.5f)
+					surfHold.Line = line;
+			};
+		if (keepable)
+			seeLine(body.P.Origin.z);
 		const bool poseDuck = r.Duck;
 		r.Duck = r.Duck || inDuck;
 
@@ -1374,9 +2348,28 @@ namespace MovementInternal
 					reject = KeepRule(r, a, exact, poseDuck);
 			};
 		check();
-		// held last cmd, and this plan is refused or falls a whole gravity tick: the keeper first, else the plan as it was
+		// held last cmd, and this plan is refused, falls a whole gravity tick or holds with a short life (the model): the keeper first, else the
+		// plan as it was
 		const bool falls = !reject && !(a.Velocity.z > -9.5f);
-		if ((reject || falls) && keepable && !hung && r.Why != KEEPER_WHY)
+		Keep::Pick own;
+		bool stops = false, drops = false;
+		const bool sameWall = !surfHold.Head && !r.Head && (!r.LineValid || r.Nx * surfHold.Nx + r.Ny * surfHold.Ny > 0.999f);
+		if (!reject && !falls && keepable && !hung && r.Why != KEEPER_WHY && r.Why != THIN_WHY && sameWall && plan.Duck == body.P.Ducked)
+		{
+			Body at;
+			int sims = 0;
+			SimPlan(w, body, plan, &at);
+			const Keep::Frame f(w, body, plan.Duck);
+			const double until = AirModel::Clock() + 1.0;
+			own = Keep::Rate(w, f, plan, body, at, sims, until);
+			// out of time: not known to be short
+			if (AirModel::Clock() >= until)
+				own.Life = Keep::LIFE_OK;
+			drops = body.P.Origin.z >= f.Low && own.Z < f.Low;
+			stops = f.Along(body) > Keep::SLOW && f.Along(at) < 0.6f * f.Along(body);
+		}
+		const bool shortPlan = own.Ticks > 0 && (stops || drops || own.Life < Keep::LIFE_OK);
+		if ((reject || falls || shortPlan) && keepable && !hung && r.Why != KEEPER_WHY && r.Why != THIN_WHY)
 		{
 			const Result planned = r;
 			const char* first = reject;
@@ -1384,7 +2377,7 @@ namespace MovementInternal
 			Record = record;
 			Result kept = r;
 			bool keeperTook = false;
-			if (SurfKeep(pCommand, pBase, body, inDuck, kept, first ? first : "the plan falls"))
+			if (SurfKeep(pCommand, pBase, w, body, inDuck, kept, first ? first : falls ? "the plan falls" : stops ? "a plan that stops" : "a short plan", shortPlan && !stops ? own.Score + 4.f : -FLT_MAX))
 			{
 				r = kept;
 				check();
@@ -1470,18 +2463,39 @@ namespace MovementInternal
 		// a hit = the game held z or reset vz this cmd; a commit / steer cmd just falls one gravity tick (-12.5), at the apex too
 		if (Last.Type == Kind::Surf && !(a.Origin.z == body.P.Origin.z || a.Velocity.z > body.P.Velocity.z - 9.5f))
 			Last.Type = Kind::None;
+		if (hung && r.Why == THIN_GLUE_WHY)
+		{
+			if (!surfHold.Thin)
+				surfHold.ThinLine = thinGlueLine;
+			surfHold.Thin = true;
+			surfHold.Command = command;
+		}
 		// the game held this cmd on a known wall: the next cmd may keep it with SurfKeep (the wall of the last hold when this plan has none)
 		if (!hung && Last.Type == Kind::Surf && a.Velocity.z > -9.5f && (r.LineValid || keepable))
 		{
+			if (r.Why == THIN_CATCH_WHY)
+			{
+				surfHold.Thin = thinCatchLine < 1e6f;
+				surfHold.ThinLine = thinCatchLine;
+				surfHold.Cut = 0;
+			}
+			else if (r.Why != THIN_WHY)
+				surfHold.Thin = false;
 			if (!keepable)
+			{
 				surfHold.Kept = 0;
+				surfHold.Line = FLT_MAX;
+			}
 			if (r.LineValid)
 			{
+				if (r.Nx * surfHold.Nx + r.Ny * surfHold.Ny < 0.999f)
+					surfHold.Line = FLT_MAX;
 				surfHold.Nx = r.Nx;
 				surfHold.Ny = r.Ny;
-				surfHold.Gap = r.Gap;
+				surfHold.D = r.Gap - (r.Nx * body.P.Origin.x + r.Ny * body.P.Origin.y);
 				surfHold.Head = r.Head;
 			}
+			seeLine(a.Origin.z);
 			surfHold.Command = command;
 		}
 		LegSurfRideCommand = command;

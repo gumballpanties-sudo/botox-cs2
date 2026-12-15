@@ -479,6 +479,7 @@
     <ClInclude Include="core\features\indicators\shot_stamina_core.h" />
     <ClInclude Include="core\features\materials\materials.h" />
     <ClInclude Include="core\features\materials\sheen_draw.h" />
+    <ClInclude Include="core\features\materials\chams_order.h" />
     <ClInclude Include="core\features\misc\misc.h" />
     <ClInclude Include="core\features\movement\air_stuck\air_stuck.h" />
     <ClInclude Include="core\features\movement\corner_stuck\corner_stuck_search.h" />
@@ -518,6 +519,7 @@
     <ClInclude Include="core\features\movement\shared\trick_common.h" />
     <ClInclude Include="core\features\movement\shared\trick_plan.h" />
     <ClInclude Include="core\features\movement\strafe\advanced_strafe.h" />
+    <ClInclude Include="core\features\movement\strafe\null_side.h" />
     <ClInclude Include="core\features\movement\strafe\strafe_common.h" />
     <ClInclude Include="core\features\movement\texturebug\cut_seed.h" />
     <ClInclude Include="core\features\movement\texturebug\edge_surf.h" />

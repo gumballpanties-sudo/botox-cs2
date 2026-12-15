@@ -47,9 +47,24 @@ namespace LegSurf
 		float ViewYaw = 0.f;
 	};
 
+	// what the game cuts an air tick at on its own, on top of the cmd's steps (client 0x1808e5380 / 0x1808e5180), and the jump its
+	// vz is taken from (0x1808e4b60). As the live cmd starts; ticks as m_nLastLandedTick counts them
+	struct GameTimes
+	{
+		bool Valid = false;                  // the fields found
+		bool Modern = false;                 // sv_legacy_jump 0: the landing's cuts
+		int LandTick = 0, JumpTick = 0, LiveTick = 0;
+		float LandFrac = 0.f, LandVz = 0.f, Window = 0.f;
+		float JumpFrac = 0.f, JumpVz = 0.f;
+		float StashWhen = 0.f;               // jump + 0.1 s, game time
+		float FrictionFrac = 0.f;            // live tick only, 0 = none
+		int Shift = 0;                       // Body::Tick + this = the game's count
+	};
+
 	struct World
 	{
 		AirModel::Rules Rules;
+		GameTimes Times;
 		float HullHalf = 16.f;
 		float AccelMult = 1.f;
 		bool Quantize = false;
@@ -177,17 +192,23 @@ namespace LegSurf
 	// world.cpp
 	bool BuildWorld(uintptr_t pawn, uintptr_t services, World& out);
 	bool BodyFromPre(const MovementInternal::PreState& pre, int tick, Body& out);
+	// the services as they are now; tick = the controller's tick base of the cmd they start
+	void ReadGameTimes(uintptr_t services, int tick, GameTimes& out);
 	bool TraceHull(const World& w, const Vector3D& from, const Vector3D& to, const Vector3D& mins, const Vector3D& maxs, CGameTrace& tr);
 	bool QueryTris(const World& w, const Vector3D& lo, const Vector3D& hi, std::vector<std::array<Vector3D, 3>>& tris, bool& nonMesh);
 	float Norm180(float yaw);
 	// per-cmd cost of QueryTris (reset by the entry)
 	extern double QueryMs;
 	extern int Queries;
+	// QueryTris takes the meshes of a box probed this cmd within 12 u: the live bounce search only (surf rows move by noise with it)
+	extern bool QueryNear;
 
 	// sim.cpp (481a60 / 4934b0 / 96070 / 96330 / 487020)
 	TickRec SimPlan(const World& w, const Body& start, const Plan& p, Body* end = nullptr, std::vector<Vector3D>* pieces = nullptr);
 	// the velocity as a tick starts with it: the network lattice per axis (SetupMove, every tick; Mori StartVelocity 0xaff7c0)
 	Vector3D NetVelocity(const World& w, Vector3D v);
+	// the game's own cuts of a tick that starts like this, ascending, inside (0, 1)
+	int GameCuts(const World& w, int tick, const AirModel::Player& p, float out[6]);
 	// the plan's pieces of positive length: end (fraction of the tick), yaw, forward
 	int Pieces(const Plan& p, float end[16], float yaw[16], bool fwd[16]);
 	bool LegAccept(const Sit& s, const TickRec& r);
@@ -197,10 +218,30 @@ namespace LegSurf
 	// acquire.cpp (482610, 47bd50)
 	bool Acquire(const World& w, Sit& s);
 
+	// lean off straight into the wall (degrees, side + = the way the box slides) of a `part` tick press that moves it at `want` u/s into the
+	// wall; accel = one tick's. The accel's first half goes in before the move. in / along: its speed, out = what the whole press leaves.
+	// To the last bit: a line flush in the wall holds only a move a few float steps wide
+	inline float LeanFor(float accel, float want, float side, float part, float& in, float& along)
+	{
+		const float full = accel * part;
+		const auto add = [&](float a) { return (std::max)(0.f, 30.f - in * cosf(a) - side * along * sinf(a)); };
+		float lo = 0.f, hi = 3.14159265f;
+		for (int i = 0; i < 28; ++i)
+		{
+			const float a = 0.5f * (lo + hi);
+			(in + (std::min)(0.5f * full, add(a)) * cosf(a) > want ? lo : hi) = a;
+		}
+		const float a = 0.5f * (lo + hi), gain = (std::min)(full, add(a));
+		in += gain * cosf(a);
+		along += side * gain * sinf(a);
+		return side * a * 57.29578f;
+	}
+
 	// wish.cpp (4959d0, 4a8700, 4964b0, a7b10)
 	bool WishAngle(const Sit& s, int n, double hold, double vyTarget, Plan& out, double* gapAtCut, double* endGap);
 	double ThetaMax(const Sit& s, int n, double accelScale);
-	bool SolveTwoPiece(const Sit& s, int n, double gapAtCut, double endGap, Plan& out);
+	// end: where the second piece's sweep ends (1, or one of the game's own cuts)
+	bool SolveTwoPiece(const Sit& s, int n, double gapAtCut, double endGap, Plan& out, double end = 1.0);
 
 	// candidates.cpp (487b50 + records 4939f0 / 4924b0)
 	void Candidates(const World& w, const Sit& s, const Plan* prev, const Emit& emit, Budget& b, bool nested, double* prepass = nullptr);
@@ -211,6 +252,8 @@ namespace LegSurf
 	bool Commit(const World& w, const Sit& s, Cand& io);
 	// full-speed approach + stay-on steering in Commit; off while the surf glue bind is held (it brakes instead)
 	extern bool SteerHold;
+	// deviation: the wall gap a rise's approach steers to (0 = Interium's 7/256). The bounce search sets one whose crossing tick has a bounce
+	extern double RiseGap;
 
 	// solver.cpp (4a4ce0, adb80, ad870, 487170, 482060, 4823b0)
 	// out is written only on true (Why on false); false also drops the next tick's seed
@@ -254,7 +297,7 @@ namespace LegSurf
 
 	// solver.cpp, Interium Air Stuck (search 0x1807c425730, dump 28392): acquire, gate, candidates in GlueMode into the 4 slowest,
 	// the first whose next tick still catches wins -> out.Type = SurfGlue. Fills LastSurfGlue either way.
-	bool SurfGlue(const World& w, const Body& prim, const Body* sec, Result& out);
+	bool SurfGlue(const World& w, const Body& prim, const Body* sec, bool head, Result& out);
 	// search L972: a searched tick without a type 5 result
 	void SurfGluePrevOff();
 	struct SurfGlueStats
@@ -272,6 +315,8 @@ namespace LegSurf
 	extern int (*BounceGameCheck)(Result& r);
 	// candidates.cpp: set by the bounce search, rising verifies the model did not pass (contact, no bounce) land here
 	extern std::vector<Cand>* RiseNearMisses;
+	// look-ahead tests of the bounce: few cuts, PieceFamily only
+	extern bool RiseProbe;
 
 	// accel.cpp (498700), assist.cpp (49ea30)
 	int AccelVariants(const World& w, const Sit& s, const Cand& best, Plan out[16]);

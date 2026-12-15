@@ -1,9 +1,15 @@
 #include "movement_internal.h"
 #include "shared/feature_api.h"
+#include "shared/trick_common.h"
 #include "fireman/options.h"
 #include "../../config/variables.h"
 #include "../practice/practice.h"
 #include "leg_surf/leg_surf.h"
+#include "texturebug/knobs.h"
+#include "../../utils/perf.h"
+
+// [perf] row per feature
+#define MV_TIMED( name, call ) do { PERF_SCOPE( "mv " name ); call; } while ( 0 )
 #include "../prediction/run_command_trial.h"
 
 namespace MovementInternal
@@ -70,6 +76,7 @@ void Movement::Run(CUserCmd* pCommand)
 	TricksActive = false;
 	Replaying = false;
 	MoveRebuiltCommand = 0;
+	TrickCore::NewCommand();
 	CmdClockStart = std::chrono::steady_clock::now();
 
 	if (!pCommand || !pCommand->CSGOUserCmd.BaseUserCmd)
@@ -99,6 +106,8 @@ void Movement::Run(CUserCmd* pCommand)
 		FiremanActive = false;
 		return;
 	}
+
+	CornerStuckIdle(pCommand->CommandNumber);
 
 	if (!TricksWanted())
 	{
@@ -241,7 +250,9 @@ void Movement::Run(CUserCmd* pCommand)
 
 	// corner stuck bind held goes before the rides (live 12-14 17:18: steered / locked into the pocket at the jump apex, the leg surf
 	// commit / approach ride took the same cmd with no leg line and slid off, every jump). Nothing to do = the chain goes on
-	if (CornerStuck(pCommand, Pre))
+	bool cornerOwns = false;
+	MV_TIMED("corner stuck", cornerOwns = CornerStuck(pCommand, Pre));
+	if (cornerOwns)
 	{
 		if (Record.StepCount)
 			SortSubtickSteps(pCommand);
@@ -249,15 +260,17 @@ void Movement::Run(CUserCmd* pCommand)
 	}
 
 	// pixelsurf / texturebug binds: the leg surf engine (ps slot first; the tb slot only if the ps slot did not search)
-	PixelSurfRide(pCommand, Pre);
-	if (PixelRecodeActive)
+	MV_TIMED("pixelsurf", PixelSurfRide(pCommand, Pre));
+	// the eb read the pinned vz of a glued hull as an edgebug due now and took the cmd: head holds reset, 1 of 5 fell (live 12-15 14:36 / 14:44).
+	// Interium's kept tick claims the whole input the same way
+	if (PixelRecodeActive || (RunHeld && SurfGlueVars::Held()))
 		EdgeBugFeedback(pCommand->CommandNumber, Pre);
 	else
-		EdgeBug(pCommand, Pre);
-	TextureBug(pCommand, Pre);
-	RiseBug(pCommand, Pre);
-	HeadSurf(pCommand, Pre);
-	HeadSurfEngine(pCommand, Pre);
+		MV_TIMED("edgebug", EdgeBug(pCommand, Pre));
+	MV_TIMED("texturebug", TextureBug(pCommand, Pre));
+	MV_TIMED("risebug", RiseBug(pCommand, Pre));
+	MV_TIMED("head surf + lip scan", HeadSurf(pCommand, Pre));
+	MV_TIMED("head surf engine", HeadSurfEngine(pCommand, Pre));
 
 	const bool ebOwns = EdgeBugActive || EdgeAssistMoves(pCommand->CommandNumber);
 	const bool earlier = PixelRecodeActive || ebOwns || TextureBugActive || RiseBugActive || HeadSurfActive;
@@ -266,7 +279,8 @@ void Movement::Run(CUserCmd* pCommand)
 	if (!frFirst)
 		Fireman(pCommand, frHeld, frSide, frOwner);
 	// auto bounce: after the rides, before the jumps / strafes (its cmds keep their move; the bhop presses its owed jump)
-	const bool abOwns = AutoBounce(pCommand, Pre, earlier || FiremanActive);
+	bool abOwns = false;
+	MV_TIMED("auto bounce", abOwns = AutoBounce(pCommand, Pre, earlier || FiremanActive));
 	if (earlier || FiremanActive || abOwns)
 	{
 		if ((FiremanActive || abOwns) && Record.StepCount)

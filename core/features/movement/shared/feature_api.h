@@ -43,6 +43,8 @@ namespace MovementInternal
 	};
 	// the player at the start of pCommand's tick and after one tick of it, run through the game's movement
 	bool TrialTick(CUserCmd* pCommand, TrialPlayer& start, TrialPlayer& after);
+	// a controller tick base as m_nLastLandedTick / m_nLastJumpTick count it (world-group conversion, jump_common.cpp)
+	int MoveTick(int tickBase);
 	// the same with a jump tapped at `when` (taken out again after): true = the jump happened. held = the jump is held: let go
 	// and pressed again there. duckPulse = jumpbug's duck too: pressed at 0, let go at `when`
 	bool TrialJumpAt(CUserCmd* pCommand, float when, TrialPlayer& after, bool held = false, bool duckPulse = false);
@@ -115,6 +117,8 @@ namespace MovementInternal
 	bool WriteCornerStuck(CUserCmd* pCommand);
 	void ResetCornerStuck();
 	void DrawCornerStuck();
+	// every cmd, bind or not: reads the map's corners once, looks which kept spots' marks the eye sees (traces: CreateMove, not Paint)
+	void CornerStuckIdle(uint32_t command);
 	// the cmd corner stuck wrote (RunPost leaves it alone)
 	extern uint32_t CornerStuckCommand;
 

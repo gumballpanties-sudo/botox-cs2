@@ -34,6 +34,7 @@ namespace HeadLips
 		int Pieces = 0;
 		std::vector<uint8_t> Standing;
 		std::vector<uint8_t> Ducked;
+		uint64_t Since = 0;    // its first try, ms (0: none yet)
 		mutable std::vector<uint8_t> FloorStanding; // a floor under it that a jump goes from (Carries / No)
 		mutable std::vector<uint8_t> FloorDucked;
 

@@ -56,6 +56,93 @@ namespace LegSurf
 		return v;
 	}
 
+	namespace
+	{
+		// the game's time differences: whole ticks + the rest in [0, 1)
+		int Since(int tick, int fromTick, float fromFrac, float& rest)
+		{
+			int ticks = tick - fromTick;
+			rest = 0.f - fromFrac;
+			if (rest < 0.f)
+			{
+				rest += 1.f;
+				if (rest >= 1.f)
+					rest = 0.f;
+				else
+					--ticks;
+			}
+			return ticks;
+		}
+
+		// 0x1808e4b60: while the networked vz is the rounded one of the jump's curve the tick starts with the curve's own
+		float JumpVz(const World& w, int tick, float vz)
+		{
+			if (!w.Quantize || !w.Times.Valid || !w.Times.JumpTick)
+				return vz;
+			float rest = 0.f;
+			const int ticks = Since(tick, w.Times.JumpTick, w.Times.JumpFrac, rest);
+			const float seconds = static_cast<float>(ticks) * TICK + rest * TICK;
+			const float curve = std::clamp(w.Times.JumpVz - w.Rules.Gravity * seconds, -16384.f, 16384.f);
+			return NetVelocity(w, Vector3D(0.f, 0.f, curve)).z == vz ? curve : vz;
+		}
+	}
+
+	int GameCuts(const World& w, int tick, const AirModel::Player& p, float out[6])
+	{
+		const GameTimes& g = w.Times;
+		int count = 0;
+		const auto cut = [&](float at)
+			{
+				if (!(at > 0.f && at < 1.f) || count >= 6)
+					return;
+				int i = 0;
+				while (i < count && out[i] < at)
+					++i;
+				if (i < count && out[i] == at)
+					return;
+				for (int j = count++; j > i; --j)
+					out[j] = out[j - 1];
+				out[i] = at;
+			};
+		const auto at = [&](int cutTick, float frac)
+			{
+				if (frac >= 1.f)
+				{
+					frac -= 1.f;
+					++cutTick;
+				}
+				if (cutTick == tick)
+					cut(frac);
+			};
+
+		if (g.Valid)
+		{
+			if (g.FrictionFrac > 0.f && tick == g.LiveTick)
+				cut(g.FrictionFrac);
+			const float stash = std::fmod(g.StashWhen, TICK);
+			at(static_cast<int>((g.StashWhen - stash) * 64.f + 0.5f), stash * 64.f);
+		}
+
+		if (g.Valid && g.Modern)
+		{
+			// 0x1808e5180: every tick until the landing's slow-down is over, and half the bhop window past the landing
+			float rest = 0.f;
+			const int ticks = Since(tick, g.LandTick, g.LandFrac, rest);
+			const float mul = std::clamp(1.f + g.LandVz * 0.0005f, 0.2f, 1.f);
+			if (static_cast<float>(ticks) * TICK * 1.11118937f + mul * mul < 1.f)
+				cut(g.LandFrac);
+			const float half = g.Window * 0.5f * 64.f, whole = std::floor(half + 1e-4f);
+			at(g.LandTick + static_cast<int>(whole), std::round((half - whole) * 64.f) / 64.f + g.LandFrac);
+			at(g.LandTick + 1, g.LandFrac);
+		}
+
+		// the jump's apex inside the tick
+		const float fall = w.Rules.Gravity * TICK;
+		if (p.ApexPending && !p.OnGround && p.Velocity.z > 0.f && p.Velocity.z - fall <= 0.f)
+			cut(p.Velocity.z / fall);
+		return count;
+	}
+
 	TickRec SimPlan(const World& w, const Body& start, const Plan& p, Body* end, std::vector<Vector3D>* pieces)
 	{
 		TickRec rec;
@@ -74,11 +161,24 @@ namespace LegSurf
 			AirModel::Rules rules = w.Rules;
 			if (pl.Ducked)
 				rules.MaxSpeed = DUCK_WISH * rules.MaxSpeed;
+			const int tick = start.Tick + w.Times.Shift;
+			float cuts[6];
+			const int cutCount = GameCuts(w, tick, pl, cuts);
+			pl.Velocity.z = JumpVz(w, tick, pl.Velocity.z); // after the cuts, as the game does: its apex cut reads the networked vz
+			int c = 0;
 			float t = 0.f;
 			for (int i = 0; i < count && !pl.OnGround; ++i)
 			{
-				const float radians = yaws[i] * 0.017453292f;
-				AirModel::Tick(rules, pl, std::cos(radians), std::sin(radians), fwds[i] ? 1.f : 0.f, (ends[i] - t) * TICK);
+				const float radians = yaws[i] * 0.017453292f, cs = std::cos(radians), sn = std::sin(radians), key = fwds[i] ? 1.f : 0.f;
+				for (; c < cutCount && cuts[c] < ends[i] && !pl.OnGround; ++c)
+					if (cuts[c] > t)
+					{
+						AirModel::Tick(rules, pl, cs, sn, key, (cuts[c] - t) * TICK);
+						t = cuts[c];
+					}
+				if (pl.OnGround)
+					break;
+				AirModel::Tick(rules, pl, cs, sn, key, (ends[i] - t) * TICK);
 				t = ends[i];
 				if (pieces)
 					pieces->push_back(pl.Origin);

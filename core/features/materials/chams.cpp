@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "chams_order.h"
 #include "../esp/inner_glow.h"
 #include "../../config/variables.h"
 #include "../world/vp_sky.h"
@@ -118,6 +119,10 @@ namespace
 		std::atomic< int > m_enemies[ 64 ]{ };
 		std::atomic< int > m_arms_index[ k_max_arms ]{ };
 		std::atomic< int > m_weapon_index[ k_max_weapons ]{ };
+
+		std::atomic< bool > m_has_xqz{ false };          // any occluded layer, enemies or items
+		std::atomic< std::uint32_t > m_carried[ 1024 ]{ }; // bit per entity index: owned by an enemy ( guns, c4 )
+		std::atomic< int > m_ordered{ 0 };
 
 		/* esp internal glow: ( pawn index + 1 ) << 9 | visible << 8 | fade alpha, packed, 0 = end */
 		std::atomic< bool > m_inner_on{ false };
@@ -1375,17 +1380,76 @@ namespace
 		return result;
 	}
 
-	/* game thread: enemy pawns ( csgo is_valid_enemy: alive, other team, not local ) */
+	/* opaque scene objects of enemies carry both passes, the translucent pass ( visor glass ) has no live model to paint over them.
+	   generate args +0x10 = layer, its required flags +0x480 bit 1 = translucent ( scenesystem 0x18007d7c0 ) */
+	bool seh_translucent_pass( const void* args )
+	{
+		__try {
+			const auto* const layer = *reinterpret_cast< const std::uint8_t* const* >( static_cast< const std::uint8_t* >( args ) + 0x10 );
+			return layer && ( layer[ 0x480 ] & 2 );
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return false;
+		}
+	}
+
+	/* scene object +0xc0 = owner entity handle, read before any prim moves */
+	int seh_order( n_materials::draw_primitive_t* prims, const int count, void* const* xqz, const int xqz_count )
+	{
+		const auto is_xqz = [ = ]( const n_materials::draw_primitive_t& prim ) {
+			for ( int i = 0; i < xqz_count; ++i )
+				if ( prim.m_material == xqz[ i ] )
+					return true;
+			return false;
+		};
+		const auto is_carried = []( const void* object ) {
+			const std::uint32_t handle = *reinterpret_cast< const std::uint32_t* >( static_cast< const std::uint8_t* >( object ) + 0xc0 );
+			const std::uint32_t index  = handle & 0x7fff;
+			return handle != 0xffffffffu && ( g_chams.m_carried[ index >> 5 ].load( std::memory_order_relaxed ) >> ( index & 31 ) & 1 );
+		};
+		__try {
+			return n_chams_order::reorder( prims, count, is_xqz, is_carried );
+		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
+			return 0;
+		}
+	}
+
+	/* game thread, twice a second: what enemies hold is its own scene object, drawn over their occluded pass like the live model */
+	void update_carried( )
+	{
+		static const std::uint32_t owner_offset = SchemaManager::GetOffset( "C_BaseEntity", "m_hOwnerEntity" );
+		std::uint32_t bits[ 1024 ]{ };
+		if ( owner_offset && EntitySystem::pEntitySystem && g_chams.m_has_xqz.load( std::memory_order_relaxed ) ) {
+			const int highest = ( std::min )( EntitySystem::GetHighestEntityIndex( ), 0x7fff );
+			for ( int index = 65; index <= highest; index++ ) {
+				const auto* const entity = reinterpret_cast< const std::uint8_t* >( EntitySystem::GetEntityByIndex( index ) );
+				if ( !entity )
+					continue;
+				const std::uint32_t owner = *reinterpret_cast< const std::uint32_t* >( entity + owner_offset );
+				if ( owner != 0xffffffffu && holds( g_chams.m_enemies, 64, static_cast< int >( owner & 0x7fff ) + 1 ) )
+					bits[ index >> 5 ] |= 1u << ( index & 31 );
+			}
+		}
+		for ( int i = 0; i < 1024; i++ )
+			g_chams.m_carried[ i ].store( bits[ i ], std::memory_order_relaxed );
+	}
+
+	/* game thread: enemy pawns ( csgo is_valid_enemy: other team, not local ), dead ones with ragdoll chams: the cs2 ragdoll is the dead pawn itself.
+	   m_hPlayerPawn: m_hPawn turns into the observer pawn on death */
 	int update_enemies( )
 	{
+		static const std::uint32_t pawn_offset = SchemaManager::GetOffset( "CCSPlayerController", "m_hPlayerPawn" );
+		const bool ragdolls   = GET_VARIABLE( g_variables.m_chams_ragdolls, bool ) && !GET_VARIABLE( g_variables.m_remove_ragdolls, bool );
 		int found             = 0;
 		C_CSPlayerPawn* local = n_materials::local_pawn( );
 		if ( local && EntitySystem::pEntitySystem && g_chams.m_enemy_enable.load( std::memory_order_relaxed ) ) {
 			const int local_team = local->GetTeamNum( );
 			for ( int index = 1; index <= 64 && found < 64; index++ ) {
-				auto* controller   = reinterpret_cast< CCSPlayerController* >( EntitySystem::GetEntityByIndex( index ) );
-				C_BaseEntity* pawn = controller ? EntitySystem::GetEntityByHandle( controller->GetPawnHandle( ) ) : nullptr;
-				if ( !pawn || pawn == local || !pawn->IsEntityPlayer( ) || pawn->GetHealth( ) <= 0 || pawn->GetTeamNum( ) == local_team )
+				C_BaseEntity* controller = EntitySystem::GetEntityByIndex( index );
+				if ( !pawn_offset || !controller || !controller->IsEntityPlayerController( ) )
+					continue;
+				const C_BaseHandle handle( *reinterpret_cast< const std::uint32_t* >( reinterpret_cast< const std::uint8_t* >( controller ) + pawn_offset ) );
+				C_BaseEntity* pawn = EntitySystem::GetEntityByHandle( handle );
+				if ( !pawn || pawn == local || !pawn->IsEntityPlayer( ) || pawn->GetTeamNum( ) == local_team || ( pawn->GetHealth( ) <= 0 && !ragdolls ) )
 					continue;
 				g_chams.m_enemies[ found++ ].store( EntitySystem::GetEntityIndex( pawn ) + 1, std::memory_order_relaxed );
 			}
@@ -1471,10 +1535,13 @@ void n_materials::chams_frame( const bool restore )
 	            GET_VARIABLE( g_variables.m_chams_sleeve_colors, std::vector< c_color > ) );
 	sync_group( g_chams.m_weapon, GET_VARIABLE( g_variables.m_chams_weapon_layers, std::vector< int > ),
 	            GET_VARIABLE( g_variables.m_chams_weapon_colors, std::vector< c_color > ) );
+	bool has_xqz = g_chams.m_enemy_enable.load( std::memory_order_relaxed ) && g_chams.m_enemy_invis.m_count.load( std::memory_order_relaxed ) > 0;
 	for ( int g = 0; g < 6; ++g ) {
 		sync_group( g_chams.m_item_vis[ g ], n_vp_items::chams_layers( g, false ), n_vp_items::chams_colors( g, false ) );
 		sync_group( g_chams.m_item_invis[ g ], n_vp_items::chams_layers( g, true ), n_vp_items::chams_colors( g, true ) );
+		has_xqz = has_xqz || g_chams.m_item_invis[ g ].m_count.load( std::memory_order_relaxed ) > 0;
 	}
+	g_chams.m_has_xqz.store( has_xqz, std::memory_order_relaxed );
 	{
 		/* sky chams: menu id ( 1 + style ) like the esp layer lists */
 		static std::vector< int > s_sky_layer( 1 );
@@ -1491,6 +1558,7 @@ void n_materials::chams_frame( const bool restore )
 	if ( ++s_frame % 30 == 1 ) {
 		int arms = 0, weapons = 0;
 		update_hud_models( arms, weapons );
+		update_carried( );
 		const int drawn = g_chams.m_drawn[ kind_enemy ].load( ) + g_chams.m_drawn[ kind_arms ].load( ) + g_chams.m_drawn[ kind_weapon ].load( );
 		const bool drawn_news = s_frame % 600 == 1 && drawn != s_drawn_seen;
 		if ( arms != s_arms || weapons != s_weapons || enemies != s_enemies || drawn_news ) {
@@ -1498,8 +1566,9 @@ void n_materials::chams_frame( const bool restore )
 			s_arms    = arms;
 			s_weapons = weapons;
 			s_enemies = enemies;
-			MESSAGE_INFO( "[f_materials] chams targets: enemies %d arms %d weapons %d, drawn so far enemy %d arms %d weapon %d", enemies, arms, weapons,
-			              g_chams.m_drawn[ kind_enemy ].load( ), g_chams.m_drawn[ kind_arms ].load( ), g_chams.m_drawn[ kind_weapon ].load( ) );
+			MESSAGE_INFO( "[f_materials] chams targets: enemies %d arms %d weapons %d, drawn so far enemy %d arms %d weapon %d, occluded lists ordered %d", enemies, arms, weapons,
+			              g_chams.m_drawn[ kind_enemy ].load( ), g_chams.m_drawn[ kind_arms ].load( ), g_chams.m_drawn[ kind_weapon ].load( ),
+			              g_chams.m_ordered.load( ) );
 		}
 	}
 }
@@ -1529,6 +1598,21 @@ void n_materials::chams_inner_glow( const inner_glow_target_t* targets, const in
 	}
 	for ( int i = found; i < 64; ++i )
 		g_chams.m_inner[ i ].store( 0, std::memory_order_relaxed );
+}
+
+int n_materials::chams_order( draw_primitive_t* prims, const int count )
+{
+	if ( !g_chams.m_has_xqz.load( std::memory_order_relaxed ) )
+		return 0;
+	void* xqz[ mat_style_max ];
+	int xqz_count = 0;
+	for ( const auto& handle : g_chams.m_mats[ variant_xqz ] )
+		if ( void* const material = handle_material( handle.load( std::memory_order_relaxed ) ) )
+			xqz[ xqz_count++ ] = material;
+	const int ours = xqz_count ? seh_order( prims, count, xqz, xqz_count ) : 0;
+	if ( ours )
+		g_chams.m_ordered.fetch_add( 1, std::memory_order_relaxed );
+	return ours;
 }
 
 bool n_materials::chams_generate( const fn_generate_t original, void* desc, void* object, void* view, output_buffer_t* buffer, const int owner,
@@ -1572,7 +1656,7 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 		vis = &g_chams.m_sky;
 	}
 
-	const int invis_count = invis ? invis->m_count.load( std::memory_order_relaxed ) : 0;
+	const int invis_count = invis && !seh_translucent_pass( view ) ? invis->m_count.load( std::memory_order_relaxed ) : 0;
 	const int vis_count   = ( std::max )( vis->m_count.load( std::memory_order_relaxed ), alt ? alt->m_count.load( std::memory_order_relaxed ) : 0 );
 	if ( !invis_count && !vis_count && !inner )
 		return false;
@@ -1581,6 +1665,9 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 		result = run_pass( original, desc, object, view, buffer, *invis, nullptr, layer, true );
 
 	if ( vis_count ) {
+		/* visible layers can be see-through: the live model first wipes the occluded pass where the enemy is in sight ( order = hk_sort ) */
+		if ( invis_count )
+			original( desc, object, view, buffer );
 		for ( int layer = 0; layer < vis_count; ++layer )
 			result = run_pass( original, desc, object, view, buffer, *vis, alt, layer, false );
 	} else

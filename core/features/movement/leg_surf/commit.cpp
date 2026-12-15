@@ -1,5 +1,6 @@
 #include "leg_surf_internal.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace LegSurf
@@ -12,6 +13,7 @@ namespace LegSurf
 		constexpr double FALLBACK_OUT = 0.062199999985750765;
 		constexpr double WINDOW = static_cast<double>(0.0008f);
 		constexpr double AIM = static_cast<double>(0.0003f);
+		constexpr float WEAK_PUSH = 20.f; // a ducked hull's accel a tick is 16, a standing one's 47
 		constexpr double SPEEDS[5] = { 30.0, 24.0, 18.0, 12.0, 6.0 };
 
 		float GapOf(const Sit& s, const TickRec& r) { return s.GapAt(r.Origin.x, r.Origin.y); }
@@ -77,6 +79,49 @@ namespace LegSurf
 			return false;
 		}
 
+		// deviation (12-15): a rise has few ticks to its line: the longest press into the wall that can still stop at T. The speed table
+		// creeps, a ducked hull (a third of the push) was 0.2 .. 0.5 u off when the line passed
+		bool CloseIn(const World& w, const Sit& s, const Body& start, double T, Cand& io)
+		{
+			const float vz = start.P.Velocity.z;
+			const double push = s.AccelTick * (vz > 140.f && vz - w.Rules.Gravity / 64.f <= 140.f ? 0.25 : 1.0);
+			if (!(push > 1.0))
+				return false;
+			const auto takes = [&](int n)
+				{
+					Plan p;
+					p.Fwd0 = n > 0;
+					p.Yaw0 = p.Yaw1 = Norm180(90.f * s.Side + s.SlideYaw);
+					if (n > 0 && n < 64)
+					{
+						p.Type = 2;
+						p.N = n;
+					}
+					const TickRec r = SimPlan(w, start, p);
+					if (!r.Ok || r.Ended)
+						return false;
+					double v = -(s.Nx * r.Vx + s.Ny * r.Vy), need = T;
+					for (; v > 0.01; v -= (std::min)(push, v))
+						need += (v - 0.5 * (std::min)(push, v)) * 0.015625;
+					if (GapOf(s, r) < need)
+						return false;
+					io.P = p;
+					io.R = r;
+					return true;
+				};
+			if (takes(64))
+				return true;
+			int lo = 0, hi = 64;
+			if (!takes(0))
+				return false;
+			while (hi - lo > 2)
+			{
+				const int mid = (lo + hi) / 2;
+				(takes(mid) ? lo : hi) = mid;
+			}
+			return true;
+		}
+
 		// T0 = the commit's first target: the coast accept bound moves with T - T0 on the fallback calls
 		bool GapSolve(const World& w, const Sit& s, double T, double T0, Cand& io)
 		{
@@ -100,7 +145,7 @@ namespace LegSurf
 			Plan p;
 			double pred = 0.0;
 			bool reach = WishAngle(s, 32, t, 0.0, p, nullptr, &pred);
-			if (!reach && t + 0.002 < pred && SpeedTable(w, s, start, T, hi, t, io))
+			if (!reach && t + 0.002 < pred && ((s.Rising && s.AccelTick < WEAK_PUSH && CloseIn(w, s, start, T, io)) || SpeedTable(w, s, start, T, hi, t, io)))
 				return true;
 
 			double corr = 0.0;
@@ -133,6 +178,7 @@ namespace LegSurf
 	}
 
 	bool SteerHold = false;
+	double RiseGap = 0.0;
 
 	namespace
 	{
@@ -177,11 +223,45 @@ namespace LegSurf
 		}
 	}
 
+	namespace
+	{
+		constexpr float DEEP_VZ = -60.f; // slower falls (a jump just over the ledge) lose catches with it
+		constexpr double DEEP_GAP = 0.012;
+
+		// on the fall, already inside the 7/256 skin: creep on toward the wall as fast as no sweep meets it. A held tick on a line flush in the
+		// wall leaves the box 1/2048 u further off, past 7/256 nothing holds: the gap it arrives with is how long it rides (lab 12-15)
+		bool Deepen(const World& w, const Sit& s, const Body& start, Cand& io)
+		{
+			const float vz = start.P.Velocity.z;
+			if (!s.MeshPlane || !(vz < DEEP_VZ) || !(s.Gap < BAND) || !(s.Gap > DEEP_GAP))
+				return false;
+			const float full = (start.P.Ducked ? w.Rules.MaxSpeed * DUCK_WISH : w.Rules.MaxSpeed) * w.Rules.AirAccelerate * start.P.Friction / 64.f;
+			const float in0 = -(s.Nx * start.P.Velocity.x + s.Ny * start.P.Velocity.y), along0 = -s.Ny * start.P.Velocity.x + s.Nx * start.P.Velocity.y;
+			const float into = atan2f(-s.Ny, -s.Nx) * 57.29578f, sign = along0 >= 0.f ? -1.f : 1.f;
+			for (const float v : { 0.2f, 0.14f, 0.1f, 0.075f, 0.055f, 0.04f, 0.028f, 0.0157f })
+			{
+				if (s.Gap - v / 64.f < DEEP_GAP - 0.0005f)
+					continue;
+				float in = in0, along = std::fabs(along0);
+				Plan p;
+				p.Fwd0 = true;
+				p.Yaw0 = p.Yaw1 = Norm180(into + sign * LeanFor(full, v, 1.f, 1.f, in, along));
+				const TickRec r = SimPlan(w, start, p);
+				if (!r.Ok || r.Ended || !(GapOf(s, r) < s.Gap - 1e-4f) || !(r.Vz < vz - 12.f) || !(-(s.Nx * r.Vx + s.Ny * r.Vy) > 0.f))
+					continue;
+				io.P = p;
+				io.R = r;
+				return true;
+			}
+			return false;
+		}
+	}
+
 	bool Commit(const World& w, const Sit& s, Cand& io)
 	{
 		if (!s.MeshPlane && !s.GroundFound)
 			return false;
-		const double T0 = s.MeshPlane ? HOLD_MESH : (s.GroundFound ? HOLD_GROUND : HOLD_MESH);
+		const double T0 = s.MeshPlane && s.Rising && RiseGap > 0.0 ? RiseGap : s.MeshPlane ? HOLD_MESH : (s.GroundFound ? HOLD_GROUND : HOLD_MESH);
 		const float yaw = 0.0174532924f * s.SlideYaw;
 		const float cs = std::cos(yaw), sn = std::sin(yaw);
 		auto keeps = [&](const TickRec& r) { return s.VAlong * 0.5f <= cs * r.Vx + sn * r.Vy; };
@@ -190,6 +270,8 @@ namespace LegSurf
 		{
 			const Body& start = *s.S;
 			if (SteerHold && HoldOn(w, s, start, io))
+				return true;
+			if (SteerHold && Deepen(w, s, start, io))
 				return true;
 			if (s.GapAt(s.Pred.x, s.Pred.y) < T0)
 			{

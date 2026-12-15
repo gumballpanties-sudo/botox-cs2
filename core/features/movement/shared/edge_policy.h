@@ -76,6 +76,8 @@ namespace EdgePolicy
 		double KeepSpeed = 0.0;              // a catch that leaves less than this part of the speed along is none
 		bool PreserveProgress = false; // head surf opts in, the risebug keeps its policy
 		bool AllowEndBrake = true;
+		bool Brake = false;                  // surf glue (head surf): the push against the travel first, the slowest end wins
+		double Offset = 0.0;                 // Brake: how far along the stop the hull is, steered back to 0
 		double HoldCeil = 0.0;               // > 0 (head surf): a hold / catch ending farther off the wall than this costs, and is pulled back
 		EvaluateAtFn EvaluateAt = nullptr;   // set (head surf): a catch is run again from starts 1 ulp off, one that drops there costs
 		bool Head = false;                   // head surf: catches / holds nearer the face than head_policy::GAP_FLOOR lose
@@ -126,6 +128,10 @@ namespace EdgePolicy
 
 	// the same far off: no command catches there at all
 	bool HopelessPhase(double inside, double velocityZ, double halfFall, double accel);
+
+	// Head surf: approach `index` of a command's first piece (`part` of the tick, `piece` = the input with that part's acceleration)
+	// that falls `reach` times the corner's height over a level edge.
+	bool PieceApproach(const Input& piece, double part, double reach, int index, Move& move);
 
 	constexpr double HOLD_GAP = 0.0279;  // a straight approach does not come nearer than 0.02734 (7/8 of the trace's 1/32)
 	constexpr double WINDOW = 0.0312;    // inside the trace's 1/32

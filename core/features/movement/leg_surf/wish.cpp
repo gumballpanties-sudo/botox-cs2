@@ -137,10 +137,10 @@ namespace LegSurf
 		return lo;
 	}
 
-	bool SolveTwoPiece(const Sit& s, int n, double gapAtCut, double endGap, Plan& out)
+	bool SolveTwoPiece(const Sit& s, int n, double gapAtCut, double endGap, Plan& out, double end)
 	{
 		double cap = s.VMax, k = s.AccelTick, vx = s.VAlong, vy = s.VInto;
-		double f1 = n * DT, f2 = 1.0 - f1;
+		double f1 = n * DT, f2 = end - f1;
 		auto travel = [&](double pvx, double pvy, double f)
 		{
 			return [=](double a)

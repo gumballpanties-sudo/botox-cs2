@@ -333,6 +333,58 @@ namespace
 		return reinterpret_cast< T >( hit );
 	}
 
+	/* ---- old shaders: 3 operands in scenesystem's light constant fills ( 1.42.0.1 ), edited only while on.
+	   light 0x1801b1b62 + sun 0x1801afa6a: min roughness floor 0.04 -> 1.0, the highlight spreads out to matte.
+	   view 0x1801affb2: cubemap lod scale = face size ( xmm6 ), not mip count ( xmm1 ): reflections read the blurriest mip.
+	   r_render_to_cubemap_debug / mat_fullbright are no way in: their ToolsVis shader mode is only loaded with -dev ---- */
+	struct code_patch_t {
+		std::uint32_t* m_at      = nullptr;
+		std::uint32_t m_original = 0, m_flat = 0;
+	};
+	code_patch_t g_flat_patches[ 3 ]{ };
+	bool g_flat_ready = false, g_flat_on = false;
+
+	void flat_setup( )
+	{
+		const auto one   = scan< std::uint8_t* >( "scenesystem.dll", "00 00 80 3F", "old shaders 1.0f" );
+		const auto light = scan< std::uint8_t* >( "scenesystem.dll", "F3 0F 10 05 ? ? ? ? F3 0F 5F 87 10 02 00 00", "old shaders light" );
+		const auto sun   = scan< std::uint8_t* >( "scenesystem.dll", "F3 0F 10 25 ? ? ? ? 0F 11 85 60 79 00 00", "old shaders sun" );
+		const auto lod   = scan< std::uint8_t* >(
+			"scenesystem.dll", "F3 0F 11 B5 50 01 00 00 F3 0F 11 85 58 01 00 00 89 9D 5C 01 00 00 F3 0F 11 8D 54 01 00 00", "old shaders lod" );
+		if ( !one || !light || !sun || !lod )
+			return;
+
+		/* movss xmm, [ rip + disp32 ]: 8 bytes, disp at +4 */
+		const auto load_one = [ & ]( std::uint8_t* at ) {
+			auto* const disp = reinterpret_cast< std::uint32_t* >( at + 4 );
+			return code_patch_t{ disp, *disp, static_cast< std::uint32_t >( one - ( at + 8 ) ) };
+		};
+		auto* const modrm   = reinterpret_cast< std::uint32_t* >( lod + 25 );
+		g_flat_patches[ 0 ] = load_one( light );
+		g_flat_patches[ 1 ] = load_one( sun );
+		g_flat_patches[ 2 ] = { modrm, *modrm, ( *modrm & ~0xFFu ) | 0xB5u };
+		g_flat_ready        = true;
+	}
+
+	void flat_apply( const bool on )
+	{
+		if ( !g_flat_ready || on == g_flat_on )
+			return;
+		g_flat_on = on;
+		int written = 0;
+		for ( const code_patch_t& patch : g_flat_patches ) {
+			DWORD old = 0;
+			if ( !VirtualProtect( patch.m_at, sizeof( std::uint32_t ), PAGE_EXECUTE_READWRITE, &old ) )
+				continue;
+			/* render workers may be running this code: one 4-byte store, never byte by byte */
+			*const_cast< volatile std::uint32_t* >( patch.m_at ) = on ? patch.m_flat : patch.m_original;
+			VirtualProtect( patch.m_at, sizeof( std::uint32_t ), old, &old );
+			FlushInstructionCache( GetCurrentProcess( ), patch.m_at, sizeof( std::uint32_t ) );
+			written++;
+		}
+		MESSAGE_INFO( "[vp_world] old shaders %s ( %d of 3 )", on ? "on" : "off", written );
+	}
+
 	float clampf( const float value, const float low, const float high, const float fallback )
 	{
 		return std::isfinite( value ) ? std::clamp( value, low, high ) : fallback;
@@ -379,6 +431,8 @@ void n_vp_world::setup( )
 		MESSAGE_ERROR( "[vp_world] volumetric fog off: layout %d read %p write %p param %p", layout, reinterpret_cast< void* >( g_read_combo ),
 		               reinterpret_cast< void* >( g_write_combo ), reinterpret_cast< void* >( g_update_param ) );
 
+	flat_setup( );
+
 	MESSAGE_INFO( "[vp_world] setup: param %p bool %p ppvec %p tonemap %p fog %p float param %p", reinterpret_cast< void* >( o_update_param ),
 	              reinterpret_cast< void* >( o_shader_bool ), reinterpret_cast< void* >( g_ppvec ), reinterpret_cast< void* >( o_tonemap ),
 	              reinterpret_cast< void* >( o_setup_fog ), reinterpret_cast< void* >( o_float_param ) );
@@ -396,6 +450,7 @@ void n_vp_world::snapshot( )
 	g_post.m_removals = mask;
 	g_draw_3d_sky.apply( mask & ( 1 << removal_3d_sky ) );
 	g_draw_sky.apply( mask & ( 1 << removal_2d_sky ) );
+	flat_apply( GET_VARIABLE( g_variables.m_old_shaders, bool ) );
 
 	g_post.m_fog = GET_VARIABLE( g_variables.m_volumetric_fog, bool );
 	if ( g_post.m_fog ) {
@@ -442,6 +497,7 @@ void n_vp_world::restore( )
 	g_post.m_removals = 0;
 	g_draw_3d_sky.apply( false );
 	g_draw_sky.apply( false );
+	flat_apply( false );
 	sky_fog_restore( );
 }
 

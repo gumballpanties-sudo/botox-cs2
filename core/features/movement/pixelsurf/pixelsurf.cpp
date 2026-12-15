@@ -51,6 +51,8 @@ namespace MovementInternal
 	void PixelSurfClassic(CUserCmd* pCommand, const PreState& pre);
 	bool WritePixelSurfClassic(CUserCmd* pCommand);
 	extern uint32_t ClassicUnderCommand; // pixelsurf_classic.cpp
+	extern uint32_t ClassicLostCommand;
+	extern float ClassicLostWall[3];
 	extern uint32_t LegSurfRideCommand;  // leg_surf.cpp
 
 	namespace
@@ -157,6 +159,20 @@ namespace MovementInternal
 				return;
 			}
 			PixelSurfActive = PixelRecodeActive = true;
+		}
+		// the ledge ride holds none this cmd (a ledge flush in the wall, a joint between two blocks over it): the thin line keeper,
+		// the ride's cmd stays else
+		if (PixelRecodeActive && ClassicLostCommand == command && bind && LegSurfRanCommand != command)
+		{
+			PixelSurfActive = PixelRecodeActive = false;
+			LegSurfTakeOver(command, ClassicLostWall[0], ClassicLostWall[1], ClassicLostWall[2], pre.Origin);
+			const bool kept = LegSurfBindRun(pCommand, pre, true, false);
+			PixelSurfActive = PixelRecodeActive = true;
+			if (kept)
+			{
+				OwnedCommand = command;
+				return;
+			}
 		}
 		if (PixelRecodeActive)
 		{

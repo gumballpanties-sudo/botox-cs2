@@ -197,7 +197,6 @@ namespace LegSurf
 		const float h = S.Ducked ? 54.f : 72.f;
 		const float feet = S.Origin.z, head = feet + h;
 		const float G1 = w.Rules.AirAccelerate, G2 = w.Rules.AirWishSpeed, maxSpeed = S.Ducked ? w.Rules.MaxSpeed * DUCK_WISH : w.Rules.MaxSpeed;
-		const float f140 = w.AccelMult;
 
 		// 2.1 one coast tick
 		Plan coast;
@@ -212,6 +211,8 @@ namespace LegSurf
 		s.Dz = feet - r.Origin.z;
 		s.Rising = s.Dz < 0.f && S.Velocity.z > RISE_VZ;
 		const bool rising = s.Rising;
+		// AccelMult = the live tick's friction; a later tick of a rise has its own (a quarter once vz is 140 or less)
+		const float f140 = rising ? start.P.Friction : w.AccelMult;
 		const float drop = rising ? -s.Dz : (std::max)(s.Dz, 0.f);
 		// unsure: Vz0 = the clone's end vz as SimPlan reports it (game's end-of-tick vz transform not decoded)
 		s.Vz0 = r.Vz;

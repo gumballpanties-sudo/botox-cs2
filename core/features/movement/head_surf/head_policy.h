@@ -8,8 +8,9 @@ namespace head_policy
 constexpr double HOLD_CEIL=7./256.;
 // nearer the face holds are full stops: the chain breaks
 constexpr double GAP_FLOOR=.009;
-// a hold needs the tick's fall over the top's height over the lip; after one the fall is 12..13/64: 1..4/64 chains, 5..6/64 often
-constexpr double BAND_LOW=1./64.,BAND_HIGH=4./64.,BAND_EDGE=6./64.;
+// a hold needs the tick's fall (12..13/64 after one) over the top's height over the lip. Lab 12-15, holds lost a command: 2.7 %
+// at 1..2/64, 0.5 % at 3..6/64, 8 % at 7/64, half from 9/64
+constexpr double BAND_LOW=2.6/64.,BAND_HIGH=5./64.,BAND_EDGE=6.6/64.;
 inline double hold_target(int i)
 {
     static constexpr double cut[3]={8.,4.,16.},k[3]={.5,.25,.75};
@@ -33,6 +34,53 @@ inline double cut_fall(double vz,double gravity,int at,double remainder,double* 
     const double t=at/64./64.,raw=(vz-gravity*.5*t)*t+remainder,grid=std::nearbyint(raw*64.)/64.;
     if(rest)*rest=raw-grid;
     return -grid;
+}
+// Odds that the command passing a lip keeps it: the top `inside` over the lip at its start, falling `fall` in it.
+// Lab (nuke, 1100 rides): at the lip already or 1..3/64 over it in a fast fall never holds, the middle of a slow one seldom.
+inline double catch_odds(double inside,double fall,double vz,double half_fall)
+{
+    if(inside<.6/64.||fall<=inside)return 0.;
+    const double part=inside/fall;
+    const int n=int(std::lround((-vz/half_fall-1.)*.5))+1;
+    if(n<=1)return inside<BAND_LOW?.8:inside<BAND_EDGE?1.:inside<7.6/64.?.85:inside<8.6/64.?.7:.25;
+    if(part<(n==2?.03:n==3?.05:.075))return 0.;
+    if(n==2)return part<.36?.97:part<.8?.6:part<.95?.85:.4;
+    if(n==3)return part<.3?.97:part<.7?.4:part<.95?.9:.4;
+    return part<.15?.96:part<.2?.35:part<.4?.45:part<.75?.7:part<.95?.97:.5;
+}
+// After a catch the top falls from rest onto the same lip again: 12.5, 25, 37.5 .. /64 a command. Where each crossing starts is
+// fixed by the height the catch left: the odds of all of them up to the steady hold. `cuts` later catches may let go inside their
+// command (phase cut), which starts the fall after them earlier.
+inline double chain_odds(double inside,double vz,double gravity,double remainder=0.,int cuts=1)
+{
+    const double half=gravity/128.,from=inside;
+    for(int i=0;i<64;++i)
+    {
+        double rest;
+        const double fall=cut_fall(vz,gravity,64,remainder,&rest);
+        if(fall<inside)
+        {
+            inside-=fall;vz-=2.*half;remainder=rest;
+            continue;
+        }
+        const double here=catch_odds(inside,fall,vz,half);
+        // (low gravity: the falls round to nothing, the crossing starts where the catch was)
+        const bool steady=vz>-1.5*half||(i>0&&inside==from);
+        if(steady&&inside<BAND_EDGE)return here;
+        double best=steady?here:here>0.?here*chain_odds(inside,-half,gravity,0.,cuts):0.;
+        for(int at=62;cuts>0&&best<.95&&at>15;at-=6)
+        {
+            const double part=cut_fall(vz,gravity,at,remainder);
+            if(part<inside*1.02)break;
+            const double odds=catch_odds(inside,part,vz,half);
+            if(odds<=best)continue;
+            const double start=-half*at/64.;
+            const double after=inside-cut_fall(start,gravity,64-at,0.,&rest);
+            best=(std::max)(best,odds*chain_odds(after,start-half*(64-at)/32.,gravity,rest,cuts-1));
+        }
+        return best;
+    }
+    return 0.;
 }
 // The part of a command's fall after which the top passes the lip. Lab (nuke, real trace): a push with the travel catches 10 % of
 // its approaches at 0.3, 6 % at 0.7, 0.2 % at 0.9; only a push against the travel still catches there, and that one brakes.

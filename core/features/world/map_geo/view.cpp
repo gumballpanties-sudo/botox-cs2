@@ -196,8 +196,8 @@ namespace n_vp_mapgeo
 		if ( in_game && g_level.empty( ) )
 			if ( const char* name = Interfaces::pEngineClient->GetLevelNameShort( ); name && *name )
 				on_level_init( name );
-		/* head surf reads the hull lips ( props, pipes, beams ) from the same decoded world_physics */
-		UpdateResourceRuntime( in_game ? g_level : std::string( ), enabled || Variables::Misc::HeadSurf, enabled );
+		/* head surf reads the hull lips ( props, pipes, beams ), corner stuck its corners from the same decoded world_physics */
+		UpdateResourceRuntime( in_game ? g_level : std::string( ), enabled || Variables::Misc::HeadSurf || GET_VARIABLE( g_variables.m_mv_corner_stuck, bool ), enabled );
 
 		const auto snapshot = ResourceSnapshotNow( );
 		if ( snapshot )

@@ -10,6 +10,7 @@
 
 #include "../air_stuck/air_stuck.h"
 #include "../texturebug/edge_surf.h"
+#include "../texturebug/knobs.h"
 #include "edgesurf_search.h"
 #include <cstdint>
 
@@ -78,6 +79,7 @@ namespace
 		bool Release = false; // the duck let go
 		bool Press = false;   // the duck pressed now, let go in the next command
 		bool Coast = false;   // with a cut: no key before it, the plan's key from it on
+		bool Drop = false;    // with a cut: the plan's key up to it, none from it on
 	};
 
 	// taken back when a later pass goes over the same cmd
@@ -347,16 +349,23 @@ namespace
 		float LastZ = 0.f;
 		float LipZ = 0.f;
 		ULONGLONG Started = 0;
+		bool GlueHas = false;         // surf glue: slowed down once, the place along the wall
+		double GluePlace = 0.0;
+		int GlueCommands = 0;
+		float GlueFrom = 0.f;
 	};
 
 	RailRun Surf;
+	ULONGLONG GlueLog = 0;
 	bool Steered = false;            // the last command was steered to a lip that is still to come
 	ULONGLONG ComingOff = 0;
 	ULONGLONG RailLog = 0;
 	ULONGLONG RailTimeLog = 0;
 	ULONGLONG EntryLog = 0;
+	ULONGLONG PhaseCutLog = 0;
 	ULONGLONG FaceLog = 0;
 	ULONGLONG NextGapLog = 0;
+	ULONGLONG NextCheckLog = 0;
 	// 12-10 diag: what the cmd before (EdgePolicy PlanNext) said this cmd's catch is
 	struct NextPredicted
 	{
@@ -518,6 +527,26 @@ namespace
 		}
 	}
 
+	// the plan's key let go at the cut, the cmd ends without one
+	void DropSecondPiece(CUserCmd* pCommand, const HeadPlan& plan, float cut)
+	{
+		CBaseUserCmdPB* pBase = pCommand->CSGOUserCmd.BaseUserCmd;
+		for (int i = 1; pBase->SubtickMoves.pRep && i < StepCount(pCommand); ++i)
+		{
+			CSubtickMoveStep* pStep = pBase->SubtickMoves.pRep->tElements[i];
+			if (!pStep || pStep->Buttons != 0 || pStep->When != cut)
+				continue;
+			pStep->SetBits(MOVESTEP_BITS_ANALOG_FORWARD_DELTA | MOVESTEP_BITS_ANALOG_LEFT_DELTA);
+			pStep->AnalogForwardDelta = -plan.Forward;
+			pStep->AnalogLeftDelta = -plan.Left;
+			pBase->ForwardMove = 0.f;
+			pBase->SideMove = 0.f;
+			pCommand->ButtonState.ValueChanged |= pCommand->ButtonState.Value & MOVE_KEYS;
+			pCommand->ButtonState.Value &= ~static_cast<uint64_t>(MOVE_KEYS);
+			return;
+		}
+	}
+
 	// A button step of the player's inside the tick (a shot, a reload, keys of a later CreateMove pass) cuts the move into pieces
 	// the trial never ran (game BuildSteps: a step at the moment of another cuts nothing): the catch is lost. Moved to 0; the duck
 	// is the plan's, walk / jump changes are dropped.
@@ -549,6 +578,8 @@ namespace
 		ApplyMove(pCommand, startForward, startLeft, viewYaw, plan, cut, SILENT);
 		if (plan.Coast && cut > 0.f && cut < 1.f)
 			CoastFirstPiece(pCommand, startForward, startLeft, plan, cut);
+		if (plan.Drop && cut > 0.f && cut < 1.f)
+			DropSecondPiece(pCommand, plan, cut);
 
 		if (plan.Press)
 			PressDuck(pCommand, false);
@@ -899,7 +930,8 @@ namespace
 		{
 			run.HitLogged = true;
 			MESSAGE_INFO("[headsurf] hit: held %d commands in a row at z %.3f, %.0f u/s, vz %.2f", run.Live, origin.z, Length2D(velocity), velocity.z);
-			if (!rise_acquisition_active())
+			// under glue the indicators name it surfglued
+			if (!rise_acquisition_active() && !SurfGlueVars::Held())
 			{
 				DetectionLine(detect_hs, "headsurfed");
 				Movement::PlayTrickSound(Movement::trick_sound_hs);
@@ -1351,6 +1383,9 @@ namespace
 
 	// ---- a lip as a rail ----
 
+	// a ducked player's wish and max speed, in the air too (client 0x1808c9cb5)
+	constexpr float AIR_DUCK = (1.f * 0.34f + 1.f) - 1.f;
+
 	struct RailSearch
 	{
 		Search* pSearch = nullptr;
@@ -1362,6 +1397,7 @@ namespace
 		const char* Refused = nullptr;
 		int JumpTick = 0;
 		bool TimedOut = false;
+		bool Crop = false;                // surf glue ducked: the push really is a third
 	};
 
 	HeadPlan RailPlan(const Search& search, const EdgePolicy::Move& move)
@@ -1693,6 +1729,8 @@ namespace
 		cuts.Start.Remainder = static_cast<float>(in.Remainder);
 		cuts.Start.Friction = in.AccelFull > 0.0 ? static_cast<float>(in.Accel / in.AccelFull) : 1.f;
 		cuts.Start.Ducked = search.Maxs.z < 63.f;
+		if (rail.Crop)
+			air.MaxSpeed *= AIR_DUCK;
 		cuts.NormalX = in.NormalX;
 		cuts.NormalY = in.NormalY;
 		cuts.Gap = in.Gap;
@@ -2004,6 +2042,140 @@ namespace
 		return false;
 	}
 
+	// ---- phase cut ----
+	// A catch leaves the top where it was, and the falls after it are fixed: from some heights the next crossing starts at the lip or
+	// in the part of the fall that never holds (live 12-15: 162, 388, 449 /64 over it). Caught in the first piece of the tick and let
+	// go for the rest, the fall starts earlier and every later crossing moves: the cut with the best odds of all of them.
+	constexpr double PHASE_MS = 2.5;
+	constexpr double PHASE_LATEST = 8.0;       // ms into the search
+	constexpr int PHASE_CUTS = 5;
+	constexpr int PHASE_TRIES = 96;            // per cut
+	constexpr int PHASE_HITS = 4;
+	constexpr double PHASE_GOOD = 0.95;         // a catch with better odds stays
+	constexpr double PHASE_GAIN = 0.05;
+
+	struct PhaseProbe
+	{
+		Search* pSearch = nullptr;
+		EdgePolicy::Input Piece;
+		double Part = 1.0, Reach = 0.0, Along = 0.0, Until = 0.0;
+		int Tries = 0, Hits = 0;
+		double Score = 1e9;
+		HeadPlan Plan;
+	};
+
+	// in the air move of the first piece
+	void PhaseHandler(AirProbe::Call& call, void* pContext)
+	{
+		PhaseProbe& p = *static_cast<PhaseProbe*>(pContext);
+		EdgePolicy::Input& in = p.Piece;
+		if (std::fabs(call.FrameTime() - p.Part * TICK_F) > 1e-6f || std::fabs(call.Forward()) > std::fabs(call.Side()) * 1e-4f || call.Side() == 0.f)
+			return;
+
+		const float* o = call.Origin();
+		const float* v = call.Velocity();
+		for (int i = 0; i < PHASE_TRIES && p.Hits < PHASE_HITS; ++i)
+		{
+			if ((i & 7) == 0 && (ElapsedMs(*p.pSearch) >= p.Until || (HeadSearchDeadline < 1e29 && AirModel::Clock() >= HeadSearchDeadline)))
+				break;
+			EdgePolicy::Move move;
+			if (!EdgePolicy::PieceApproach(in, p.Part, p.Reach, i, move))
+				continue;
+			const HeadPlan plan = RailPlan(*p.pSearch, move);
+			AirProbe::Result r;
+			call.Run(plan.Yaw, plan.Left, r);
+			++p.Tries;
+
+			const double gap = in.NormalX * r.Origin[0] + in.NormalY * r.Origin[1] - in.Face;
+			if (std::fabs(r.Origin[2] - o[2]) > 0.03f || !(r.Velocity[2] > v[2] - p.pSearch->Gravity * p.Part * TICK_F + 0.5f) || gap < 0.0003 || gap >= EdgePolicy::WINDOW ||
+				!head_policy::progress(p.Along, in.AlongX * r.Velocity[0] + in.AlongY * r.Velocity[1]))
+				continue;
+			// where the rest of the tick takes it
+			const double end = gap + (in.NormalX * r.Velocity[0] + in.NormalY * r.Velocity[1]) * (1.0 - p.Part) * TICK_F;
+			if (end < head_policy::GAP_FLOOR || end >= EdgePolicy::WINDOW)
+				continue;
+			++p.Hits;
+			const double score = std::fabs(end - 0.022) + (end > head_policy::HOLD_CEIL ? 0.01 : 0.0);
+			if (score < p.Score)
+			{
+				p.Score = score;
+				p.Plan = plan;
+				p.Plan.Drop = true;
+			}
+		}
+		if (p.Hits)
+			call.Choose(p.Plan.Yaw, p.Plan.Left);
+	}
+
+	// `odds`: of the catch there is, then of the one found
+	bool PhaseSearch(Search& search, const RailSearch& rail, const EdgePolicy::Rail& entry, double& odds, HeadPlan& plan, float& cut, TrialResult& result)
+	{
+		const EdgePolicy::Input& in = rail.Input;
+		if (!AirProbe::Ready() || rise_acquisition_active())
+			return false;
+		const double g = search.Gravity;
+		const double until = (std::min)((std::min)(ElapsedMs(search) + PHASE_MS, PHASE_LATEST), HeadSearchLimit);
+
+		struct Choice
+		{
+			int At;
+			double Reach, Odds;
+		};
+		std::vector<Choice> choices;
+		for (int at = 63; at > 7; --at)
+		{
+			double rest;
+			const double fall = head_policy::cut_fall(in.Velocity.z, g, at, in.Remainder, &rest);
+			if (!(fall > entry.Inside * 1.02))
+				break;
+			const double vz = -g * at / 8192.0;
+			const double after = entry.Inside - head_policy::cut_fall(vz, g, 64 - at, rest, &rest);
+			const double chance = head_policy::chain_odds(after, vz - g * (64 - at) / 4096.0, g, rest) * (entry.Inside > fall * 0.95 ? 0.8 : 1.0);
+			if (chance > odds + PHASE_GAIN)
+				choices.push_back({ at, fall / entry.Inside, chance });
+		}
+		std::stable_sort(choices.begin(), choices.end(), [](const Choice& a, const Choice& b) { return a.Odds > b.Odds; });
+
+		for (size_t i = 0; i < choices.size() && i < PHASE_CUTS && ElapsedMs(search) < until; ++i)
+		{
+			const Choice& choice = choices[i];
+			PhaseProbe probe;
+			probe.pSearch = &search;
+			probe.Piece = in;
+			probe.Piece.Rails.clear();
+			probe.Part = choice.At / 64.0;
+			probe.Piece.Accel = in.Accel * probe.Part;
+			probe.Reach = choice.Reach;
+			probe.Along = in.AlongX * in.Velocity.x + in.AlongY * in.Velocity.y;
+			probe.Until = until;
+
+			HeadPlan seed = rail.Base;
+			seed.Drop = true;
+			const float at = static_cast<float>(choice.At) / 64.f;
+			AirProbe::Arm(PhaseHandler, &probe);
+			RunTrial(search, seed, at);
+			if (!AirProbe::Disarm() || !probe.Hits)
+				continue;
+
+			// the plan as it goes out
+			const TrialResult check = RunTrial(search, probe.Plan, at);
+			const double gap = in.NormalX * check.Origin.x + in.NormalY * check.Origin.y - in.Face;
+			if (!check.Ok || check.Landed || check.JumpTick != rail.JumpTick || check.Velocity.z < -4.f * search.HalfFall || gap < head_policy::GAP_FLOOR || gap >= EdgePolicy::WINDOW ||
+				!head_policy::progress(probe.Along, in.AlongX * check.Velocity.x + in.AlongY * check.Velocity.y))
+				continue;
+			const double real = head_policy::chain_odds(entry.Inside + (check.Origin.z - in.Origin.z), check.Velocity.z, g, check.Remainder);
+			if (!(real > odds + PHASE_GAIN))
+				continue;
+
+			odds = real;
+			plan = probe.Plan;
+			cut = at;
+			result = check;
+			return true;
+		}
+		return false;
+	}
+
 	// why a command of a run was not the rail's
 	bool NoRail(const char* why)
 	{
@@ -2117,7 +2289,39 @@ namespace
 		in.Trace = TraceRail;
 		in.NextAt = EvaluateRailNext;
 		in.KeepSpeed = 0.6;
-        in.PreserveProgress=true;in.AllowEndBrake=Variables::Misc::HeadSurfReverseBrake;
+		// surf glue on a lip ride (csgo tb steer: the into-wall part of the push stays exact, the rest of it goes along the wall)
+		const bool glue = SurfGlueVars::Held() && !rise_acquisition_active();
+		// a brake needs the whole push right (live 12-15: 7 of 7 ducked stops lost; lab 1 -> 79 % stay). Plain rides push nearly across
+		// the travel, where the cap decides, and are tuned without it
+		rail.Crop = glue && search.Maxs.z < 63.f;
+		if (rail.Crop)
+		{
+			in.Accel *= AIR_DUCK;
+			in.AccelFull *= AIR_DUCK;
+		}
+		in.Brake = Surf.Active && glue;
+        in.PreserveProgress=true;in.AllowEndBrake=Variables::Misc::HeadSurfReverseBrake||in.Brake;
+		if (!in.Brake)
+		{
+			Surf.GlueHas = false;
+			Surf.GlueCommands = 0;
+		}
+		else
+		{
+			const float speed = Length2D(search.Velocity);
+			const double place = static_cast<double>(nx) * search.Origin.y - static_cast<double>(ny) * search.Origin.x;
+			if (!Surf.GlueCommands++)
+				Surf.GlueFrom = speed;
+			if (!Surf.GlueHas && speed < 35.f)
+			{
+				Surf.GlueHas = true;
+				Surf.GluePlace = place;
+				MESSAGE_INFO("[headsurf] surf glue: stopped, %.0f -> %.1f u/s in %d cmds at z %.3f", Surf.GlueFrom, speed, Surf.GlueCommands, search.Origin.z);
+			}
+			in.Offset = Surf.GlueHas ? (place - Surf.GluePlace) * way : 0.0;
+			if (Every(GlueLog, 1000))
+				MESSAGE_INFO("[headsurf] surf glue: cmd %d, %.1f u/s, %.2f u off the stop, %d cmds since the last catch, z %.3f", Surf.GlueCommands, speed, in.Offset, Surf.SinceCatch, search.Origin.z);
+		}
 		in.HoldCeil = head_policy::HOLD_CEIL;
 		in.Head = true;
 
@@ -2196,7 +2400,8 @@ namespace
 			MESSAGE_INFO("[headsurf] approach for the next command's catch: %s, gap %.5f -> %.5f, inside %.4f, vz %.1f, %d next tries",
 				rail.Output.Next == 2 ? "aimed at another gap" : "no gap found, kept", out.Gap, rail.Output.NextGap,
 				in.Rails.empty() ? 0.0 : in.Rails[0].Inside, search.Velocity.z, rail.Output.NextTries);
-		if (NextPredict.Have && NextPredict.Command == search.Command->CommandNumber)
+		// a whole trial for a log line
+		if (NextPredict.Have && NextPredict.Command == search.Command->CommandNumber && Every(NextCheckLog, 1000))
 		{
 			NextPredict.Have = false;
 			const EdgePolicy::Outcome& p = NextPredict.Start;
@@ -2386,6 +2591,22 @@ namespace
 				enteredBand ? "taken" : "none", deep ? "deep catch" : lost ? "progress lost" : doomed ? "dead lookahead" : "pass without a catch", pRail->Inside, search.Velocity.z, in.Gap,
 				entered.At, entered.Inside, entered.Band, entered.Gap, entered.Add, entering.Cuts, entering.Pushes, entering.Holds, entering.Checks, entering.Ms,
 				entering.Refused ? ", last refusal: " : "", entering.Refused ? entering.Refused : "");
+		bool phased = false, phaseTried = false;
+		const bool kept = caught && !lost && out.What == EdgePolicy::Kind::Catch;
+		if (!enteredBand && level && !out.EndpointBraking && (kept || lost || (out.Missed && !caught && out.InsideAfter < 0.004)))
+		{
+			const double flat = kept ? head_policy::chain_odds(out.InsideAfter, result.Velocity.z, search.Gravity, result.Remainder) : 0.0;
+			double odds = flat;
+			if (flat < PHASE_GOOD && InBudget(search))
+			{
+				const double began = ElapsedMs(search);
+				phased = PhaseSearch(search, rail, *pRail, odds, plan, cut, result);
+				phaseTried = true;
+				if (Every(PhaseCutLog, 100))
+					MESSAGE_INFO("[headsurf] phase cut %s: %.4f over the lip, vz %.1f, odds %.2f -> %.2f, cut %.0f/64, %.4f over the lip after, vz %.1f, %.2f ms", phased ? "taken" : "none",
+						pRail->Inside, search.Velocity.z, flat, odds, cut * 64.f, pRail->Inside + (result.Origin.z - search.Origin.z), result.Velocity.z, ElapsedMs(search) - began);
+			}
+		}
 		if (enteredBand)
 		{
 			plan = entered.Plan;
@@ -2394,8 +2615,10 @@ namespace
 			Surf.Rescued += !deep;
 			caught = moved = true;
 		}
+		else if (phased)
+			caught = moved = true;
         else if(lost){
-            const bool rescued=pRail&&(InBudget(search)||entering.Cuts)&&RescueRail(search,rail,*pRail,1,plan,cut,result);
+            const bool rescued=pRail&&(InBudget(search)||entering.Cuts||phaseTried)&&RescueRail(search,rail,*pRail,1,plan,cut,result);
             if(!rescued){
                 static constexpr const char* KINDS[]={"none","creep","catch","hold"};
                 const double before=in.AlongX*in.Velocity.x+in.AlongY*in.Velocity.y,after=in.AlongX*result.Velocity.x+in.AlongY*result.Velocity.y;
@@ -2933,12 +3156,24 @@ namespace MovementInternal
 {
 	bool HeadSurfActive = false;
 
+	// the surf glue bind rides head lips by itself (Interium Air Stuck: "whatever Leg Surf and Head Surf are set to"). Live 12-15: hs key
+	// let go with glue down dropped the hull; lab: 78 -> 0 % there, glue alone 38 -> 79 % with this rider
+	static bool HeadSurfKeyHeld()
+	{
+		return Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive();
+	}
+
+	static bool HeadSurfWanted()
+	{
+		return HeadSurfKeyHeld() || SurfGlueVars::Held();
+	}
+
 	void HeadSurfSearch(CUserCmd* pCommand, const PreState& pre)
 	{
 		// later CreateMove pass of the same cmd: Prediction::Run already moved the pawn part way into this tick, so a new
 		// search would plan from the wrong start. Keep the first pass's plan
-		if (pCommand && static_cast<int64_t>(pCommand->CommandNumber) == RootCommand && Variables::Misc::HeadSurf &&
-			Variables::Misc::HeadSurfKey.IsActive() && !EdgeBugActive && !EdgeSkipActive && !PixelSurfActive && !RiseBugActive && !TextureBugActive)
+		if (pCommand && static_cast<int64_t>(pCommand->CommandNumber) == RootCommand && HeadSurfWanted() &&
+			!EdgeBugActive && !EdgeSkipActive && !PixelSurfActive && !RiseBugActive && !TextureBugActive)
 		{
 			HeadSurfActive = State.Active && State.Command == pCommand->CommandNumber;
 			return;
@@ -2950,14 +3185,14 @@ namespace MovementInternal
 		HeadSurfActive = false;
 		State.Active = false;
 
-		if (pCommand && Variables::Misc::HeadSurf)
+		if (pCommand && (Variables::Misc::HeadSurf || SurfGlueVars::Enabled))
 			ScanLips(pCommand);
 
 		// the search's time begins after the look around (it ended runs with "no time")
 		Search search;
 		QueryPerformanceCounter(&search.Started);
 
-		if (!pCommand || !Variables::Misc::HeadSurf || !Variables::Misc::HeadSurfKey.IsActive())
+		if (!pCommand || !HeadSurfWanted())
 		{
 			Announced = false;
 			Abort("Head Surf off");
@@ -3289,7 +3524,13 @@ namespace MovementInternal
 			return;
 
 		if (!SearchRail(search) && !SurfLip(search) && !search.ReleaseForTravel)
-			SurfPlane(search);
+		{
+			// slopes / ceilings / wall seams are the hs key's: glue alone would surf them and never brake
+			if (HeadSurfKeyHeld())
+				SurfPlane(search);
+			else
+				EndRun("no lip, surf glue alone");
+		}
 
 		HeadSurfActive = State.Active;
 	}
@@ -3363,13 +3604,15 @@ namespace MovementInternal
 
 	void HeadSurf(CUserCmd* pCommand, const PreState& pre)
 	{
+		struct NoteRide { uint32_t Command; ~NoteRide() { if (HeadSurfActive && Surf.Active) SurfGlueVars::HeadRideCommand = Command; } } noteRide{ pCommand ? pCommand->CommandNumber : 0 };
 		using edgesurf_search::Controller;
 		namespace tb = movement::texturebug;
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
 		CCSPlayerController* pController = Globals::LocalPlayerController;
 		const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
 		const uintptr_t services = pPawn ? Read<uintptr_t>(pawn, Field("C_BasePlayerPawn", "m_pMovementServices"), 0) : 0;
-		const bool advanced = Variables::Misc::HeadSurfAdvanced && Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive() && pCommand &&
+		// not under surf glue: the seam solver does not brake
+		const bool advanced = Variables::Misc::HeadSurfAdvanced && Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive() && !SurfGlueVars::Held() && pCommand &&
 			pCommand->CSGOUserCmd.BaseUserCmd && pController && services && pPawn->IsEntityAlive() && !EdgeBugActive && !EdgeSkipActive && !PixelSurfActive && !RiseBugActive && !TextureBugActive;
 		if (!advanced)
 		{
@@ -3499,7 +3742,7 @@ namespace MovementInternal
 			return true;
 		}
 
-		if (!HeadSurfActive || !State.Active || State.Command != pCommand->CommandNumber || !Variables::Misc::HeadSurf)
+		if (!HeadSurfActive || !State.Active || State.Command != pCommand->CommandNumber)
 			return false;
 
 		// A later pass carries the mouse and keys moved since the first: the view, walk and jump go out as the trial ran them (the
@@ -3541,7 +3784,7 @@ namespace MovementInternal
 			return;
 
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
-		const bool owned = HeadSurfActive && Variables::Misc::HeadSurf && pPawn && pPawn->IsEntityAlive();
+		const bool owned = HeadSurfActive && pPawn && pPawn->IsEntityAlive();
 		if (owned && pBase->WeaponSelect)
 		{
 			if (pBase->WeaponSelect != waiting)

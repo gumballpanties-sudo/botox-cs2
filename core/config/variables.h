@@ -943,6 +943,7 @@ namespace n_variables
 		ADD_VARIABLE( float, m_world_fov, 0.f );
 		ADD_VARIABLE( bool, m_weapon_sway, false );
 		ADD_VARIABLE( float, m_weapon_sway_scale, 1.6f );
+		ADD_VARIABLE( bool, m_old_weapon_models, false );
 		ADD_VARIABLE( bool, m_weapon_sheen, false );
 		ADD_VARIABLE( c_color, m_weapon_sheen_color, c_color( 200, 20, 15, 255 ) );
 		ADD_VARIABLE( float, m_weapon_sheen_delay, 5.f );

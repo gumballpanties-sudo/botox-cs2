@@ -98,11 +98,13 @@ namespace
 		uintptr_t Pawn = 0;
 		uintptr_t Services = 0;
 		uint32_t Command = 0;
+		uint32_t Number = 0;
 		uint64_t Mask = 0;
 		alignas(16) uint8_t Filter[0x80] = {};
 	};
 
 	TraceContext Context;
+	TrickCore::TraceMemo Memo;                 // of Context: cleared when that is rebuilt
 }
 
 namespace TrickCore
@@ -114,8 +116,8 @@ namespace TrickCore
 
 	uint32_t Field(const char* className, const char* fieldName)
 	{
-		static std::unordered_map<std::string, uint32_t> cache;
-		std::string key = std::string(className) + "::" + fieldName;
+		static std::unordered_map<uint64_t, uint32_t> cache;
+		const uint64_t key = reinterpret_cast<uintptr_t>(className) * 0x9E3779B97F4A7C15ull ^ reinterpret_cast<uintptr_t>(fieldName);
 		auto it = cache.find(key);
 		if (it == cache.end())
 			it = cache.emplace(key, SchemaManager::FindOffsetIn(className, fieldName)).first;
@@ -195,6 +197,11 @@ namespace TrickCore
 		}
 	}
 
+	void NewCommand()
+	{
+		Context.Valid = false;
+	}
+
 	bool TraceHull(const char* caller, const Vector3D& start, const Vector3D& end, const Vector3D& mins, const Vector3D& maxs, CGameTrace& trace)
 	{
 		if (!AirStuckCore::TakeTrace())
@@ -221,12 +228,14 @@ namespace TrickCore
 
 		// rebuilt for every command
 		const uint32_t command = Pre.TickBase;
-		if (!Context.Valid || Context.Pawn != pawn || Context.Services != services || Context.Command != command)
+		if (!Context.Valid || Context.Pawn != pawn || Context.Services != services || Context.Command != command || Context.Number != Record.Command)
 		{
+			Memo.Clear();
 			Context = TraceContext{};
 			Context.Pawn = pawn;
 			Context.Services = services;
 			Context.Command = command;
+			Context.Number = Record.Command;
 
 			// the pawn's m_Collision.m_collisionAttribute.m_nInteractsWith (pawn + 0xd50)
 			const uint32_t collision = Field("C_BaseModelEntity", "m_Collision");
@@ -241,10 +250,15 @@ namespace TrickCore
 			Context.Valid = true;
 		}
 
-		Vector3D bounds[2] = { mins, maxs };
-		trace = CGameTrace{};
-
-		api.Trace(reinterpret_cast<void*>(services + api.ContextOffset), &trace, &start, &end, bounds, Context.Filter);
+		bool known = false;
+		CGameTrace& result = Memo.At(start, end, mins, maxs, known);
+		if (!known)
+		{
+			Vector3D bounds[2] = { mins, maxs };
+			result = CGameTrace{};
+			api.Trace(reinterpret_cast<void*>(services + api.ContextOffset), &result, &start, &end, bounds, Context.Filter);
+		}
+		trace = result;
 		return true;
 	}
 

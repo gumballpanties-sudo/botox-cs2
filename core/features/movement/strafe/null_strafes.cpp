@@ -1,4 +1,5 @@
 #include "strafe_common.h"
+#include "null_side.h"
 
 namespace
 {
@@ -7,7 +8,7 @@ namespace
 
 namespace MovementInternal
 {
-	// in the air: a side key against the way the mouse turns goes out, A + D with a still mouse both
+	// in the air: a side key that turns flight against the mouse goes out (backward too), A + D with a still mouse both
 	void NullStrafes(CUserCmd* pCommand, const PreState& pre)
 	{
 		const float turn = MouseTurn(pCommand->CommandNumber, pre.ViewAngles.y);
@@ -17,9 +18,10 @@ namespace MovementInternal
 		// what snap tap left
 		const uint64_t keys = pCommand->ButtonState.Value & pre.Buttons & MOVE_KEYS;
 		uint64_t keep = keys;
-		if (turn > 0.01f)
+		const float side = StrafeCommon::MouseSide(turn, pre.ViewAngles.y, pre.Velocity.x, pre.Velocity.y);
+		if (side > 0.f)
 			keep &= ~IN_MOVERIGHT;
-		else if (turn < -0.01f)
+		else if (side < 0.f)
 			keep &= ~IN_MOVELEFT;
 		else if ((keys & IN_MOVELEFT) && (keys & IN_MOVERIGHT))
 			keep &= ~(IN_MOVELEFT | IN_MOVERIGHT);

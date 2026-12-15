@@ -1,6 +1,7 @@
 #include "skins_econ.h"
 
 #include "../../../valve/functions/entity_system.h"
+#include "../materials/materials.h"
 
 #include <algorithm>
 #include <atomic>
@@ -274,6 +275,38 @@ namespace
 	}
 
 	std::uint8_t* hud_arms_of( std::uint8_t* pawn ) { return by_handle( field< std::uint32_t >( pawn, o.hud_arms ) ); }
+
+	// ---- old weapon models ----
+	// every gun vmdl: mesh group 0 body_hd, 1 body_legacy ( csgo mesh + its own stock vmat ). zeus ( 31 ) has body_hd only
+	constexpr std::uint64_t k_mesh_hd     = 1;
+	constexpr std::uint64_t k_mesh_legacy = 2;
+	std::unordered_set< std::uint32_t > g_old_models{ }; // handles we flipped
+
+	// C_EconItemView vtable[ 3 ]: paint kit id from attributes / inventory data, 0 = stock ( client 0x18118ede0 )
+	int paint_kit_of( std::uint8_t* weapon )
+	{
+		auto* item    = item_of( weapon );
+		const int kit = ( *reinterpret_cast< int( __fastcall*** )( void* ) >( item ) )[ 3 ]( item );
+		return kit > 0 ? kit : field< std::int32_t >( weapon, o.fb_paint );
+	}
+
+	bool is_stock_gun( std::uint8_t* weapon )
+	{
+		const std::uint16_t def = field< std::uint16_t >( item_of( weapon ), o.def_index );
+		return def != 31 && std::find( std::begin( k_weapon_ids ), std::end( k_weapon_ids ), def ) != std::end( k_weapon_ids ) && paint_kit_of( weapon ) <= 0;
+	}
+
+	// weapon uses legacy model ( client 0x180825670 ) -> weapon_is_legacy_model of the first person anim graph
+	using uses_legacy_fn = bool( __fastcall* )( void* );
+	uses_legacy_fn o_uses_legacy = nullptr;
+
+	bool __fastcall hk_uses_legacy( void* weapon )
+	{
+		bool legacy = o_uses_legacy( weapon );
+		if ( !legacy && !g_ctx.m_unloading && GET_VARIABLE( g_variables.m_old_weapon_models, bool ) )
+			seh( [ & ] { legacy = is_stock_gun( static_cast< std::uint8_t* >( weapon ) ); } );
+		return legacy;
+	}
 
 	std::uint32_t murmur2_lower( const char* text, std::uint32_t seed )
 	{
@@ -847,7 +880,7 @@ namespace
 		b.m_subclass          = field< std::uint32_t >( weapon, o.subclass );
 
 		const auto state = model_state_of( weapon );
-		b.m_mesh_mask    = state ? field< std::uint64_t >( state, o.mesh_mask ) : 1;
+		b.m_mesh_mask    = state && !g_old_models.contains( handle_of( weapon ) ) ? field< std::uint64_t >( state, o.mesh_mask ) : k_mesh_hd;
 		const char* name = model_name_of( weapon );
 		strncpy_s( b.m_model, name ? name : "", _TRUNCATE );
 	}
@@ -908,6 +941,62 @@ namespace
 		const auto node = field< std::uint8_t* >( entity, o.scene_node );
 		if ( valid_ptr( node ) )
 			s_mesh_mask( node, mask );
+	}
+
+	// every net update: server resends its own mask ( pvs entry / full packet ), skins come and go
+	void run_old_models( bool on )
+	{
+		const auto mask_of = []( std::uint8_t* entity ) {
+			const auto state = model_state_of( entity );
+			return state ? field< std::uint64_t >( state, o.mesh_mask ) : 0;
+		};
+		// first person model: owner = the world weapon
+		const auto is_hud  = []( const char* name ) { return name && std::strcmp( name, "C_CS2HudModelWeapon" ) == 0; };
+		const auto gun_of  = []( std::uint8_t* entity, bool hud ) { return hud ? by_handle( field< std::uint32_t >( entity, o.owner_entity ) ) : entity; };
+		const auto name_of = []( std::uint8_t* entity ) { return n_materials::class_name( reinterpret_cast< C_BaseEntity* >( entity ) ); };
+
+		if ( !EntitySystem::pEntitySystem )
+			return;
+
+		for ( auto it = g_old_models.begin( ); it != g_old_models.end( ); ) {
+			auto* entity = by_handle( *it );
+			bool keep    = false;
+			if ( entity )
+				seh( [ & ] {
+					auto* gun = gun_of( entity, is_hud( name_of( entity ) ) );
+					keep      = !safe_to_modify( entity ) || ( on && gun && is_stock_gun( gun ) );
+					if ( !keep && mask_of( entity ) == k_mesh_legacy && !( gun && n_skins_econ::paint_kit_legacy( paint_kit_of( gun ) ) ) )
+						set_mesh_mask( entity, k_mesh_hd );
+				} );
+			it = keep ? std::next( it ) : g_old_models.erase( it );
+		}
+
+		static bool was_on = false;
+		if ( on != was_on )
+			MESSAGE_INFO( "[f_skins] old weapon models %s", on ? "on" : "off" );
+		const bool log = on && !was_on;
+		was_on         = on;
+		if ( !on )
+			return;
+
+		const int highest = EntitySystem::GetHighestEntityIndex( );
+		for ( int index = 65; index <= highest; index++ ) {
+			auto* entity     = reinterpret_cast< std::uint8_t* >( EntitySystem::GetEntityByIndex( index ) );
+			const char* name = entity ? name_of( entity ) : nullptr;
+			const bool hud   = is_hud( name );
+			if ( !name || ( !hud && std::strncmp( name, "C_Weapon", 8 ) != 0 && std::strcmp( name, "C_AK47" ) != 0 && std::strcmp( name, "C_DEagle" ) != 0 ) )
+				continue;
+
+			seh( [ & ] {
+				auto* gun = gun_of( entity, hud );
+				if ( !gun || mask_of( entity ) != k_mesh_hd || !safe_to_modify( entity ) || !is_stock_gun( gun ) )
+					return;
+				g_old_models.insert( handle_of( entity ) );
+				set_mesh_mask( entity, k_mesh_legacy );
+			} );
+		}
+		if ( log )
+			MESSAGE_INFO( "[f_skins] old weapon models: %d guns flipped", static_cast< int >( g_old_models.size( ) ) );
 	}
 
 	// RegenerateWeaponSkin only releases the owner's composites; the build refuses while any exist, stock weapons start with none
@@ -1476,6 +1565,7 @@ namespace
 		if ( g_ctx.m_unloading ) {
 			if ( !g_restore_done ) {
 				restore_all( pawn );
+				run_old_models( false );
 				g_restore_done = true;
 			}
 			return;
@@ -1552,6 +1642,7 @@ namespace
 		g_skel_model = nullptr;
 		g_skel_anim  = nullptr;
 		g_items.clear( );
+		g_old_models.clear( );
 		g_glove = { };
 		g_agent = { };
 		g_precached.clear( );
@@ -1602,6 +1693,9 @@ void f_skins::setup( )
 		return;
 	}
 	g_paint_ok = n_skins_paint::setup( );
+	HooksManager::CreateHook( "WeaponUsesLegacyModel", "client.dll",
+	                          "48 83 EC 28 48 8B 05 ? ? ? ? 8B 50 58 83 FA 01 74 ? 85 D2 74 ? 48 81 C1 ? ? ? ? 74 ? E8 ? ? ? ? 48 85 C0 74 ? 80 B8 AE 00 00 00 00",
+	                          false, &o_uses_legacy, reinterpret_cast< void* >( hk_uses_legacy ) );
 }
 
 void f_skins::shutdown( )
@@ -1621,6 +1715,9 @@ void f_skins::on_frame_stage( int stage )
 		return;
 
 	run_frame( );
+	// not in run_frame: also dead / spectating / demo
+	if ( !g_ctx.m_unloading )
+		run_old_models( GET_VARIABLE( g_variables.m_old_weapon_models, bool ) );
 }
 
 void f_skins::on_override_view( CViewSetup* ) { }

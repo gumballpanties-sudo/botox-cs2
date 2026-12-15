@@ -463,6 +463,8 @@ void n_menu::impl_t::tab_visuals( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
+			ImGui::Checkbox( "old weapon models", &GET_VARIABLE( g_variables.m_old_weapon_models, bool ) );
+
 			ImGui::Checkbox( "bob changer", &GET_VARIABLE( g_variables.m_viewmodel_bob, bool ) );
 			if ( GET_VARIABLE( g_variables.m_viewmodel_bob, bool ) ) {
 				ImGui::OptionPopup(
