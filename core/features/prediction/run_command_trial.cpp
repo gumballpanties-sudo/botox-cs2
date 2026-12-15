@@ -1355,6 +1355,7 @@ namespace RunCommandTrial
 	// the gap is replayed by the first trial of a cmd only, later ones take TrialStart
 	constexpr int64_t MAX_UNPREDICTED = 64;
 	static int64_t LastGap = 0;
+	static uint32_t SyncedCommand = 0;      // cmd SyncPrediction last found predicted up to (tick base checked)
 
 	bool Unpredicted(CCSPlayerController* pController, C_CSPlayerPawn* pPawn, CUserCmd* pCommand, std::vector<CUserCmd*>& out)
 	{
@@ -1373,7 +1374,20 @@ namespace RunCommandTrial
 		if (command <= 0 || last >= command)
 			return false;
 
-		const int64_t count = last == 0 ? 0 : command - last - 1;
+		int64_t count = last == 0 ? 0 : command - last - 1;
+		// two cmds in one frame (hitch): pawn already ran the cmd before, only the processed number lags. Replay ran it twice,
+		// plans were made from a tick too late (12-15: flat line ride lost, 1.725 u off)
+		if (count > 0 && SyncedCommand == pCommand->CommandNumber)
+		{
+			static ULONGLONG lastLog = 0;
+			const ULONGLONG now = GetTickCount64();
+			if (now - lastLog > 1000)
+			{
+				lastLog = now;
+				MESSAGE_INFO("[prediction] cmd %lld: last processed %lld, but tick base has all before it: no replay", static_cast<long long>(command), static_cast<long long>(last));
+			}
+			count = 0;
+		}
 		LastGap = count;
 		if (count > MAX_UNPREDICTED)
 			return false;
@@ -1411,7 +1425,10 @@ namespace RunCommandTrial
 			const Sync sync = SyncPrediction(pController, pCommand);
 			++nSync[static_cast<int>(sync)];
 			if (sync == Sync::Ok)
+			{
+				SyncedCommand = pCommand->CommandNumber;
 				Prediction::SyncJumpError(pCommand);
+			}
 		}
 		const auto report = [&]()
 			{

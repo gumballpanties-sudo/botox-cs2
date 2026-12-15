@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <xmmintrin.h>
 
 namespace MovementInternal
 {
@@ -738,6 +739,7 @@ namespace LegSurf
 			float Line = FLT_MAX;                // its leg line (none seen: FLT_MAX)
 			bool Head = false;
 			bool Thin = false;                   // the last cmd was held by a Thin plan
+			bool Flat = false;                   // a Flat one (Thin set too)
 			int Cut = 0;                         // its cut
 			float ThinLine = FLT_MAX;            // the line's height
 			int Kept = 0;
@@ -1114,19 +1116,607 @@ namespace LegSurf
 			};
 		}
 
+		// Line flush in wall, no level face behind (two stacked brushes, user 12-15 "surf it entirely", de_nuke clip y -1537 z -224). Game builds
+		// mesh wings (gameinfo BuildMeshWings): floor answer there = wall, unless box's own axis wins a rounding tie. Tie hangs only on feet
+		// height + fall in 1/64 u, mostly line + 1/64 with fall 1/64. So: tick cut in 3..5 presses, each falls 1/64 -> stands. Each leaves box
+		// 1/32 u/s out; past 7/256 a 1/64 coast brings it back, so no end. LAB.md "Flat lines"
+		namespace Flat
+		{
+			constexpr double MS = 3.0;
+			constexpr float FREE = 7.f / 256.f + 2e-5f, EDGE = 0.0308f, SPARE = 3e-4f, CARRY = 0.49f, GOOD = -0.1f;
+			constexpr int ABOVE = 1, DEEP = 7, FALLS = 14, PIECES = 12, FILLS = 3000, NODES = 300, LOOK = 2, TRIES = 24, ENDS = 512, KICK = 2, PLACES = 4096;
+
+			struct State
+			{
+				int Off = 0;                       // feet under start, 1/64 u
+				float Vz = 0.f, Rest = 0.f;        // Rest = rise carried over, 1/64 u
+				float In = 0.f, Along = 0.f, Gap = 0.f;
+			};
+
+			struct Piece
+			{
+				int N = 0;
+				bool Press = false;
+				float Lean = 0.f;                  // degrees off straight in, + = forward, 180 = off the wall
+			};
+
+			struct End
+			{
+				float Cost = 0.f;
+				State S;
+				Piece Way[PIECES];
+				int Count = 0;
+			};
+
+			// std::nearbyint = CRT call without /arch:AVX, was most of the search time
+			inline int Near(float v) { return _mm_cvtss_si32(_mm_set_ss(v)); }
+
+			// how deep a tick end sits in states that ride for ever: last press length (from vz) + carry, borders from lab kernel.cpp
+			float Depth(const State& s)
+			{
+				const float n = (1.f / 32.f - s.Vz) / 0.09765625f, carry = -s.Rest;
+				const float low = -0.05f - 0.0386f * (n - 10.f), high = 0.39f - 0.0265f * (n - 10.f), top = 0.47f - 0.0135f * (n - 27.f);
+				return (std::max)(low - carry, (std::min)(carry - high, top - carry));
+			}
+
+			struct Search
+			{
+				Thin::Table T;
+				float Full = 0.f, Wish = 30.f;
+				bool Soft = false;
+				int Softs = 1, Tries = TRIES, Takes = 0;    // Softs: soft presses never (0), second (1), only (2)
+				int Nodes = 0, Fills = 0, Top = 0, Count = 0, Best = 0;
+				double Until = 0.0;
+				Piece Way[PIECES], Head[PIECES];
+				std::vector<End> Ends;
+				int8_t Stand[ABOVE + DEEP + 1][FALLS + 1], Far[ABOVE + DEEP + 1];
+				std::vector<uint64_t> Dead, Seen;  // states with no way on / filled already, last one per place; heap: searches nest
+
+				Search(const World& w, const Body& b, const Keep::Frame& f, double until, int top = 0) : T(w, b, f, until), Top(top), Until(until)
+				{
+					Full = f.Accel;
+					Wish = (std::min)(30.f, (b.P.Ducked ? DUCK_WISH : 1.f) * w.Rules.MaxSpeed);
+					std::memset(Stand, -1, sizeof(Stand));
+					std::memset(Far, -1, sizeof(Far));
+					Dead.assign(PLACES, 0);
+					Seen.assign(PLACES, 0);
+					Ends.reserve(ENDS);
+					Best = Lowest();
+				}
+				// floor for a press past the plane, fall d/64 from off/64 under start
+				bool Floor(int off, int d) { return T.Sweep(T.Gap + 0.012f, 0.25f, -d / 64.f, -off) == 2; }
+				bool Stands(int off, int d)
+				{
+					const int row = off - Top + ABOVE;
+					if (row < 0 || row > ABOVE + DEEP || d < 1 || d > FALLS)
+						return false;
+					int8_t& got = Stand[row][d];
+					if (got < 0)
+						got = Floor(off, d) ? 1 : 0;
+					return got > 0;
+				}
+				int Deepest(int off)
+				{
+					const int row = off - Top + ABOVE;
+					if (row < 0 || row > ABOVE + DEEP)
+						return 0;
+					if (Far[row] < 0)
+						for (Far[row] = FALLS; Far[row] > 0 && !Stands(off, Far[row]); --Far[row]) {}
+					return Far[row];
+				}
+				int Longest(const State& s, int left, bool press)
+				{
+					const float fall = (std::max)(Best - s.Off, press ? Deepest(s.Off) : 0) + CARRY + s.Rest, g = T.G / 128.f;
+					return (std::min)(left, static_cast<int>(64.f * (s.Vz + std::sqrt((std::max)(0.f, s.Vz * s.Vz + 4.f * g * fall))) / (2.f * g)) + 1);
+				}
+				// lowest height with a short fall that stands, -1000 = none
+				int Lowest()
+				{
+					for (int off = Top + DEEP; off >= Top - ABOVE; --off)
+						for (int d = 1; d <= 2; ++d)
+							if (Stands(off, d))
+								return off;
+					return -1000;
+				}
+				// n/64 tick: press in (1), off (-1), none (0), soft (2 = leaned forward till air speed cap eats accel's late half, box can coast after)
+				bool Step(State& s, int n, int press, bool& held, float* lean = nullptr)
+				{
+					const float part = n / 64.f, half = 0.5f * T.G * part / 64.f, down = (half - s.Vz) * part - s.Rest;
+					const int d = Near(down);
+					held = false;
+					float in = s.In, late = 0.f;
+					if (press == 2)
+					{
+						const float add = 0.49f * Full * part, at = (Wish - add) / hypotf(s.Along, s.In);
+						if (!(at < 0.9f))
+							return false;
+						const float turn = std::asin(at) - std::atan2(s.In, s.Along);
+						if (lean)
+							*lean = turn * 57.29578f;
+						in += add * std::cos(turn);
+						s.Along += add * std::sin(turn);
+					}
+					else if (const float add = Wish - press * s.In; press && add > 0.f)
+					{
+						const float first = 0.5f * Full * part;
+						in += press * (std::min)(first, add);
+						late = first > add ? 0.f : press * (std::min)(first, add - first);
+					}
+					const float move = in * part / 64.f;
+					if (move > s.Gap + SPARE)
+					{
+						if (d < 1 || std::fabs(d - down) > CARRY || !Stands(s.Off, d))
+							return false;
+						held = true;
+						s.Vz = 1.f / 32.f - half;
+						s.Rest = d - down + n / 1024.f;
+						s.In = late - 1.f / 32.f;
+						s.Gap += Grid(part / 2048.f);
+						// carry rounds feet up off the line
+						return s.Gap < EDGE && s.Rest + n / 1024.f < CARRY;
+					}
+					if (s.Off + d > Best || std::fabs(d - down) > CARRY)
+						return false;
+					// in the skin a step in = wall, unless fall is steep enough
+					const float steep = d / 64.f * s.Gap / (T.Tall + 9.f);
+					s.Gap -= Grid(move);
+					if (s.Gap > EDGE || (move > (std::max)(0.4f * T.Step, steep) && s.Gap < FREE))
+						return false;
+					s.Off += d;
+					s.Vz -= 2.f * half;
+					s.Rest = d - down;
+					s.In = in + late;
+					return true;
+				}
+				// small speed into wall stops every coast in the skin: press off it first
+				static bool Kick(const State& s) { return s.In > 0.f && s.In < 1.f; }
+				// origin is float: far out on the map creep = nothing or a whole step
+				float Grid(float way) const { return Near(way / T.Step) * T.Step; }
+				static uint64_t Key(const State& s, int left, int ticks, bool coasted)
+				{
+					const auto q = [](float v, float step) { return static_cast<uint64_t>(Near(v / step) & 0x3ff); };
+					return static_cast<uint64_t>(left) | static_cast<uint64_t>(ticks) << 7 | static_cast<uint64_t>((s.Off + 8) & 0x1f) << 10 | q(s.Vz, 0.02f) << 15 | q(s.Rest, 0.005f) << 25 |
+						q(s.In, 0.05f) << 35 | q(s.Gap, 5e-5f) << 45 | static_cast<uint64_t>(coasted) << 55;
+				}
+				bool Go(const State& s, int left, int ticks, int depth, bool coasted)
+				{
+					if (left == 0)
+						return s.Vz > -9.f && (ticks == 0 || Go(s, 64, ticks - 1, 0, false));
+					if (depth >= PIECES || ++Nodes > NODES)
+						return false;
+					const uint64_t key = Key(s, left, ticks + 1, coasted);
+					uint64_t& dead = Dead[(key * 0x9e3779b97f4a7c15ull) >> 52];
+					if (dead == key)
+						return false;
+					// long pieces first; near the edge the way in first
+					const bool edge = s.Gap > 0.0288f;
+					for (int back = edge ? 1 : 0; back >= 0; --back)
+						for (const int press : { 1, 0, -1 })
+						{
+							if ((coasted && !press) || (press < 0 && !Kick(s)))
+								continue;
+							// short of the plane a press moves only past 7/256
+							const int first = press > 0 && s.Gap <= FREE ? Shortest(s) : 1;
+							for (int n = press < 0 ? (std::min)(left, KICK) : Longest(s, left, press > 0); n >= first; --n)
+							{
+								State e = s;
+								bool held = false;
+								if (!Step(e, n, press, held) || (edge && e.Gap < s.Gap - 4e-4f) != (back != 0))
+									continue;
+								if (Go(e, left - n, ticks, depth + 1, press == 0))
+									return true;
+							}
+						}
+					// out of nodes: not known to be dead
+					if (Nodes <= NODES)
+						dead = key;
+					return false;
+				}
+				// true = deep end with `look` more ticks is in Way, others go to Ends
+				bool Fill(const State& s, int left, int depth, bool coasted, int look)
+				{
+					if (left == 0)
+					{
+						if (!(s.Vz > -9.f))
+							return false;
+						End e;
+						e.Cost = -(std::min)(Depth(s), 0.18f) + (s.Gap > 0.0285f ? (s.Gap - 0.0285f) * 150.f : 0.f) + 0.004f * depth;
+						e.S = s;
+						std::copy(Way, Way + depth, e.Way);
+						e.Count = depth;
+						// Depth is known for a straight press on the line only
+						if (s.Off != Best || !Way[depth - 1].Press || Way[depth - 1].Lean != 0.f)
+							e.Cost += 0.1f;
+						if (e.Cost < GOOD && Take(e, look))
+							return true;
+						if (Ends.size() < ENDS)
+							Ends.push_back(e);
+						return false;
+					}
+					if (depth >= PIECES || ++Fills > FILLS)
+						return false;
+					const uint64_t key = Key(s, left, 0, coasted);
+					uint64_t& seen = Seen[(key * 0x9e3779b97f4a7c15ull) >> 52];
+					if (seen == key)
+						return false;
+					seen = key;
+					for (const int press : { 1, 2, 0, -1 })
+					{
+						if ((press == 2 && !Soft) || (press == 0 && coasted) || (press < 0 && !Kick(s)))
+							continue;
+						const int last = press < 0 ? (std::min)(left, KICK) : Longest(s, left, press > 0);
+						for (int n = press > 0 ? Shortest(s) : 1; n <= last; ++n)
+						{
+							State e = s;
+							bool held = false;
+							float lean = press < 0 ? 180.f : 0.f;
+							if (!Step(e, n, press, held, &lean) || (press > 0 && !held))
+								continue;
+							Way[depth] = { n, press != 0, lean };
+							if (Fill(e, left - n, depth + 1, press == 0, look))
+								return true;
+						}
+					}
+					return false;
+				}
+				// shortest straight press past the plane
+				int Shortest(const State& s) const
+				{
+					const float a = Full / 128.f;
+					return (std::max)(1, static_cast<int>((std::sqrt((std::max)(0.f, s.In * s.In + 4.f * a * 4096.f * s.Gap)) - s.In) / (2.f * a)));
+				}
+				bool Take(const End& e, int look)
+				{
+					if (++Takes > Tries)
+						return false;
+					Nodes = 0;
+					if (look > 0 && !Go(e.S, 64, look - 1, 0, false))
+						return false;
+					std::copy(e.Way, e.Way + e.Count, Way);
+					Count = e.Count;
+					Looked = look;
+					return true;
+				}
+				// rest of this tick (depth pieces already in Way): deepest end with `look` more ticks
+				bool Find(const State& s, int left, int depth, int look, int least = 0)
+				{
+					for (const bool soft : { false, true })
+					{
+						if (soft ? Softs < 1 : Softs > 1)
+							continue;
+						Soft = soft;
+						Takes = 0;
+						Ends.clear();
+						Fills = 0;
+						std::fill(Seen.begin(), Seen.end(), 0);
+						std::copy(Way, Way + depth, Head);
+						if (Best != -1000 && Fill(s, left, depth, depth > 0 && !Way[depth - 1].Press, look))
+							return true;
+						std::sort(Ends.begin(), Ends.end(), [](const End& a, const End& b) { return a.Cost < b.Cost; });
+						if (Pick(look, soft ? least : (std::max)(1, least)))
+							return true;
+						std::copy(Head, Head + depth, Way);
+					}
+					return false;
+				}
+				bool Pick(int look, int least = 0)
+				{
+					for (; look >= least; --look)
+						for (int i = 0; i < static_cast<int>(Ends.size()) && i < TRIES && AirModel::Clock() < Until; ++i)
+						{
+							if (!Take(Ends[i], look))
+								continue;
+							Ends.erase(Ends.begin() + i);
+							return true;
+						}
+					return false;
+				}
+				int Looked = 0;
+				Plan Make(float viewYaw) const
+				{
+					Plan p;
+					p.Duck = T.F.Duck;
+					p.Type = 2;
+					p.Count = Count;
+					int at = 0;
+					for (int i = 0; i < Count; ++i)
+					{
+						at += Way[i].N;
+						p.Cut[i] = static_cast<uint8_t>(at);
+						p.Yaw[i] = StepYaw::Reachable(viewYaw, Norm180(T.F.Into + T.F.Sign * Way[i].Lean));
+						p.Fwd[i] = Way[i].Press ? 1 : 0;
+					}
+					p.N = p.Cut[0];
+					p.Yaw0 = p.Yaw[0];
+					p.Yaw1 = p.Yaw[Count > 1 ? 1 : 0];
+					p.Fwd0 = p.Fwd[0] != 0;
+					p.Fwd1 = p.Fwd[Count > 1 ? 1 : 0] != 0;
+					return p;
+				}
+			};
+
+			State StateOf(const Keep::Frame& f, const Body& b)
+			{
+				State s;
+				s.Vz = b.P.Velocity.z;
+				s.Rest = b.P.Remainder * 64.f;
+				s.In = f.In(b);
+				s.Along = f.Along(b);
+				s.Gap = f.Gap(b);
+				return s;
+			}
+
+			// next tick from a held body, checked with real casts
+			bool Onward(const World& w, const Body& body, const Keep::Frame& f, float viewYaw, double until, Plan& out, TickRec& end, int& looked, int& casts)
+			{
+				const State s = StateOf(f, body);
+				if (f.Duck != body.P.Ducked || !(s.Gap > Thin::GAP_MIN) || s.Gap >= EDGE || !(s.Vz > -9.5f) || s.Vz > RISE_VZ)
+					return false;
+				Search g(w, body, f, until);
+				bool found = g.Find(s, 64, 0, LOOK), fine = false;
+				for (int i = 0; i < 6 && found && !fine; ++i)
+				{
+					out = g.Make(viewYaw);
+					looked = g.Looked;
+					Body at;
+					end = SimPlan(w, body, out, &at);
+					fine = end.Ok && !end.Ended && end.Vz > -9.5f && f.Gap(at) < EDGE + 5e-4f && at.P.Origin.z > body.P.Origin.z - (g.Best + 0.5f) / 64.f;
+					found = fine || g.Pick(looked);
+				}
+				casts += g.T.Casts;
+				return fine;
+			}
+		}
+
 		const char* const THIN_CATCH_WHY = "thin line catch";
 		float thinCatchLine = FLT_MAX; // the line of the last one
+		bool thinCatchFlat = false;    // it was FlatCatch's
+
+		// crossing tick of a fall: fast fall that stands at line + 1/64, or a sweep that meets the line, then pieces that ride on
+		bool FlatCatch(const World& w, const Body& body, const Keep::Frame& f, float viewYaw, Result& r)
+		{
+			using namespace Flat;
+			const State s0 = StateOf(f, body);
+			const float fall = -s0.Vz;
+			if (f.Duck != body.P.Ducked || !(s0.Gap > Thin::GAP_MIN) || s0.Gap >= EDGE || !(fall > 9.5f))
+				return false;
+			const Stopwatch clock;
+			const double until = AirModel::Clock() + 1.5 * MS;
+			Thin::Table t(w, body, f, until);
+			// line = level edge in wall plane this tick falls past, from map triangles (a sweep finds it only by rounding luck)
+			const float reach = (fall + 0.5f * t.G / 64.f) / 64.f, plane = -f.D - 16.f * (std::fabs(f.Nx) + std::fabs(f.Ny));
+			const Vector3D& o = body.P.Origin;
+			std::vector<std::array<Vector3D, 3>> tris;
+			bool nonMesh = false;
+			if (!QueryTris(w, Vector3D(o.x - 17.f, o.y - 17.f, o.z - reach - 0.1f), Vector3D(o.x + 17.f, o.y + 17.f, o.z + 0.1f), tris, nonMesh))
+				return false;
+			int line = -1000;
+			for (const auto& tri : tris)
+				for (int i = 0; i < 3; ++i)
+				{
+					const Vector3D &p = tri[i], &q = tri[(i + 1) % 3];
+					if (std::fabs(p.z - q.z) > 1e-3f || std::fabs(f.Nx * p.x + f.Ny * p.y - plane) > 0.01f || std::fabs(f.Nx * q.x + f.Ny * q.y - plane) > 0.01f)
+						continue;
+					const int at = static_cast<int>(std::lround((o.z - p.z) * 64.f));
+					if (at >= 0 && at <= static_cast<int>(reach * 64.f) + 2 && (line == -1000 || at < line))
+						line = at;
+				}
+			if (line == -1000)
+				return false;
+			Search g(w, body, f, until, line - 2);
+			if (g.Best == -1000)
+				return false;
+			int sims = 0, casts = 0;
+			const char* how = "";
+			const auto take = [&](const Plan& p, const char* name)
+				{
+					++sims;
+					Body at;
+					const TickRec q = SimPlan(w, body, p, &at);
+					if (!q.Ok || q.Ended || !(q.Vz > -9.5f) || q.Vz > RISE_VZ || f.Gap(at) >= EDGE || !(f.Along(at) > 0.6f * f.Along(body)))
+						return false;
+					Plan next;
+					TickRec end;
+					int looked = 0;
+					if (!Onward(w, at, f, viewYaw, until, next, end, looked, casts) || looked < 1)
+						return false;
+					r.P = p;
+					r.Duck = p.Duck;
+					r.Pred = q;
+					r.Why = THIN_CATCH_WHY;
+					how = name;
+					return true;
+				};
+			bool done = false;
+			int tried = 0, asks = 0;
+			struct Pair { float Cost; int Used, N; };
+			std::vector<Pair> pairs;
+			AirModel::Rules rules = w.Rules;
+			if (body.P.Ducked)
+				rules.MaxSpeed = DUCK_WISH * rules.MaxSpeed;
+			const auto run = [&](Body& at, const Piece& p)
+				{
+					const float yaw = StepYaw::Reachable(viewYaw, Norm180(f.Into + f.Sign * p.Lean)) * 0.017453292f;
+					AirModel::Tick(rules, at.P, p.Press ? std::cos(yaw) : 1.f, p.Press ? std::sin(yaw) : 0.f, p.Press ? 1.f : 0.f, p.N * TICK / 64.f);
+				};
+			const auto go = [&](const State& e, int used, int depth, const char* name)
+				{
+					++tried;
+					return g.Find(e, 64 - used, depth, 3, 2) && take(g.Make(viewYaw), name);
+				};
+			// cheap round first, soft presses only when it found nothing
+			for (int round = 0; round < 2 && !done; ++round)
+			{
+				g.Softs = 2 * round;
+				g.Tries = 8;
+				// fast fall from line + 1/64
+				for (int n1 = 0; n1 <= 56 && !done && AirModel::Clock() < until; ++n1)
+				{
+					State s = s0;
+					bool held = false;
+					if (n1 > 0 && !g.Step(s, n1, 0, held))
+						continue;
+					if (s.Off > g.Best)
+						break;
+					if (!g.Stands(s.Off, 1))
+						continue;
+					for (int n = g.Shortest(s); n <= 64 - n1 && !done && AirModel::Clock() < until; ++n)
+					{
+						const float part = n / 64.f, half = 0.5f * t.G * part / 64.f, down = (half - s.Vz) * part - s.Rest, first = 0.5f * g.Full * part, push = (std::min)(first, g.Wish - s.In);
+						const int d = Near(down);
+						if (std::fabs(d - down) > CARRY || !((s.In + push) * part / 64.f > s.Gap + SPARE) || !g.Floor(s.Off, d))
+							continue;
+						State e = s;
+						e.Vz = 1.f / 32.f - half;
+						e.Rest = d - down + n / 1024.f;
+						e.In = (std::max)(0.f, (std::min)(first, g.Wish - s.In - push)) - 1.f / 32.f;
+						e.Gap += part / 2048.f;
+						g.Way[0] = { n1, false, 0.f };
+						const int depth = n1 > 0 ? 1 : 0;
+						g.Way[depth] = { n, true, 0.f };
+						done = go(e, n1 + n, depth + 1, "stands");
+					}
+				}
+				// sweep that meets the line: start + length of its piece say alone if a ride goes on, so pairs that do by arithmetic first (short
+				// ones first), then kicks off the wall before it till cast says floor. Floor needs whole float steps of move inside
+				// fall * gap / (hull + 9) .. fall * gap / hull
+				pairs.clear();
+				const float g2 = t.G / 128.f, need = line - 2.f + s0.Rest, meet = 64.f * (s0.Vz + std::sqrt(s0.Vz * s0.Vz + 4.f * g2 * need)) / (2.f * g2);
+				for (int used = 0; used < static_cast<int>(meet); ++used)
+					for (int n = static_cast<int>((meet - used) / 0.9f) + 1; n <= 64 - used; ++n)
+					{
+						const int left = 64 - used - n;
+						// 16..44 left rides on rarely (lab)
+						pairs.push_back({ n + (left > 16 && left < 44 ? 12.f : 0.f), used, n });
+					}
+				std::sort(pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) { return a.Cost < b.Cost; });
+				for (const Pair& p : pairs)
+				{
+					if (done || AirModel::Clock() > until)
+						break;
+					State s = s0;
+					bool held = false;
+					if (p.Used > 0 && !g.Step(s, p.Used, 0, held))
+						continue;
+					const float part = p.N / 64.f, half = 0.5f * t.G * part / 64.f, down = (half - s.Vz) * part - s.Rest;
+					const int d = Near(down);
+					const float fraction = static_cast<float>(line - 2 - s.Off) / d;
+					if (s.Off >= line - 2 || std::fabs(d - down) > CARRY || fraction > 0.9f)
+						continue;
+					State e = s;
+					e.Off = line - 2;
+					e.Vz = 1.f / 32.f - half;
+					e.Rest = d - down + p.N / 1024.f;
+					e.In = -1.f / 32.f;
+					bool asked = false, rides = false;
+					// -1 = press in: sweep works only inside 7/256
+					for (int kick = s0.Gap < HOLD_GAP - 1e-4f ? 0 : -1; kick <= 6 && !done && !(asked && !rides); ++kick)
+						for (int drift = 0; drift <= (kick ? 40 : 0) && !done && AirModel::Clock() < until; drift += 4)
+						{
+							const int length = std::abs(kick), before = p.Used - length - drift;
+							if (before < 0)
+								break;
+							State k = s0;
+							int depth = 0;
+							if (before > 0)
+							{
+								if (!g.Step(k, before, 0, held))
+									continue;
+								g.Way[depth++] = { before, false, 0.f };
+							}
+							if (kick != 0)
+							{
+								if (!g.Step(k, length, kick > 0 ? -1 : 1, held) || held)
+									continue;
+								g.Way[depth++] = { length, true, kick > 0 ? 180.f : 0.f };
+							}
+							if (drift > 0)
+							{
+								if (!g.Step(k, drift, 0, held))
+									continue;
+								g.Way[depth++] = { drift, false, 0.f };
+							}
+							if (k.Gap >= HOLD_GAP || k.Off != s.Off)
+								continue;
+							const float most = d / 64.f * k.Gap / t.Tall, least = d / 64.f * k.Gap / (t.Tall + 8.5f);
+							const int steps = static_cast<int>(most / t.Step);
+							// rest of piece must touch wall, else push off floor sets box 2/64 too high
+							if (steps < 1 || steps * t.Step < least || steps * (1.f - fraction) < 0.5f)
+								continue;
+							if (!asked)
+							{
+								asked = true;
+								Piece keep[PIECES];
+								std::copy(g.Way, g.Way + depth, keep);
+								e.Gap = k.Gap;
+								g.Way[depth] = { p.N, true, 0.f };
+								rides = g.Find(e, 64 - p.Used - p.N, depth + 1, 2, 2);
+								std::copy(keep, keep + depth, g.Way);
+								++asks;
+								if (!rides)
+									break;
+							}
+							t.O.x = o.x + f.Nx * (k.Gap - s0.Gap);
+							t.O.y = o.y + f.Ny * (k.Gap - s0.Gap);
+							if (t.Sweep(steps * t.Step, part, -d / 64.f, -k.Off) != 2)
+								continue;
+							Body at = body;
+							for (int i = 0; i < depth; ++i)
+								run(at, g.Way[i]);
+							float in = f.In(at), along = f.Along(at);
+							g.Way[depth] = { p.N, true, f.Lean(steps * t.Step * 64.f / part, 1.f, part, in, along) };
+							run(at, g.Way[depth]);
+							if (at.P.OnGround || !(at.P.Velocity.z > -9.5f) || at.P.Velocity.z > RISE_VZ)
+								continue;
+							State real = StateOf(f, at);
+							real.Off = static_cast<int>(std::lround((body.P.Origin.z - at.P.Origin.z) * 64.f));
+							done = go(real, p.Used + p.N, depth + 1, "met");
+						}
+				}
+			}
+			static ULONGLONG log = 0;
+			if (TrickCore::Every(log, 250))
+				MESSAGE_INFO("[leg surf] flat line %s%s: %d pieces, feet %.4f -> line %.4f, stands at + %d/64, vz %.2f -> %.2f, gap %.5f, %.1f u/s, %d asked %d tried %d sims %d casts %.2f ms", done ? "caught, rides on, " : "in this tick, no way to ride it",
+					how, done ? r.P.Count : 0, body.P.Origin.z, body.P.Origin.z - line / 64.f, line - g.Best, body.P.Velocity.z, done ? r.Pred.Vz : 0.f, s0.Gap, hypotf(body.P.Velocity.x, body.P.Velocity.y), asks, tried, sims,
+					casts + t.Casts + g.T.Casts, clock.Ms());
+			return done;
+		}
 
 		// the commit tick of a fall inside the skin that crosses such a line: pressed so the sweep meets the floor (into the wall = the fall *
 		// gap / (hull height - x)). Asked from the cast first, about 10 a tick. The engine's own families find every other one (lab 12-15)
 		bool ThinCatch(const World& w, const Body& body, float viewYaw, bool inDuck, Result& r)
 		{
 			const float fall = -body.P.Velocity.z;
+			thinCatchFlat = false;
+			if (r.Type == Kind::Surf && !r.Head && r.LineValid && r.Pred.Vz > -9.5f && fall > 9.5f && (body.P.Ducked || inDuck) == body.P.Ducked && r.Duck == body.P.Ducked)
+			{
+				// engine's own catch stays when anything holds the tick after
+				const Keep::Frame f(w, body, body.P.Ducked, r.Nx, r.Ny, r.Gap - (r.Nx * body.P.Origin.x + r.Ny * body.P.Origin.y), FLT_MAX);
+				Body at;
+				int sims = 0;
+				Plan own = r.P;
+				own.Duck = r.Duck;
+				const TickRec q = SimPlan(w, body, own, &at);
+				if (!q.Ok || q.Ended || Keep::Chain(w, f, at, 1, sims, AirModel::Clock() + 1.0) > 0)
+					return false;
+				Thin::Table next(w, at, f, AirModel::Clock() + 1.0);
+				Thin::At s;
+				if (f.Gap(at) < HOLD_GAP && next.FindLine())
+				{
+					s.H = next.H;
+					s.Vz = at.P.Velocity.z;
+					s.Rest = at.P.Remainder * 64.f;
+					if (next.Ways(s, 0, 0, [](int, float, float, const Thin::At&) { return true; }))
+						return false;
+				}
+				thinCatchLine = FLT_MAX;
+				return thinCatchFlat = FlatCatch(w, body, f, viewYaw, r);
+			}
 			if (r.Type != Kind::Surf || r.Head || !r.LineValid || r.Pred.Vz > -9.5f || !(fall > 9.5f) || (body.P.Ducked || inDuck) != body.P.Ducked)
 				return false;
 			const Keep::Frame f(w, body, body.P.Ducked, r.Nx, r.Ny, r.Gap - (r.Nx * body.P.Origin.x + r.Ny * body.P.Origin.y), FLT_MAX);
 			const float gap = f.Gap(body);
-			if (!(gap > Thin::GAP_MIN) || gap >= HOLD_GAP)
+			if (!(gap > Thin::GAP_MIN) || gap >= Flat::EDGE)
 				return false;
 			const Stopwatch clock;
 			Thin::Table t(w, body, f, AirModel::Clock() + Thin::MS);
@@ -1176,6 +1766,11 @@ namespace LegSurf
 				}
 				if (ahead || AirModel::Clock() > t.Until)
 					break;
+			}
+			if (!ahead && FlatCatch(w, body, f, viewYaw, r))
+			{
+				thinCatchLine = line;
+				return thinCatchFlat = true;
 			}
 			if (best.Type == Kind::None)
 				return false;
@@ -1467,13 +2062,78 @@ namespace LegSurf
 			return false;
 		}
 
+		bool FlatKeep(CUserCmd* pCommand, CBaseUserCmdPB* pBase, const World& w, const Body& body, bool inDuck, Result& r)
+		{
+			const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : body.ViewYaw;
+			const Keep::Frame f(w, body, body.P.Ducked || inDuck);
+			static uint32_t failed = 0;
+			if (failed == pCommand->CommandNumber)
+				return false;
+			failed = pCommand->CommandNumber;
+			const Stopwatch clock;
+			Plan p;
+			TickRec end;
+			int looked = 0, casts = 0;
+			if (!Flat::Onward(w, body, f, viewYaw, AirModel::Clock() + Flat::MS, p, end, looked, casts))
+			{
+				static ULONGLONG missLog = 0;
+				if (surfHold.Flat && TrickCore::Every(missLog, 250))
+					MESSAGE_INFO("[leg surf] flat line lost: no pieces hold (gap %.5f, into %.3f, z %.4f, vz %.3f, rest %.5f, at %.4f %.4f, %.1f u/s, %d ahead %d casts %.2f ms, %d kept this ride)", f.Gap(body), f.In(body),
+						body.P.Origin.z, body.P.Velocity.z, body.P.Remainder, body.P.Origin.x, body.P.Origin.y, hypotf(body.P.Velocity.x, body.P.Velocity.y), looked, casts, clock.Ms(), surfHold.Kept);
+				return false;
+			}
+			const double modelMs = clock.Ms();
+			TrickCore::CommandSave save;
+			if (!save.Save(pCommand, viewYaw))
+				return false;
+			const CommandRecord record = Record;
+			After a;
+			const bool keeps = WritePlan(pCommand, p, viewYaw, body.FwdNow, body.LeftNow) && Trial(pCommand, a) && !a.Ground && a.Walk && a.Velocity.z > -9.5f && a.Velocity.z <= RISE_VZ &&
+				std::fabs(a.Origin.z - end.Origin.z) < 0.02f && hypotf(a.Velocity.x, a.Velocity.y) >= 1.f;
+			save.Restore(pCommand);
+			Record = record;
+			static ULONGLONG log = 0, dropLog = 0;
+			if (!keeps)
+			{
+				if (TrickCore::Every(dropLog, 250))
+					MESSAGE_INFO("[leg surf] flat line: the game drops the model's %d pieces (z %.4f -> %.4f, model %.4f, vz %.3f, model %.3f, gap %.5f, at %.4f %.4f)", p.Count, body.P.Origin.z, a.Origin.z, end.Origin.z,
+						a.Velocity.z, end.Vz, f.Gap(body), body.P.Origin.x, body.P.Origin.y);
+				return false;
+			}
+			if (TrickCore::Every(log, 500))
+				MESSAGE_INFO("[leg surf] flat line: %d pieces, gap %.5f -> %.5f, z %.4f -> %.4f, vz %.3f, %.1f u/s, %d ahead %d casts %.2f ms, all %.2f ms, %d kept this ride", p.Count, f.Gap(body),
+					f.D + f.Nx * a.Origin.x + f.Ny * a.Origin.y, body.P.Origin.z, a.Origin.z, a.Velocity.z, hypotf(a.Velocity.x, a.Velocity.y), looked, casts, modelMs, clock.Ms(), surfHold.Kept);
+			const int work = r.Work;
+			r = Result{};
+			r.Type = Kind::Surf;
+			r.P = p;
+			r.Pred.Ok = true;
+			r.Pred.Origin = a.Origin;
+			r.Pred.Vx = a.Velocity.x;
+			r.Pred.Vy = a.Velocity.y;
+			r.Pred.Vz = a.Velocity.z;
+			r.Duck = p.Duck;
+			r.LineValid = true;
+			r.Nx = surfHold.Nx;
+			r.Ny = surfHold.Ny;
+			r.Gap = f.Gap(body);
+			r.Work = work + casts;
+			r.Why = THIN_WHY;
+			++surfHold.Kept;
+			surfHold.Thin = surfHold.Flat = true;
+			surfHold.ThinLine = FLT_MAX;
+			return true;
+		}
+
 		bool ThinKeep(CUserCmd* pCommand, CBaseUserCmdPB* pBase, const World& w, const Body& body, bool inDuck, Result& r)
 		{
+			if (surfHold.Flat && FlatKeep(pCommand, pBase, w, body, inDuck, r))
+				return true;
 			const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : body.ViewYaw;
 			const Keep::Frame f(w, body, body.P.Ducked || inDuck);
 			const float gap = f.Gap(body);
 			if (f.Duck != body.P.Ducked || !(gap > Thin::GAP_MIN) || gap >= HOLD_GAP || !(body.P.Velocity.z < 0.f))
-				return false;
+				return !surfHold.Flat && FlatKeep(pCommand, pBase, w, body, inDuck, r);
 			static uint32_t failed = 0;
 			if (failed == pCommand->CommandNumber)
 				return false;
@@ -1561,10 +2221,13 @@ namespace LegSurf
 				r.Why = THIN_WHY;
 				++surfHold.Kept;
 				surfHold.Thin = true;
+				surfHold.Flat = false;
 				surfHold.Cut = best[i].Cut;
 				surfHold.ThinLine = body.P.Origin.z - t.H / 64.f;
 				return true;
 			}
+			if (!surfHold.Flat && FlatKeep(pCommand, pBase, w, body, inDuck, r))
+				return true;
 			if (TrickCore::Every(missLog, 500))
 				MESSAGE_INFO("[leg surf] thin line: nothing holds, %d model holds the game dropped (gap %.5f, z %.4f, line + %d/64, vz %.3f, at %.4f %.4f, %.1f u/s, %d casts %d nodes %d sims %.2f ms)", count, gap,
 					body.P.Origin.z, t.H, body.P.Velocity.z, body.P.Origin.x, body.P.Origin.y, hypotf(body.P.Velocity.x, body.P.Velocity.y), t.Casts, t.Nodes, sims, clock.Ms());
@@ -1655,7 +2318,7 @@ namespace LegSurf
 				r.Work = work + sims;
 				r.Why = KEEPER_WHY;
 				++surfHold.Kept;
-				surfHold.Thin = false;
+				surfHold.Thin = surfHold.Flat = false;
 				if (TrickCore::Every(surfHold.Log, 500))
 					MESSAGE_INFO("[leg surf] surf keeper: held after \"%s\", life %d score %.1f (%d ticks in the model), try %d of %d, %d presses hold, %d sims %.2f ms, all %.2f ms, gap %.5f -> %.5f, z %.4f -> %.4f, vz %.3f, %.1f u/s, %d kept this ride, lip %.3f", after,
 						best[i].Life, best[i].Score, best[i].Ticks, i + 1, count, held, sims, modelMs, clock.Ms(), gap, f.D + f.Nx * a.Origin.x + f.Ny * a.Origin.y, body.P.Origin.z, a.Origin.z, a.Velocity.z,
@@ -2475,12 +3138,13 @@ namespace MovementInternal
 		{
 			if (r.Why == THIN_CATCH_WHY)
 			{
-				surfHold.Thin = thinCatchLine < 1e6f;
+				surfHold.Thin = thinCatchLine < 1e6f || thinCatchFlat;
+				surfHold.Flat = thinCatchFlat;
 				surfHold.ThinLine = thinCatchLine;
 				surfHold.Cut = 0;
 			}
 			else if (r.Why != THIN_WHY)
-				surfHold.Thin = false;
+				surfHold.Thin = surfHold.Flat = false;
 			if (!keepable)
 			{
 				surfHold.Kept = 0;
