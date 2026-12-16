@@ -149,6 +149,7 @@ enum e_keybind_indicators {
 	key_hs,
 	key_bounce,
 	key_cs,
+	key_rb,
 	key_max
 };
 
@@ -187,6 +188,7 @@ enum e_keybind_labels {
 	label_hs,
 	label_bounce,
 	label_cs,
+	label_rb,
 	label_max
 };
 
@@ -200,7 +202,7 @@ inline constexpr const char* k_keybind_labels[ label_max ][ 2 ] = {
 	{ "auto bounce", "ab" },   { "tung surf", "tung" },       { "edge skip", "es" },      { "half sideways", "hsw" },
 	{ "zeus bug", "zb" },      { "air freeze", "az" },        { "edge surf", "esurf" },   { "pj assist", "pjast" },
 	{ "edge catch", "ec" },    { "air align", "ag" },         { "backstab", "bs" },      { "headsurf", "hs" },
-	{ "bounce", "bc" },        { "corner stuck", "cs" },
+	{ "bounce", "bc" },        { "corner stuck", "cs" },    { "risebug", "rb" },
 };
 
 enum e_indicator_style {

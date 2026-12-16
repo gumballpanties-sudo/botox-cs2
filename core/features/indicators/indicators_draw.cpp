@@ -1851,6 +1851,8 @@ static void keybind_indicators( const snapshot_t& snap )
 		add_hit( label_tb, lit( label_tb ), key( g_variables.m_mv_texture_bug_key ) );
 	if ( GET_VARIABLE( g_variables.m_mv_head_surf, bool ) && toggled( key_hs ) )
 		add_hit( label_hs, lit( label_hs ), key( g_variables.m_mv_head_surf_key ) );
+	if ( GET_VARIABLE( g_variables.m_mv_rise_bug, bool ) && toggled( key_rb ) )
+		add_hit( label_rb, lit( label_rb ), key( g_variables.m_mv_rise_bug_key ) );
 	if ( GET_VARIABLE( g_variables.m_mv_bounce, bool ) && toggled( key_bounce ) )
 		add_hit( label_bounce, lit( label_bounce ), key( g_variables.m_mv_bounce_key ) );
 	if ( GET_VARIABLE( g_variables.m_mv_auto_bounce, bool ) && toggled( key_ab ) )

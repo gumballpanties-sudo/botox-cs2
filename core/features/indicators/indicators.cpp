@@ -28,6 +28,8 @@ namespace MovementInternal
 	extern int EdgeSkipFired;
 	extern bool CornerStuckHolding;
 	extern int CornerStuckFired;
+	bool RiseBugRising( );
+	extern int RiseBugFired;
 	extern bool LegSurfActive, LegSurfLastHead;
 	extern std::uint32_t LegSurfHitCommand, ClassicHeldCommand;
 	extern int LegSurfHitType;
@@ -373,7 +375,7 @@ namespace
 		bool m_ps_now = false, m_tb_now = false, m_as_now = false, m_ladder_now = false;
 		float m_eb_at = -1.f, m_bounce_at = -1.f;
 		int m_fired_eb = 0, m_fired_ps = 0, m_fired_jb = 0, m_fired_tb = 0, m_fired_as = 0, m_fired_fr = 0, m_fired_bounce = 0;
-		bool m_eb_plan = false, m_ps_plan = false, m_jb_plan = false, m_hs_plan = false, m_es_plan = false;
+		bool m_eb_plan = false, m_ps_plan = false, m_jb_plan = false, m_hs_plan = false, m_es_plan = false, m_rb_plan = false;
 		int m_surf_tick = -1000, m_eb_plan_tick = -1000; /* last cmd hs / ps / tb, eb owned the move */
 		int m_ls_ps_tick = -1000, m_ls_tb_tick = -1000; /* last cmd the leg surf engine owned for the ps / tb bind */
 		std::uint32_t m_ls_hit_seen = 0;
@@ -866,6 +868,7 @@ void f_indicators::on_paint( )
 	snap.m_success[ label_tung ]  = d.m_ps_now;
 	snap.m_success[ label_jb ]    = d.m_jb_plan;
 	snap.m_success[ label_hs ]    = d.m_hs_plan;
+	snap.m_success[ label_rb ]    = d.m_rb_plan;
 	snap.m_eb_at                  = d.m_eb_at;
 	snap.m_success[ label_tb ]    = d.m_tb_now;
 	snap.m_success[ label_esurf ] = d.m_tb_now;
@@ -886,6 +889,7 @@ void f_indicators::on_paint( )
 	snap.m_fired[ label_fr ]   = d.m_fired_fr;
 	snap.m_fired[ label_bounce ] = d.m_fired_bounce;
 	snap.m_fired[ label_cs ]     = MovementInternal::CornerStuckFired;
+	snap.m_fired[ label_rb ]     = MovementInternal::RiseBugFired;
 
 	snap.m_units      = d.m_units;
 	snap.m_units_vert = d.m_units_vert;
@@ -942,6 +946,7 @@ void f_indicators::on_create_move( CUserCmd* cmd )
 	s_det.m_ps_plan  = MovementInternal::PixelSurfActive;
 	s_det.m_jb_plan  = MovementInternal::JumpBugActive;
 	s_det.m_hs_plan  = MovementInternal::HeadSurfActive;
+	s_det.m_rb_plan  = MovementInternal::RiseBugRising( );
 	if ( s_det.m_eb_plan )
 		s_det.m_eb_plan_tick = static_cast< int >( cmd->CommandNumber );
 	if ( s_det.m_ps_plan || s_det.m_hs_plan || MovementInternal::TextureBugActive )

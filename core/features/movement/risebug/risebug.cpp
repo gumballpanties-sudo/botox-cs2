@@ -577,7 +577,10 @@ namespace
 			run.Hit = true;
 			MESSAGE_INFO("[risebug] hit: rose %+.2f units in %d ticks at z %.3f, %.0f u/s, vz %.2f", run.LiveSum, run.LiveTicks, origin.z, Length2D(velocity), velocity.z);
 			if (!rise_acquisition_active())
+			{
+				++RiseBugFired;
 				DetectionLine(detect_rb, "risebugged");
+			}
 		}
 	}
 
@@ -1443,6 +1446,13 @@ namespace
 
 namespace MovementInternal
 {
+	int RiseBugFired = 0;
+
+	bool RiseBugRising()
+	{
+		return RiseBugActive && (State.Run.Rising || Climb.Active);
+	}
+
 	void RiseBug(CUserCmd* pCommand, const PreState& pre)
 	{
 		RiseBugActive = false;

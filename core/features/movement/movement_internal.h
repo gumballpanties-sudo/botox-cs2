@@ -261,6 +261,8 @@ namespace MovementInternal
 	void RiseBug(CUserCmd* pCommand, const PreState& pre);
 	bool WriteRiseBug(CUserCmd* pCommand);
 	void DrawRiseBug();
+	bool RiseBugRising(); // a planned rise or an edge climb has the cmd, not the glide / creep before it (indicators)
+	extern int RiseBugFired;
 
 	// ---- defined in head_surf\head_surf.cpp ----
 
