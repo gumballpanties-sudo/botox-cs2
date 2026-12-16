@@ -360,7 +360,12 @@ namespace MovementInternal
 		for (int i = 0; i < Record.StepCount; i++)
 		{
 			const RecordedStep& step = Record.Steps[i];
-			AddStep(pCommand, step.Button, step.Pressed, step.When, step.Forward, step.Left, step.HasButton, step.HasAnalog, false);
+			CSubtickMoveStep* pStep = AddStep(pCommand, step.Button, step.Pressed, step.When, step.Forward, step.Left, step.HasButton, step.HasAnalog, false);
+			if (pStep && step.Pitch != 0.f)
+			{
+				pStep->SetBits(MOVESTEP_BITS_ANALOG_PITCH_DELTA);
+				pStep->AnalogPitchDelta = step.Pitch;
+			}
 		}
 
 		if (Record.StripJump)

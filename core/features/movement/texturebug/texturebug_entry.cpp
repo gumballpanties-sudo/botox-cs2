@@ -382,6 +382,12 @@ namespace MovementInternal
 		{
 			const Vector3D maxs = pre.Maxs;
 			const Vector3D& o = pre.Origin;
+			// one box over all the rays, its upper half swept: nothing in it = no wall (open air ran all 32)
+			const float half = (maxs.z - 2.f) * 0.5f;
+			CGameTrace all{};
+			if (TrickCore::TraceHull("texturebug wall", o, Vector3D(o.x, o.y, o.z + half), Vector3D(pre.Mins.x - TB_WALL_REACH, pre.Mins.y - TB_WALL_REACH, pre.Mins.z + 2.f),
+				Vector3D(maxs.x + TB_WALL_REACH, maxs.y + TB_WALL_REACH, pre.Mins.z + 2.f + half), all) && !(all.Fraction < 1.f) && !TrickCore::StartSolid(all))
+				return false;
 			for (int i = 0; i < 2 * TB_WALL_RAYS; ++i)
 			{
 				const Vector3D mins(pre.Mins.x, pre.Mins.y, pre.Mins.z + (i < TB_WALL_RAYS ? 2.f : 16.f));
@@ -403,15 +409,17 @@ namespace MovementInternal
 		namespace tb = movement::texturebug;
 		TextureBugActive = false;
 
-		// the tb bind = the leg surf engine, lines at the bottom AND top of the hull (Interium Leg Surf + Head Surf; user 12-13),
-		// only with a wall beside the body (user 12-09: no edge lock). Bounce / surf glue = own binds, join this call
-		const bool texture_active = Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive() && WallNear(pre);
+		// the tb bind = the leg surf engine, lines at the bottom AND top of the hull (Interium Leg Surf + Head Surf; user 12-13), a head lip
+		// only for a short hold (TextureBugHeadOff), only with a wall beside the body (user 12-09: no edge lock). Bounce / surf glue = own
+		// binds, join this call
+		const bool texture_active = pCommand && Variables::Misc::TextureBug && Variables::Misc::TextureBugKey.IsActive() && WallNear(pre);
+		const bool texture_head = texture_active && !TextureBugHeadOff(pCommand->CommandNumber, pre);
 		const bool surf_glue_active = SurfGlueVars::Enabled && SurfGlueVars::Key.IsActive();
 		// hs bind without the tb / surf glue bind: the head surf slot makes this cmd's engine call
 		const bool head_bind = Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive();
 		if (pCommand && LegSurfRanCommand != pCommand->CommandNumber && (texture_active || surf_glue_active || !head_bind))
 		{
-			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, texture_active || (surf_glue_active && LegSurfHeadWanted), true, texture_active);
+			TextureBugActive = LegSurfBindRun(pCommand, pre, texture_active, texture_head || (surf_glue_active && LegSurfHeadWanted), true, texture_active);
 			if (TextureBugActive)
 				TextureBugEngineCommand = pCommand->CommandNumber;
 			// a head surf hit without the hs bind = the tb bind's own

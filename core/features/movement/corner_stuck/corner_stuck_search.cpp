@@ -31,6 +31,95 @@ namespace
 		return untilMs > 0.0 && AirModel::Clock() >= untilMs;
 	}
 
+	// inside corners: the walls that stop the hull (flat sweeps all round), every two of them that hold, the place where it touches both
+	void FindInner(const World& w, const Body& b, float reach, std::vector<CornerStuck::Corner>& out)
+	{
+		constexpr int SWEEPS = 16, TESTED = 12, KEPT = 4;
+		constexpr float SKIN = 1.f / 32.f;     // the cast stops the hull this far off a wall
+		struct Wall
+		{
+			float Nx, Ny, D;                   // hull origin . n while it touches
+		};
+		const Vector3D& o = b.P.Origin;
+		const Vector3D& v = b.P.Velocity;
+		// the lock needs the tick's middle vz under this share of the speed into the walls; falling, it only gets worse
+		const float speed = (std::max)(w.Rules.AirWishSpeed, std::hypot(v.x, v.y));
+		const auto canLock = [&](float cosine) { return CornerStuck::InnerHolds(w, b.P.Ducked, cosine) && v.z - w.Rules.Gravity / 128.f >= -speed * std::sqrt(0.5f * cosine * (1.f - cosine)); };
+		if (!canLock(0.5f))
+			return;
+		const Vector3D mins(-w.HullHalf, -w.HullHalf, 0.f), maxs(w.HullHalf, w.HullHalf, b.P.Ducked ? 54.f : w.Rules.Maxs.z);
+		const size_t before = out.size();
+		Wall walls[SWEEPS];
+		int count = 0;
+		const auto sweep = [&](const Vector3D& from, float dx, float dy, Wall& hit)
+			{
+				CGameTrace tr{};
+				if (!TraceHull(w, from, Vector3D(from.x + dx, from.y + dy, from.z), mins, maxs, tr) || !(tr.Fraction < 1.f) || TrickCore::StartSolid(tr) || std::fabs(tr.Normal.z) > VERTICAL_NZ)
+					return false;
+				const float flat = std::hypot(tr.Normal.x, tr.Normal.y);
+				hit.Nx = tr.Normal.x / flat;
+				hit.Ny = tr.Normal.y / flat;
+				hit.D = (from.x + dx * tr.Fraction) * hit.Nx + (from.y + dy * tr.Fraction) * hit.Ny - SKIN;
+				return true;
+			};
+		for (int i = 0; i < SWEEPS; ++i)
+		{
+			const float a = 6.2831853f / SWEEPS * i;
+			Wall hit;
+			if (sweep(o, std::cos(a) * reach, std::sin(a) * reach, hit) &&
+				std::none_of(walls, walls + count, [&](const Wall& k) { return k.Nx * hit.Nx + k.Ny * hit.Ny > 0.999f && std::fabs(k.D - hit.D) < 0.1f; }))
+				walls[count++] = hit;
+		}
+
+		// where the hull touches both walls
+		const auto corner = [&](const Wall& A, const Wall& B)
+			{
+				const float det = A.Nx * B.Ny - A.Ny * B.Nx, len = std::hypot(A.Nx + B.Nx, A.Ny + B.Ny);
+				const auto meet = [&](float a, float e) { return Vector3D((a * B.Ny - e * A.Ny) / det, (A.Nx * e - B.Nx * a) / det, o.z); };
+				const auto support = [&](const Wall& k) { return w.HullHalf * (std::fabs(k.Nx) + std::fabs(k.Ny)); };
+				const Vector3D touch = meet(A.D, B.D), line = meet(A.D - support(A), B.D - support(B));
+				CornerStuck::Corner c;
+				c.Inner = true;
+				c.P = line;
+				c.NAx = A.Nx; c.NAy = A.Ny;
+				c.NBx = B.Nx; c.NBy = B.Ny;
+				c.ZLo = o.z; c.ZHi = o.z + maxs.z;
+				c.Bx = (A.Nx + B.Nx) / len;
+				c.By = (A.Ny + B.Ny) / len;
+				c.Vx = line.x - touch.x;
+				c.Vy = line.y - touch.y;
+				c.Dist = CornerStuck::EdgeDist(o, c);
+				return c;
+			};
+		std::vector<CornerStuck::Corner> found;
+		for (int i = 0; i < count; ++i)
+			for (int j = i + 1; j < count; ++j)
+			{
+				if (!canLock(walls[i].Nx * walls[j].Nx + walls[i].Ny * walls[j].Ny))
+					continue;
+				const CornerStuck::Corner c = corner(walls[i], walls[j]);
+				if (c.Dist <= reach)
+					found.push_back(c);
+			}
+		std::sort(found.begin(), found.end(), [](const CornerStuck::Corner& x, const CornerStuck::Corner& y) { return x.Dist < y.Dist; });
+		for (size_t i = 0; i < found.size() && i < TESTED && out.size() < before + KEPT; ++i)
+		{
+			// room for the hull there, and each wall still in front of it half a unit along, away from the other one (an outer bend has air there).
+			// Their places again from these: a hull within SKIN of a wall reads it up to SKIN too far
+			const CornerStuck::Corner& c = found[i];
+			const Vector3D at(c.P.x - c.Vx + c.Bx * 0.1f, c.P.y - c.Vy + c.By * 0.1f, o.z);
+			const auto wall = [&](float nx, float ny, float ox, float oy, Wall& hit)
+				{
+					const float s = -ny * ox + nx * oy > 0.f ? 0.5f : -0.5f;
+					return sweep(Vector3D(at.x - ny * s, at.y + nx * s, at.z), nx * -0.25f, ny * -0.25f, hit) && hit.Nx * nx + hit.Ny * ny > 0.999f;
+				};
+			CGameTrace tr{};
+			Wall A, B;
+			if (TraceHull(w, at, at, mins, maxs, tr) && !TrickCore::StartSolid(tr) && wall(c.NAx, c.NAy, c.NBx, c.NBy, A) && wall(c.NBx, c.NBy, c.NAx, c.NAy, B))
+				out.push_back(corner(A, B));
+		}
+	}
+
 	bool SameState(const Body& a, const Body& b)
 	{
 		return std::fabs(a.P.Origin.x - b.P.Origin.x) < 1e-4f && std::fabs(a.P.Origin.y - b.P.Origin.y) < 1e-4f && a.P.Origin.z == b.P.Origin.z &&
@@ -89,6 +178,12 @@ namespace CornerStuck
 	Brake::Brake(const World& w, bool ducked)
 		: Full((ducked ? w.Rules.MaxSpeed * DUCK_WISH : w.Rules.MaxSpeed) * w.Rules.AirAccelerate / 64.f), Fall(w.Rules.Gravity / 64.f)
 	{
+	}
+
+	bool InnerHolds(const World& w, bool ducked, float cosine)
+	{
+		const float press = (std::min)(0.5f * Brake(w, ducked).Full, w.Rules.AirWishSpeed), fall = w.Rules.Gravity / 128.f;
+		return press * press * 0.5f * cosine * (1.f - cosine) > 1.05f * fall * fall;
 	}
 
 	float Brake::Run(float& speed, float& vz, float most) const
@@ -264,6 +359,7 @@ namespace CornerStuck
 			taken.push_back(p.Column);
 			out.push_back(c);
 		}
+		FindInner(w, b, reach, out);
 		std::sort(out.begin(), out.end(), [](const Corner& a, const Corner& c) { return a.Blocked != c.Blocked ? c.Blocked : a.Dist < c.Dist; });
 		return !out.empty();
 	}
@@ -275,17 +371,24 @@ namespace CornerStuck
 		const bool duck = b.P.Ducked;
 
 		// the bend's points for both faces, as places of the hull's edge next to the corner's
-		static_assert(std::size(AIMS) == std::size(AIMS_SLOW) && std::size(AIMS) == std::size(AIMS_SHALLOW) && std::size(AIMS) == std::size(AIMS_CONVEX));
+		static_assert(std::size(AIMS) == std::size(AIMS_SLOW) && std::size(AIMS) == std::size(AIMS_SHALLOW) && std::size(AIMS) == std::size(AIMS_CONVEX) && std::size(AIMS) == std::size(AIMS_INNER));
 		constexpr int AIM_N = 2 * static_cast<int>(std::size(AIMS));
 		const float bend = c.NAx * c.NBx + c.NAy * c.NBy;
 		const bool slow = std::fabs(b.P.Velocity.z) < SLOW_FALL;
-		const auto& points = c.Convex ? AIMS_CONVEX : bend > 0.61f && bend < 0.86f ? AIMS_SHALLOW : slow ? AIMS_SLOW : AIMS;
+		const auto& points = c.Inner ? AIMS_INNER : c.Convex ? AIMS_CONVEX : bend > 0.61f && bend < 0.86f ? AIMS_SHALLOW : slow ? AIMS_SLOW : AIMS;
 		const auto bad = [&](const Vector3D& o) { return slow && hint.Slipped && hint.Slipped->Bad(o); };
 		float aimX[AIM_N], aimY[AIM_N];
 		for (int i = 0; i < AIM_N; ++i)
 		{
 			const bool onB = i & 1;
 			const float nx = onB ? c.NBx : c.NAx, ny = onB ? c.NBy : c.NAy, ox = onB ? c.NAx : c.NBx, oy = onB ? c.NAy : c.NBy;
+			if (c.Inner)
+			{
+				const float det = (nx * oy - ny * ox) * 256.f;
+				aimX[i] = (points[i / 2][0] * oy - points[i / 2][1] * ny) / det;
+				aimY[i] = (points[i / 2][1] * nx - points[i / 2][0] * ox) / det;
+				continue;
+			}
 			const float side = ox * -ny + oy * nx < 0.f ? -1.f : 1.f;  // along the face, off its end
 			aimX[i] = (points[i / 2][0] * nx - points[i / 2][1] * ny * side) / 256.f;
 			aimY[i] = (points[i / 2][0] * ny + points[i / 2][1] * nx * side) / 256.f;
@@ -399,7 +502,7 @@ namespace CornerStuck
 						if (f == last || d0 < 0.f || !(dv < 0.f))
 							continue;
 						const float t = -d0 / dv;
-						if (t < hit && (px + ux * t) * ox + (py + uy * t) * oy < 0.f)
+						if (t < hit && ((px + ux * t) * ox + (py + uy * t) * oy < 0.f) != c.Inner)   // inside: each wall is in front of the other one
 						{
 							hit = t;
 							face = f;

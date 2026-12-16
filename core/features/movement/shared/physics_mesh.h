@@ -30,6 +30,15 @@ namespace PhysicsMesh
 	// every triangle of the leaves that meet the box, in the mesh's order. The callback returns false to stop. False: not readable.
 	bool ForTriangles(uintptr_t mesh, const Vector3D& lowest, const Vector3D& highest, const std::function<bool(int index, const Vector3D corners[3])>& visit);
 
+	// only leaves within Half of the plane (Normal . point = Plane) too: the box around a wall at an angle holds the whole area
+	struct Slab
+	{
+		Vector3D Normal;
+		double Plane = 0.0;
+		double Half = 0.0;
+	};
+	bool ForTriangles(uintptr_t mesh, const Vector3D& lowest, const Vector3D& highest, const Slab& slab, const std::function<bool(int index, const Vector3D corners[3])>& visit);
+
 	inline float Dot(const Vector3D& a, const Vector3D& b)
 	{
 		return a.x * b.x + a.y * b.y + a.z * b.z;

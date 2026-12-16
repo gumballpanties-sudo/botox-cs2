@@ -4,6 +4,7 @@
 // cs2 = 64 tick only, so the tick scale s is 1 and eb_ticks( n ) is n. tools\eb_check.cpp runs these offline.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <vector>
@@ -403,6 +404,51 @@ namespace EdgeBugLogic
 		{
 			std::erase_if( alive, [ & ]( const int r ) { return !( keys[ runs[ r ].first + i ] == k ); } );
 			return !alive.empty( );
+		}
+	};
+
+	// ---- hull sweeps this cmd's traces came back clear on: one that stays inside another needs no trace ( runs of one bisect are
+	// near twins ) ----
+
+	template < class Vec >
+	struct ClearSweeps
+	{
+		struct Sweep
+		{
+			int first = 0, last = 0; // ticks
+			Vec from, way, mins, maxs;
+		};
+		static constexpr int k_kept = 64;
+		std::array< Sweep, k_kept > kept{ };
+		int count = 0;
+
+		void add( const int tick, const int n, const Vec& from, const Vec& way, const Vec& mins, const Vec& maxs ) { kept[ count++ % k_kept ] = { tick, tick + n, from, way, mins, maxs }; }
+
+		// the box at `at` fits in the kept one somewhere along its way
+		static bool holds( const Sweep& k, const Vec& at, const Vec& mins, const Vec& maxs )
+		{
+			float first = 0.f, last = 1.f;
+			const auto axis = [ & ]( const float off, const float way, const float lo, const float hi, const float klo, const float khi ) {
+				const float most = off + lo - klo, least = off + hi - khi; // least <= way * t <= most
+				if ( least > most )
+					return false;
+				if ( std::fabs( way ) < 0.001f )
+					return most >= 0.001f && least <= -0.001f;
+				const float a = least / way, b = most / way;
+				first         = std::max( first, std::min( a, b ) );
+				last          = std::min( last, std::max( a, b ) );
+				return first <= last;
+			};
+			return axis( at.z - k.from.z, k.way.z, mins.z, maxs.z, k.mins.z, k.maxs.z ) && axis( at.x - k.from.x, k.way.x, mins.x, maxs.x, k.mins.x, k.maxs.x ) &&
+			       axis( at.y - k.from.y, k.way.y, mins.y, maxs.y, k.mins.y, k.maxs.y );
+		}
+		// both ends inside one kept sweep = all of the way between ( convex )
+		bool covers( const int tick, const int n, const Vec& from, const Vec& to, const Vec& mins, const Vec& maxs ) const
+		{
+			for ( int i = count - 1; i >= 0 && i >= count - k_kept; i-- )
+				if ( const Sweep& k = kept[ i % k_kept ]; k.first <= tick && k.last >= tick + n && holds( k, from, mins, maxs ) && holds( k, to, mins, maxs ) )
+					return true;
+			return false;
 		}
 	};
 

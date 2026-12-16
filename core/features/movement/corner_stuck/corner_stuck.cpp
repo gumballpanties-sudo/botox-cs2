@@ -1,4 +1,5 @@
-// Corner stuck (12-14, was wall stuck): bind held in the air near a wall's outer corner -> like a texture bug: a press locks the hull
+// Corner stuck (12-14, was wall stuck): bind held in the air near a wall's outer corner, or inside one whose walls meet at ~100 .. 145 deg
+// (12-16, InnerHolds; square ones cannot hold) -> like a texture bug: a press locks the hull
 // on the corner (the game's own move zeroes every tick, corner_stuck_search.h), or one press kept up to 8 ticks ends in the lock, or
 // the steer / magnet brings the hull's edge onto the corner's. Then the lock holds while the bind is held. Runs before the rides
 // (only fireman-first goes earlier), before auto bounce / jumps / strafes. The plan goes out silent (yaw on the first sub-tick step)
@@ -321,15 +322,6 @@ namespace MovementInternal
 			return false;
 		}
 
-		// a new pawn (map change / respawn): the spots are another map's
-		static uintptr_t lastPawn = 0;
-		if (pawn != lastPawn)
-		{
-			lastPawn = pawn;
-			std::lock_guard lock(vizMutex);
-			spots.clear();
-		}
-
 		// start from what the game starts from: the exact end of the last tick (the node keeps a copy rounded to 2^-14 for coords in -512..0) and
 		// the net lattice velocity. A lock hangs on less (lab 12-15: rounded origin + raw velocity = 30 % of the locks refused, 42 vs 88 % caught)
 		float origin[3] = { body.P.Origin.x, body.P.Origin.y, body.P.Origin.z };
@@ -350,8 +342,8 @@ namespace MovementInternal
 		{
 			static ULONGLONG noneLog = 0;
 			if (TrickCore::Every(noneLog, 1000))
-				MESSAGE_INFO("[corner stuck] none near: %d wall edges around %.1f %.1f %.1f, no outer corner%s", edges, body.P.Origin.x, body.P.Origin.y, body.P.Origin.z, edgeMap ? "" : " (map file not read: probes)");
-			Off("no outer wall corner within reach");
+				MESSAGE_INFO("[corner stuck] none near: %d wall edges around %.1f %.1f %.1f, no corner that holds%s", edges, body.P.Origin.x, body.P.Origin.y, body.P.Origin.z, edgeMap ? "" : " (map file not read: probes)");
+			Off("no corner within reach");
 			return false;
 		}
 
@@ -380,7 +372,8 @@ namespace MovementInternal
 		CornerStuck::Found f;
 		int chosen = -1, sims = 0;
 		float reach0 = 0.f;
-		for (size_t i = 0; i < corners.size() && i < 2 && chosen < 0; ++i)
+		// an inside one does not take an outer one's turn
+		for (size_t i = 0, outer = 0; i < corners.size() && i < 3 && outer < 2 && chosen < 0; outer += !corners[i].Inner, ++i)
 		{
 			if (CornerStuck::Search(w, body, corners[i], hint, snapRange, t0 + searchMs, f, steer ? CornerStuck::RISE_RANGE : 0.f))
 				chosen = static_cast<int>(i);
@@ -400,7 +393,7 @@ namespace MovementInternal
 			last.Valid = false;
 			static ULONGLONG freeLog = 0;
 			if (TrickCore::Every(freeLog, 1000))
-				MESSAGE_INFO("[corner stuck] free: corner %.2f %.2f %.2f u to the hull's edge%s, steer reach %.1f u, speed %.0f vz %.0f, %d corners of %d wall edges%s, %d sims, %.2f ms%s", corners[0].P.x, corners[0].P.y, corners[0].Dist, corners[0].Blocked ? " (blocked: no steer)" : "",
+				MESSAGE_INFO("[corner stuck] free: %scorner %.2f %.2f %.2f u to the hull's edge%s, steer reach %.1f u, speed %.0f vz %.0f, %d corners of %d wall edges%s, %d sims, %.2f ms%s", corners[0].Inner ? "inside " : "", corners[0].P.x, corners[0].P.y, corners[0].Dist, corners[0].Blocked ? " (blocked: no steer)" : "",
 					reach0, TrickCore::Length2D(body.P.Velocity), body.P.Velocity.z,
 					static_cast<int>(corners.size()), edges, edgeMap ? "" : " (map file not read: probes)", sims, AirModel::Clock() - t0, f.OutOfTime ? ", out of time" : "");
 			ShowCorner(corners[0], eye, body.P.Origin.z, false);
@@ -499,8 +492,8 @@ namespace MovementInternal
 				hang.At = a.Origin;
 				++CornerStuckFired;
 				++attempt.Hangs;
-				MESSAGE_INFO("[corner stuck] hang start at %.3f %.3f %.3f, corner %.2f %.2f (faces %.2f %.2f / %.2f %.2f), %d/64 press yaw %.1f in %.1f .. %.1f (%d yaws), came in at %.1f u/s vz %.1f",
-					a.Origin.x, a.Origin.y, a.Origin.z, corner.P.x, corner.P.y, corner.NAx, corner.NAy, corner.NBx, corner.NBy, f.P.Type == 2 ? f.P.N : 64, f.P.Yaw0,
+				MESSAGE_INFO("[corner stuck] hang start at %.3f %.3f %.3f, %scorner %.2f %.2f (faces %.2f %.2f / %.2f %.2f), %d/64 press yaw %.1f in %.1f .. %.1f (%d yaws), came in at %.1f u/s vz %.1f",
+					a.Origin.x, a.Origin.y, a.Origin.z, corner.Inner ? "inside " : "", corner.P.x, corner.P.y, corner.NAx, corner.NAy, corner.NBx, corner.NBy, f.P.Type == 2 ? f.P.N : 64, f.P.Yaw0,
 					f.WindowLo, f.WindowHi, f.Window, TrickCore::Length2D(body.P.Velocity), body.P.Velocity.z);
 			}
 			++hang.Cmds;
@@ -513,9 +506,9 @@ namespace MovementInternal
 
 		static ULONGLONG statusLog = 0;
 		if (TrickCore::Every(statusLog, 1000))
-			MESSAGE_INFO("[corner stuck] %s: corner %.2f %.2f (%.2f u to the hull's edge now, steer reach %.1f), window %d, commit %d ticks to %.3f u (%d holds after), yaw %.1f, speed %.0f, game held %d, live - predicted d %.4f %.4f %.4f, %d sims, %d corners of %d wall edges%s, %.2f ms%s",
+			MESSAGE_INFO("[corner stuck] %s: %scorner %.2f %.2f (%.2f u to the hull's edge now, steer reach %.1f), window %d, commit %d ticks to %.3f u (%d holds after), yaw %.1f, speed %.0f, game held %d, live - predicted d %.4f %.4f %.4f, %d sims, %d corners of %d wall edges%s, %.2f ms%s",
 				hold ? "hold" : f.Type == CornerStuck::Kind::Snap ? (!steer ? "magnet" : corner.Dist < snapRange ? "steer" : body.P.Velocity.z > 0.f && corner.Dist < (std::max)(snapRange, CornerStuck::RISE_RANGE) ? "rise steer" : "speed steer") : "commit",
-				corner.P.x, corner.P.y, corner.Dist, f.Range, f.Window, f.Ahead, f.Dist, f.Look, f.P.Yaw0, TrickCore::Length2D(body.P.Velocity), gameHeld ? 1 : 0,
+				corner.Inner ? "inside " : "", corner.P.x, corner.P.y, corner.Dist, f.Range, f.Window, f.Ahead, f.Dist, f.Look, f.P.Yaw0, TrickCore::Length2D(body.P.Velocity), gameHeld ? 1 : 0,
 				a.Origin.x - f.Pred.Origin.x, a.Origin.y - f.Pred.Origin.y, a.Origin.z - f.Pred.Origin.z, sims, static_cast<int>(corners.size()), edges, edgeMap ? "" : " (map file not read: probes)", ms, f.OutOfTime ? ", out of time" : "");
 
 		last.Valid = true;
@@ -575,6 +568,13 @@ namespace MovementInternal
 	{
 		Off("reset");
 		CornerStuckCommand = 0;
+	}
+
+	void CornerStuckLevelInit()
+	{
+		ResetCornerStuck();
+		std::lock_guard lock(vizMutex);
+		spots.clear();
 	}
 
 	// the corner it goes for: its edge over the hull's height, green while the game holds the hull there; corners the game held the

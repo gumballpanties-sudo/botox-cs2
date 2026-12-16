@@ -41,15 +41,15 @@ namespace MovementInternal
 		Vector3D Origin;
 		float LadderJumpTime = 0.f; // m_ignoreLadderJumpTime
 	};
-	// the player at the start of pCommand's tick and after one tick of it, run through the game's movement
-	bool TrialTick(CUserCmd* pCommand, TrialPlayer& start, TrialPlayer& after);
+	// the player at the start of pCommand's tick and after `ticks` ticks of it, run through the game's movement
+	bool TrialTick(CUserCmd* pCommand, TrialPlayer& start, TrialPlayer& after, int ticks = 1);
 	// a controller tick base as m_nLastLandedTick / m_nLastJumpTick count it (world-group conversion, jump_common.cpp)
 	int MoveTick(int tickBase);
 	// the same with a jump tapped at `when` (taken out again after): true = the jump happened. held = the jump is held: let go
 	// and pressed again there. duckPulse = jumpbug's duck too: pressed at 0, let go at `when`
 	bool TrialJumpAt(CUserCmd* pCommand, float when, TrialPlayer& after, bool held = false, bool duckPulse = false);
-	// `ticks` ticks of the cmd with duck held (duck) or let go: landed / z = the first tick on the ground and its origin z. false = no trial
-	bool TrialFall(CUserCmd* pCommand, bool duck, bool heldBefore, int ticks, bool& landed, float& z);
+	// `ticks` ticks of the cmd with duck held (duck) or let go: landed / z = the first tick on the ground and its origin z. Returns the ticks run
+	int TrialFall(CUserCmd* pCommand, bool duck, bool heldBefore, int ticks, bool& landed, float& z);
 
 	// ---- ground\ ----
 
@@ -76,7 +76,7 @@ namespace MovementInternal
 	// ---- ladder\ ----
 
 	uint8_t MoveTypeNow();
-	// edge jump "on ladders": true = it has the cmd (the jump off the ladder's last tick or the tick after)
+	// edge jump "on ladders": true = it has the cmd (the slowed climb under the top, the jump on it, a fall off the ladder's end)
 	bool LadderEdgeJump(CUserCmd* pCommand, const PreState& pre, bool enabled);
 	void LadderRegrab(CUserCmd* pCommand, const PreState& pre);
 	// Ladder Glide: in the air, a cmd that would catch a ladder flies on without move keys
@@ -116,6 +116,8 @@ namespace MovementInternal
 	// RunLast: the kept plan written again
 	bool WriteCornerStuck(CUserCmd* pCommand);
 	void ResetCornerStuck();
+	// a map loads: the kept spots are the old map's
+	void CornerStuckLevelInit();
 	void DrawCornerStuck();
 	// every cmd, bind or not: reads the map's corners once, looks which kept spots' marks the eye sees (traces: CreateMove, not Paint)
 	void CornerStuckIdle(uint32_t command);
@@ -125,6 +127,7 @@ namespace MovementInternal
 	// "performed" signals: the cmd number the trick was actually written into (indicators / sounds read these)
 	extern uint32_t EdgeJumpCommand;
 	extern uint32_t LadderJumpCommand;
+	extern uint32_t LadderTopCommand; // edge jump over a ladder top planned this cmd on your keys: fast ladder / strafers keep out
 	extern uint32_t LongJumpCommand;
 	extern uint32_t JumpBugCommand;
 	extern uint32_t CrouchBugCommand;

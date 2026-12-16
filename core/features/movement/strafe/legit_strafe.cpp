@@ -75,7 +75,7 @@ namespace MovementInternal
 	{
 		const float turn = MouseTurn(pCommand->CommandNumber, pre.ViewAngles.y);
 		if (!GET_VARIABLE(g_variables.m_mv_legit_strafe, bool) || !BindActive(g_variables.m_mv_legit_strafe_key) || pre.OnGround || SurfOwnsTick() ||
-			BlockBotCommand == pCommand->CommandNumber)
+			BlockBotCommand == pCommand->CommandNumber || LadderTopCommand == pCommand->CommandNumber)
 			return;
 
 		// the rage strafer has the air

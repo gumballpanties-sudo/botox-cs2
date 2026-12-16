@@ -356,7 +356,12 @@ namespace
 	};
 
 	RailRun Surf;
+	EdgePolicy::RestPlans GlueRest;
 	ULONGLONG GlueLog = 0;
+	bool TurnNow = false;            // "change direction": this cmd pushes the ride back the other way
+	int64_t TurnCommand = -1;
+	float TurnX = 0.f, TurnY = 0.f;  // the held keys in the world
+	ULONGLONG TurnLog = 0;
 	bool Steered = false;            // the last command was steered to a lip that is still to come
 	ULONGLONG ComingOff = 0;
 	ULONGLONG RailLog = 0;
@@ -774,6 +779,14 @@ namespace
 	void KeepHeading(const Vector3D& velocity)
 	{
 		State.Run.LockCount = 0;
+		RunState& run = State.Run;
+		// turned round: at once, a key let go under 20 u/s left the run guarding its old way (lab: turn kept 18 -> 42 %)
+		if (TurnNow && !rise_acquisition_active() && run.HaveHeading && velocity.x * run.HeadingX + velocity.y * run.HeadingY < -2.f)
+		{
+			run.HeadingX = -run.HeadingX;
+			run.HeadingY = -run.HeadingY;
+			return;
+		}
 		const float speed = Length2D(velocity);
 		if (!(speed > 20.f))
 			return;
@@ -2176,6 +2189,144 @@ namespace
 		return false;
 	}
 
+	// ---- surf glue: onto the speed flip ----
+	// A push takes the same off the speed every command, so a hull that missed the flip speed misses it for good. The first n/64 of the
+	// command pushed the other way (a bit off the wall too: a piece that touches it without a catch throws the hull out of the 1/32)
+	// makes up for it.
+	constexpr int FLIP_TRIES = 50;
+	constexpr int FLIP_CUTS = 1;
+	constexpr double FLIP_MISS = 1.0;           // u/s off the flip speed that are left alone
+	constexpr int FLIP_FIRST = 12;
+	constexpr double FLIP_ROOM = 2.4 / 64.0;
+
+	struct FlipProbe
+	{
+		Search* pSearch = nullptr;
+		const EdgePolicy::Input* pIn = nullptr;
+		EdgePolicy::Input Piece;
+		double Part = 1.0, Inside = 0.0;
+		HeadPlan First;
+		AirProbe::Call* pCall = nullptr;
+		bool Found = false;
+		EdgePolicy::Move Move;
+	};
+
+	// the first piece's key, turned at the cut
+	HeadPlan FlipPlan(const FlipProbe& p, const EdgePolicy::Move& move)
+	{
+		HeadPlan plan = RailPlan(*p.pSearch, move);
+		const float yaw = plan.Left == p.First.Left ? plan.Yaw : plan.Yaw + 180.f;
+		plan = p.First;
+		plan.CutTurn = WrapYaw(yaw - plan.Yaw);
+		return plan;
+	}
+
+	bool EvaluateFlip(void* pContext, const EdgePolicy::Move& move, EdgePolicy::Outcome& out)
+	{
+		FlipProbe& p = *static_cast<FlipProbe*>(pContext);
+		const HeadPlan plan = FlipPlan(p, move);
+		AirProbe::Result r;
+		p.pCall->Run(plan.Yaw + plan.CutTurn, plan.Left, r);
+		out.Origin = EdgePolicy::Vec{ r.Origin[0], r.Origin[1], r.Origin[2] };
+		out.Velocity = EdgePolicy::Vec{ r.Velocity[0], r.Velocity[1], r.Velocity[2] };
+		out.Remainder = r.Remainder;
+		return true;
+	}
+
+	void FlipHandler(AirProbe::Call& call, void* pContext)
+	{
+		FlipProbe& p = *static_cast<FlipProbe*>(pContext);
+		if (std::fabs(call.FrameTime() - p.Part * TICK_F) > 1e-6f || std::fabs(call.Forward()) > std::fabs(call.Side()) * 1e-4f || call.Side() == 0.f)
+			return;
+		const float* o = call.Origin();
+		const float* v = call.Velocity();
+		EdgePolicy::Input& in = p.Piece;
+		const double inside = p.Inside + (static_cast<double>(o[2]) - in.Origin.z);
+		in.Origin = EdgePolicy::Vec{ o[0], o[1], o[2] };
+		in.Velocity = EdgePolicy::Vec{ v[0], v[1], v[2] };
+		in.Gap = in.NormalX * o[0] + in.NormalY * o[1] - in.Face;
+		in.Remainder = call.Remainder();
+		p.pCall = &call;
+		EdgePolicy::Outcome end;
+		p.Found = inside > 0.012 && EdgePolicy::FlipPiece(*p.pIn, in, p.Part, inside, FLIP_TRIES, EvaluateFlip, &p, p.Move, end);
+		p.pCall = nullptr;
+		if (p.Found)
+		{
+			const HeadPlan plan = FlipPlan(p, p.Move);
+			call.Choose(plan.Yaw + plan.CutTurn, plan.Left);
+		}
+	}
+
+	bool FlipSearch(Search& search, const RailSearch& rail, const EdgePolicy::Rail& entry, double miss, HeadPlan& plan, float& cut, TrialResult& result)
+	{
+		const EdgePolicy::Input& in = rail.Input;
+		const int wanted = (std::min)(FLIP_FIRST, static_cast<int>(std::lround(EdgePolicy::FlipFirst(in))));
+		if (wanted < 1 || miss < FLIP_MISS || !AirProbe::Ready() || rise_acquisition_active() || !InBudget(search))
+			return false;
+
+		// as much off the wall as the hull goes toward it
+		const double off = (std::max)(-(in.NormalX * in.Velocity.x + in.NormalY * in.Velocity.y) + 0.1, 0.0);
+		const double along = in.AlongX * in.Velocity.x + in.AlongY * in.Velocity.y;
+		int most = FLIP_FIRST + 2;
+		const int least = static_cast<int>(std::ceil(64.0 * off / in.AccelFull)) + 1;
+		// The first piece should not fall a step of z. Where the rounding is about to, any does: one step then, if the top stays well over the
+		// lip, and the rounding is far from the next
+		const auto falls = [&](int at) { return head_policy::cut_fall(in.Velocity.z, search.Gravity, at, in.Remainder); };
+		while (most > 0 && falls(most) > 0.001)
+			--most;
+		double drop = 0.001;
+		if (most < (std::min)(least, 2) && entry.Inside > FLIP_ROOM)
+		{
+			drop = 0.016;
+			for (most = FLIP_FIRST + 2; most > 0 && falls(most) > drop;)
+				--most;
+		}
+		int cuts = 0;
+		for (int at = (std::min)((std::max)(wanted, least), most); at > 0 && cuts < FLIP_CUTS; --at)
+		{
+			EdgePolicy::Input first = in;
+			first.Rails.clear();
+			first.Accel = in.AccelFull * at / 64.0;
+			EdgePolicy::Move away;
+			if (!EdgePolicy::PushFor(first, along > 0.0 ? 1.0 : -1.0, -off, away))
+				break;
+			++cuts;
+			FlipProbe probe;
+			probe.pSearch = &search;
+			probe.pIn = &in;
+			probe.Piece = in;
+			probe.Piece.Rails.clear();
+			probe.Part = (64 - at) / 64.0;
+			probe.Piece.Accel = in.AccelFull * probe.Part;
+			probe.Piece.HalfFall = in.HalfFall * probe.Part;
+			probe.Inside = entry.Inside;
+
+			probe.First = RailPlan(search, away);
+			HeadPlan seed = probe.First;
+			seed.CutTurn = 90.f;
+			const float cutAt = static_cast<float>(at) / 64.f;
+			AirProbe::Arm(FlipHandler, &probe, 1);
+			RunTrial(search, seed, cutAt);
+			if (!AirProbe::Disarm() || !probe.Found)
+				continue;
+
+			const HeadPlan written = FlipPlan(probe, probe.Move);
+			const TrialResult check = RunTrial(search, written, cutAt);
+			const double gap = in.NormalX * check.Origin.x + in.NormalY * check.Origin.y - in.Face;
+			if (!check.Ok || check.Landed || check.JumpTick != rail.JumpTick || in.Origin.z - check.Origin.z > drop || check.Origin.z > in.Origin.z || check.Velocity.z < -2.f * search.HalfFall || gap < head_policy::GAP_FLOOR || gap >= EdgePolicy::WINDOW)
+				continue;
+			// only for a better one than the whole push has
+			const EdgePolicy::Outcome end{ { check.Origin.x, check.Origin.y, check.Origin.z }, { check.Velocity.x, check.Velocity.y, check.Velocity.z }, 0.0 };
+			if (EdgePolicy::FlipMiss(in, end) > miss - 0.5)
+				continue;
+			plan = written;
+			cut = cutAt;
+			result = check;
+			return true;
+		}
+		return false;
+	}
+
 	// why a command of a run was not the rail's
 	bool NoRail(const char* why)
 	{
@@ -2229,6 +2380,20 @@ namespace
 		const double y = (static_cast<double>(end.y) - static_cast<double>(start.y)) * fraction + static_cast<double>(start.y);
 		const double x = (static_cast<double>(end.x) - static_cast<double>(start.x)) * fraction + static_cast<double>(start.x);
 		return static_cast<double>(ny) * y + static_cast<double>(nx) * x - 0.03125;
+	}
+
+	// a move key held within 60 deg of straight back along the ride
+	bool TurnWanted(const MovementInternal::PreState& pre)
+	{
+		const RunState& run = State.Run;
+		const float x = run.HaveHeading ? run.HeadingX : pre.Velocity.x, y = run.HaveHeading ? run.HeadingY : pre.Velocity.y;
+		const float size = std::hypot(x, y), keys = std::hypot(pre.BaseForward, pre.BaseLeft);
+		if (!Variables::Misc::HeadSurfTurn || SurfGlueVars::Held() || !Surf.Active || size < 0.5f || keys < 0.1f)
+			return false;
+		const float c = std::cos(pre.ViewAngles.y * DEG_TO_RAD), s = std::sin(pre.ViewAngles.y * DEG_TO_RAD);
+		TurnX = c * pre.BaseForward - s * pre.BaseLeft;
+		TurnY = s * pre.BaseForward + c * pre.BaseLeft;
+		return TurnX * x + TurnY * y < -0.5f * size * keys;
 	}
 
 	// what the command can do at a wall. False: nothing (why).
@@ -2293,18 +2458,25 @@ namespace
 		const bool glue = SurfGlueVars::Held() && !rise_acquisition_active();
 		// a brake needs the whole push right (live 12-15: 7 of 7 ducked stops lost; lab 1 -> 79 % stay). Plain rides push nearly across
 		// the travel, where the cap decides, and are tuned without it
-		rail.Crop = glue && search.Maxs.z < 63.f;
+		const bool turn = TurnNow && Surf.Active && !glue && !rise_acquisition_active() && TurnX * in.AlongX + TurnY * in.AlongY < 0.0;
+		// slow, the cap no longer decides: ducked, key let go mid turn, fell 24 % (lab; 4 % with the right push)
+		const bool slow = Variables::Misc::HeadSurfTurn && Surf.Active && Length2D(search.Velocity) < 35.f;
+		rail.Crop = (glue || turn || slow) && search.Maxs.z < 63.f;
 		if (rail.Crop)
 		{
 			in.Accel *= AIR_DUCK;
 			in.AccelFull *= AIR_DUCK;
 		}
-		in.Brake = Surf.Active && glue;
+		in.Brake = (Surf.Active && glue) || turn;
+		in.Rest = glue ? &GlueRest : nullptr;
         in.PreserveProgress=true;in.AllowEndBrake=Variables::Misc::HeadSurfReverseBrake||in.Brake;
-		if (!in.Brake)
+		if (!in.Brake || turn)
 		{
 			Surf.GlueHas = false;
 			Surf.GlueCommands = 0;
+			in.Offset = turn ? 1.0 : 0.0; // a unit "past the stop": wants the full air speed back
+			if (turn && Every(TurnLog, 250))
+				MESSAGE_INFO("[headsurf] change direction: %.1f u/s against the key, z %.3f", in.AlongX * in.Velocity.x + in.AlongY * in.Velocity.y, search.Origin.z);
 		}
 		else
 		{
@@ -2318,9 +2490,13 @@ namespace
 				Surf.GluePlace = place;
 				MESSAGE_INFO("[headsurf] surf glue: stopped, %.0f -> %.1f u/s in %d cmds at z %.3f", Surf.GlueFrom, speed, Surf.GlueCommands, search.Origin.z);
 			}
+			// at rest for good: this is the place now
+			if (speed == 0.f && GlueRest.Known == 1)
+				Surf.GluePlace = place;
 			in.Offset = Surf.GlueHas ? (place - Surf.GluePlace) * way : 0.0;
 			if (Every(GlueLog, 1000))
-				MESSAGE_INFO("[headsurf] surf glue: cmd %d, %.1f u/s, %.2f u off the stop, %d cmds since the last catch, z %.3f", Surf.GlueCommands, speed, in.Offset, Surf.SinceCatch, search.Origin.z);
+				MESSAGE_INFO("[headsurf] surf glue: cmd %d, %.1f u/s, %.2f u off the stop, %d cmds since the last catch, z %.3f, rest %d (%d pushes), flips %d / %d", Surf.GlueCommands, speed, in.Offset, Surf.SinceCatch, search.Origin.z,
+					GlueRest.Known, GlueRest.Count, GlueRest.FlipCount[0], GlueRest.FlipCount[1]);
 		}
 		in.HoldCeil = head_policy::HOLD_CEIL;
 		in.Head = true;
@@ -2582,7 +2758,12 @@ namespace
 		// no approach of the next cmd holds from this catch (lab: next kept 25 %)
 		const bool doomed = caught && out.What == EdgePolicy::Kind::Catch && out.Ahead == 0;
 		// from a faster fall cut catches are mostly full stops: the old descent cut gets the time
-		const bool entry = level && (deep || lost || (out.Missed && !caught) || doomed) && search.Velocity.z > -20.f;
+		const bool flipped = in.Brake && in.Rest && !out.Rest && level && (nx == 0.f || ny == 0.f) && std::fabs(in.AlongX * in.Velocity.x + in.AlongY * in.Velocity.y) < in.AccelFull &&
+			FlipSearch(search, rail, *pRail, caught ? EdgePolicy::FlipMiss(in, out.Result) : 1e9, plan, cut, result);
+		if (flipped)
+			caught = true;
+		const bool settled = out.Rest || flipped;
+		const bool entry = !settled && level && (deep || lost || (out.Missed && !caught) || doomed) && search.Velocity.z > -20.f;
 		EntryHit entered;
 		EntryCount entering;
 		const bool enteredBand = entry && InBudget(search) && EntrySearch(search, rail, *pRail, entered, entering);
@@ -2593,7 +2774,7 @@ namespace
 				entering.Refused ? ", last refusal: " : "", entering.Refused ? entering.Refused : "");
 		bool phased = false, phaseTried = false;
 		const bool kept = caught && !lost && out.What == EdgePolicy::Kind::Catch;
-		if (!enteredBand && level && !out.EndpointBraking && (kept || lost || (out.Missed && !caught && out.InsideAfter < 0.004)))
+		if (!enteredBand && !settled && level && !out.EndpointBraking && (kept || lost || (out.Missed && !caught && out.InsideAfter < 0.004)))
 		{
 			const double flat = kept ? head_policy::chain_odds(out.InsideAfter, result.Velocity.z, search.Gravity, result.Remainder) : 0.0;
 			double odds = flat;
@@ -2617,6 +2798,8 @@ namespace
 		}
 		else if (phased)
 			caught = moved = true;
+		else if (flipped)
+			moved = true;
         else if(lost){
             const bool rescued=pRail&&(InBudget(search)||entering.Cuts||phaseTried)&&RescueRail(search,rail,*pRail,1,plan,cut,result);
             if(!rescued){
@@ -2636,7 +2819,7 @@ namespace
 			caught = RescueRail(search, rail, *pRail, 0, plan, cut, result);
 			Surf.Rescued += caught;
 		}
-		else if (caught && pRail && std::fabs(pRail->Dir.z) < 0.01f)
+		else if (caught && !settled && pRail && std::fabs(pRail->Dir.z) < 0.01f)
 		{
 			// It ends at a height the next crossing cannot catch from, or some commands from it: a cut of the tick that ends at
 			// another one, the next command's if there is one.
@@ -3611,8 +3794,14 @@ namespace MovementInternal
 		CCSPlayerController* pController = Globals::LocalPlayerController;
 		const uintptr_t pawn = reinterpret_cast<uintptr_t>(pPawn);
 		const uintptr_t services = pPawn ? Read<uintptr_t>(pawn, Field("C_BasePlayerPawn", "m_pMovementServices"), 0) : 0;
-		// not under surf glue: the seam solver does not brake
-		const bool advanced = Variables::Misc::HeadSurfAdvanced && Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive() && !SurfGlueVars::Held() && pCommand &&
+		// later passes of the cmd keep the first one's answer (its plan already turned the heading)
+		if (const int64_t command = pCommand ? static_cast<int64_t>(pCommand->CommandNumber) : -1; command != TurnCommand)
+		{
+			TurnCommand = command;
+			TurnNow = TurnWanted(pre);
+		}
+		// not under surf glue / a change of direction: the seam solver does not brake
+		const bool advanced = Variables::Misc::HeadSurfAdvanced && Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive() && !SurfGlueVars::Held() && !TurnNow && pCommand &&
 			pCommand->CSGOUserCmd.BaseUserCmd && pController && services && pPawn->IsEntityAlive() && !EdgeBugActive && !EdgeSkipActive && !PixelSurfActive && !RiseBugActive && !TextureBugActive;
 		if (!advanced)
 		{

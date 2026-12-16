@@ -36,6 +36,16 @@ namespace
 
 	CConVar* convar( const char* name ) { return Interfaces::pConVar ? Interfaces::pConVar->GetConVar( name ) : nullptr; }
 
+	/* cheat flagged bool: engine2 0x1801c2986 refuses the console without sv_cheats, render code reads the value itself every frame */
+	void set_convar( const char* name, const std::string& value )
+	{
+		CConVar* const var = convar( name );
+		if ( var && var->nType == 0 && ( var->nFlags & FCVAR_CHEAT ) )
+			var->value.i1 = value != "0";
+		else
+			n_misc_impl::exec_now( ( std::string( name ) + " " + value ).c_str( ) );
+	}
+
 	C_CSPlayerPawn* local_alive( )
 	{
 		if ( !Interfaces::pEngineClient || !Interfaces::pEngineClient->IsInGame( ) || !EntitySystem::pEntitySystem )
@@ -306,7 +316,7 @@ void n_view::owned_convar_t::want( const bool on, const std::string& value )
 		const std::string current = convar_string( m_name );
 		const std::uint64_t now   = GetTickCount64( );
 		if ( value != m_last || ( !current.empty( ) && current != value && now >= m_retry ) ) {
-			n_misc_impl::exec_now( ( std::string( m_name ) + " " + value ).c_str( ) );
+			set_convar( m_name, value );
 			const std::string after = convar_string( m_name );
 			if ( value != m_last && !after.empty( ) && after != value )
 				MESSAGE_INFO( "[f_view] convar %s still '%s' after '%s' ( cheat / locked convar? )", m_name, after.c_str( ), value.c_str( ) );
@@ -319,7 +329,7 @@ void n_view::owned_convar_t::want( const bool on, const std::string& value )
 	if ( !m_owned )
 		return;
 	if ( !m_saved.empty( ) )
-		n_misc_impl::exec_now( ( std::string( m_name ) + " " + m_saved ).c_str( ) );
+		set_convar( m_name, m_saved );
 	m_owned = false;
 	m_last.clear( );
 }

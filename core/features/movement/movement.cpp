@@ -90,7 +90,11 @@ void Movement::Run(CUserCmd* pCommand)
 		CaptureTickStart(pCommand);
 
 	if (UI::Toggled)
+	{
+		// no ride runs under the menu: a flag left on keeps the ps / tb indicator lit
+		PixelSurfActive = TextureBugActive = PixelRecodeActive = LegSurfActive = false;
 		return;
+	}
 
 	// where the player looks before the aim assist may turn the view
 	Vector3D viewAngles(0.f, 0.f, 0.f);
@@ -103,7 +107,7 @@ void Movement::Run(CUserCmd* pCommand)
 	MoveState state;
 	if (!BuildState(state))
 	{
-		FiremanActive = false;
+		FiremanActive = LegSurfActive = false;
 		return;
 	}
 
@@ -117,6 +121,9 @@ void Movement::Run(CUserCmd* pCommand)
 		HeadSurfActive = false;
 		TextureBugActive = false;
 		PixelRecodeActive = false;
+		PixelSurfActive = false;
+		EdgeBugActive = false;
+		JumpBugActive = false;
 		LegSurfActive = false;
 		EdgeSkipActive = false;
 		ResetFireman();

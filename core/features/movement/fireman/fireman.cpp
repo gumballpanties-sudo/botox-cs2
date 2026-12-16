@@ -169,7 +169,7 @@ bool read_state(prediction::State &state)
     for(float v:state.ladder_normal)state.ladder_valid=state.ladder_valid&&std::isfinite(v);
     return std::isfinite(state.stamina)&&std::isfinite(state.duck)&&std::isfinite(state.surface_friction)&&state.tick>=0&&state.tick<INT_MAX;
 }
-// trials restore neither m_MoveType nor m_nActualMoveType (run_command_trial FIELDS): a forecast catch / detach would leave them
+// run_command_trial FIELDS puts both back since 12-16; kept as the check that they are readable
 struct MoveTypes
 {
     std::uint8_t type{},actual{};bool ok{};

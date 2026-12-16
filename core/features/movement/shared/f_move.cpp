@@ -1,4 +1,4 @@
-#include "../movement_internal.h"
+#include "feature_api.h"
 #include "f_move_compat.h"
 
 #include "../../../menu/menu_deps.h"
@@ -122,7 +122,7 @@ void f_move::on_create_move( CUserCmd* cmd )
 }
 
 void f_move::on_event( void*, const char* ) { }
-void f_move::on_level_init( const char* ) { }
+void f_move::on_level_init( const char* ) { MovementInternal::CornerStuckLevelInit( ); }
 void f_move::on_level_shutdown( ) { }
 
 /* ---- practice compat ---- */

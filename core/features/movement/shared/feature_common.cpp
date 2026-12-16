@@ -9,6 +9,7 @@ namespace MovementInternal
 	float JumpPressWhen = 0.f;
 	uint32_t EdgeJumpCommand = 0;
 	uint32_t LadderJumpCommand = 0;
+	uint32_t LadderTopCommand = 0;
 	uint32_t NoRegrabCommand = 0;
 
 	bool BindActive(std::uint32_t bindVariable)

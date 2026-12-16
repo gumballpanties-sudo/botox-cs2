@@ -54,6 +54,18 @@ namespace
 		uintptr_t vtable = 0;
 		return SafeRead(object, vtable) && vtable >= begin && vtable < end;
 	}
+
+	bool Touches(const Node& node, const Slab& slab)
+	{
+		const float normal[3] = { slab.Normal.x, slab.Normal.y, slab.Normal.z };
+		double middle = -slab.Plane, reach = slab.Half;
+		for (int k = 0; k < 3; ++k)
+		{
+			middle += normal[k] * 0.5 * (static_cast<double>(node.Min[k]) + node.Max[k]);
+			reach += std::fabs(normal[k]) * 0.5 * (static_cast<double>(node.Max[k]) - node.Min[k]);
+		}
+		return std::fabs(middle) <= reach;
+	}
 }
 
 namespace PhysicsMesh
@@ -107,7 +119,7 @@ namespace PhysicsMesh
 		return ShapeMesh(hit);
 	}
 
-	bool ForTriangles(uintptr_t address, const Vector3D& lowest, const Vector3D& highest, const std::function<bool(int index, const Vector3D corners[3])>& visit)
+	static bool Walk(uintptr_t address, const Vector3D& lowest, const Vector3D& highest, const Slab* pSlab, const std::function<bool(int index, const Vector3D corners[3])>& visit)
 	{
 		MeshData mesh;
 		if (!ReadMesh(address, mesh))
@@ -129,7 +141,7 @@ namespace PhysicsMesh
 				continue;
 
 			if (node.Min[0] > highest.x || node.Max[0] < lowest.x || node.Min[1] > highest.y || node.Max[1] < lowest.y ||
-				node.Min[2] > highest.z || node.Max[2] < lowest.z)
+				node.Min[2] > highest.z || node.Max[2] < lowest.z || (pSlab && !Touches(node, *pSlab)))
 				continue;
 
 			const uint32_t low = node.Children & 0x3fffffff;
@@ -167,5 +179,15 @@ namespace PhysicsMesh
 		}
 
 		return true;
+	}
+
+	bool ForTriangles(uintptr_t address, const Vector3D& lowest, const Vector3D& highest, const std::function<bool(int index, const Vector3D corners[3])>& visit)
+	{
+		return Walk(address, lowest, highest, nullptr, visit);
+	}
+
+	bool ForTriangles(uintptr_t address, const Vector3D& lowest, const Vector3D& highest, const Slab& slab, const std::function<bool(int index, const Vector3D corners[3])>& visit)
+	{
+		return Walk(address, lowest, highest, &slab, visit);
 	}
 }

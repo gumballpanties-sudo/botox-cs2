@@ -14,6 +14,9 @@ namespace MovementInternal
 			return;
 
 		const uint32_t command = pCommand->CommandNumber;
+		if (LadderTopCommand == command)
+			return;
+
 		if (OtherOwnsTick())
 		{
 			if (AirDuckCommand + 1 == command && RideKeepsDuck(command))
@@ -56,6 +59,9 @@ namespace MovementInternal
 		}
 
 		const uint32_t command = pCommand->CommandNumber;
+		if (LadderTopCommand == command)
+			return;
+
 		if (OtherOwnsTick())
 		{
 			if (d.Ducking && AutoDuckCommand + 1 == command && RideKeepsDuck(command))

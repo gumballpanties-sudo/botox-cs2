@@ -143,7 +143,7 @@ namespace LegSurf
 		return count;
 	}
 
-	TickRec SimPlan(const World& w, const Body& start, const Plan& p, Body* end, std::vector<Vector3D>* pieces)
+	TickRec SimPlan(const World& w, const Body& start, const Plan& p, Body* end, std::vector<Vector3D>* pieces, const float* coastVz, FirstPiece* first)
 	{
 		TickRec rec;
 		if (pieces)
@@ -167,7 +167,17 @@ namespace LegSurf
 			pl.Velocity.z = JumpVz(w, tick, pl.Velocity.z); // after the cuts, as the game does: its apex cut reads the networked vz
 			int c = 0;
 			float t = 0.f;
-			for (int i = 0; i < count && !pl.OnGround; ++i)
+			int from = 0;
+			if (first && first->Valid && count > 1)
+			{
+				pl = first->P;
+				c = first->Cuts;
+				t = ends[0];
+				from = 1;
+				if (pieces)
+					pieces->push_back(pl.Origin);
+			}
+			for (int i = from; i < count && !pl.OnGround; ++i)
 			{
 				const float radians = yaws[i] * 0.017453292f, cs = std::cos(radians), sn = std::sin(radians), key = fwds[i] ? 1.f : 0.f;
 				for (; c < cutCount && cuts[c] < ends[i] && !pl.OnGround; ++c)
@@ -178,13 +188,22 @@ namespace LegSurf
 					}
 				if (pl.OnGround)
 					break;
-				AirModel::Tick(rules, pl, cs, sn, key, (ends[i] - t) * TICK);
+				AirModel::Tick(rules, pl, cs, sn, key, (ends[i] - t) * TICK, !coastVz || i + 1 < count);
 				t = ends[i];
 				if (pieces)
 					pieces->push_back(pl.Origin);
+				if (first && i == 0 && count > 1)
+					*first = { true, pl, c };
 			}
 
-			pl.Velocity = NetVelocity(w, pl.Velocity);
+			const Vector3D raw = pl.Velocity;
+			pl.Velocity = NetVelocity(w, raw);
+			if (coastVz && !pl.OnGround && pl.Velocity.z != *coastVz)
+			{
+				pl.Velocity = raw;
+				AirModel::Land(rules, pl);
+				pl.Velocity = NetVelocity(w, pl.Velocity);
+			}
 		}
 
 		rec.Ok = start.Ok && TrickCore::Finite(pl.Origin) && TrickCore::Finite(pl.Velocity);

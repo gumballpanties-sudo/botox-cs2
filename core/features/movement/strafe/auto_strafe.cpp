@@ -446,7 +446,11 @@ namespace MovementInternal
 		Strafe.Count = 0;
 
 		// ladder glide / no regrab took the keys out of this cmd: a strafe wish would catch the ladder
-		if (GlideCommand == pCommand->CommandNumber || NoRegrabCommand == pCommand->CommandNumber)
+		if (GlideCommand == pCommand->CommandNumber || NoRegrabCommand == pCommand->CommandNumber || LadderTopCommand == pCommand->CommandNumber)
+			return;
+
+		// every strafe type: the hop press was timed on this cmd without strafe steps, with them it comes too late after the landing
+		if (JumpBugActive || BhopPressCommand == pCommand->CommandNumber || BlockBotCommand == pCommand->CommandNumber)
 			return;
 
 		if (AirStuckVars::Type == 1)
@@ -455,9 +459,6 @@ namespace MovementInternal
 			return;
 		}
 		AdvancedStrafe::Reset();
-
-		if (JumpBugActive || BhopPressCommand == pCommand->CommandNumber || BlockBotCommand == pCommand->CommandNumber)
-			return;
 
 		const bool airOn = GET_VARIABLE(g_variables.m_mv_air_strafe, bool) && BindActive(g_variables.m_mv_air_strafe_key);
 

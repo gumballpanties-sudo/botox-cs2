@@ -74,6 +74,7 @@ void MoveVars::Sync( )
 	HeadSurfSimple    = On( g_variables.m_mv_head_surf_simple );
 	HeadSurfDistance  = Int( g_variables.m_mv_head_surf_distance, 100, 2000 );
 	HeadSurfReverseBrake = On( g_variables.m_mv_head_surf_reverse_brake );
+	HeadSurfTurn         = On( g_variables.m_mv_head_surf_turn );
 	HeadSurfAdvanced     = On( g_variables.m_mv_head_surf_advanced );
 	HeadSurfAdvancedMs   = Flt( g_variables.m_mv_head_surf_advanced_ms, 1.f, 50.f );
 	HeadSurfDuckPose     = On( g_variables.m_mv_head_surf_duck_pose );

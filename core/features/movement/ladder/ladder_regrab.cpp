@@ -50,6 +50,10 @@ namespace MovementInternal
 				jumpCommand = 0;
 			}
 
+			// the edge jump's jump at the top: a real one on the lip, your keys walk onto it
+			if (EdgeJumpCommand == command)
+				return;
+
 			const bool ours = LadderJumpCommand == command;
 			float pressedAt = 0.f;
 			const bool wheel = !ours && ((pCommand->ButtonState.ValueScroll & IN_JUMP) != 0 || GameJumpPress(pCommand, pressedAt));

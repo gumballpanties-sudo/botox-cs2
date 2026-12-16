@@ -204,7 +204,16 @@ namespace LegSurf
 	extern bool QueryNear;
 
 	// sim.cpp (481a60 / 4934b0 / 96070 / 96330 / 487020)
-	TickRec SimPlan(const World& w, const Body& start, const Plan& p, Body* end = nullptr, std::vector<Vector3D>* pieces = nullptr);
+	// plans that share their first piece (a coast to the cut): the state after it, run once
+	struct FirstPiece
+	{
+		bool Valid = false;
+		AirModel::Player P;
+		int Cuts = 0;
+	};
+	// coastVz: a tick that ends with this vz touched nothing the caller asks for, its last ground check is left out (Ended may be false then)
+	TickRec SimPlan(const World& w, const Body& start, const Plan& p, Body* end = nullptr, std::vector<Vector3D>* pieces = nullptr, const float* coastVz = nullptr,
+		FirstPiece* first = nullptr);
 	// the velocity as a tick starts with it: the network lattice per axis (SetupMove, every tick; Mori StartVelocity 0xaff7c0)
 	Vector3D NetVelocity(const World& w, Vector3D v);
 	// the game's own cuts of a tick that starts like this, ascending, inside (0, 1)
@@ -326,6 +335,8 @@ namespace LegSurf
 	// leg_surf.cpp: one tick's search (rising = bounce, else leg surf), the duck twin
 	const char* SearchTick(CUserCmd* cmd, const World& w, const Body& body, const Switches& sw, Result& r);
 	bool DuckTwin(const World& w, const Body& body, Body& alt);
+	// pixel finder: r (this tick's surf plan) catches and the ride's own keepers hold it on: a line flush in the wall, or `ticks` more
+	bool RidesOn(const World& w, const Body& body, Result& r, int ticks, double until);
 
 	// write.cpp (478fb0 / 481480 on botox steps)
 	bool WritePlan(CUserCmd* cmd, const Plan& p, float viewYaw, float startForward, float startLeft);

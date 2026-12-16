@@ -58,6 +58,9 @@
     <Filter Include="core\features\movement\ground">
       <UniqueIdentifier>{60b253b0-a3f9-51a2-bcd5-5dcd0890b006}</UniqueIdentifier>
     </Filter>
+    <Filter Include="core\features\movement\finder">
+      <UniqueIdentifier>{df308d6f-4474-50eb-99ee-77e063f83d89}</UniqueIdentifier>
+    </Filter>
     <Filter Include="core\features\movement\head_surf">
       <UniqueIdentifier>{2f49e183-9921-5527-b4e7-fc25eb96cee3}</UniqueIdentifier>
     </Filter>
@@ -504,6 +507,9 @@
     <ClCompile Include="core\features\movement\head_surf\head_engine.cpp">
       <Filter>core\features\movement\head_surf</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\movement\finder\pixel_finder_scan.cpp">
+      <Filter>core\features\movement\finder</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\movement\head_surf\head_lips.cpp">
       <Filter>core\features\movement\head_surf</Filter>
     </ClCompile>
@@ -686,6 +692,9 @@
     </ClCompile>
     <ClCompile Include="core\features\oldhuds\urt.cpp">
       <Filter>core\features\oldhuds</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\practice\pixel_finder.cpp">
+      <Filter>core\features\practice</Filter>
     </ClCompile>
     <ClCompile Include="core\features\practice\dist_calc.cpp">
       <Filter>core\features\practice</Filter>
@@ -1335,6 +1344,9 @@
     <ClInclude Include="core\features\movement\head_surf\head_audit.h">
       <Filter>core\features\movement\head_surf</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\movement\finder\pixel_finder_scan.h">
+      <Filter>core\features\movement\finder</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\movement\head_surf\head_lips.h">
       <Filter>core\features\movement\head_surf</Filter>
     </ClInclude>
@@ -1343,6 +1355,9 @@
     </ClInclude>
     <ClInclude Include="core\features\movement\jump\jump_common.h">
       <Filter>core\features\movement\jump</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\ladder\climb.h">
+      <Filter>core\features\movement\ladder</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\leg_surf\knobs.h">
       <Filter>core\features\movement\leg_surf</Filter>

@@ -174,6 +174,7 @@
     <ClCompile Include="core\features\movement\ground\quick_stop.cpp" />
     <ClCompile Include="core\features\movement\ground\slow_walk.cpp" />
     <ClCompile Include="core\features\movement\head_surf\head_engine.cpp" />
+    <ClCompile Include="core\features\movement\finder\pixel_finder_scan.cpp" />
     <ClCompile Include="core\features\movement\head_surf\head_lips.cpp" />
     <ClCompile Include="core\features\movement\head_surf\head_surf.cpp" />
     <ClCompile Include="core\features\movement\jump\air_auto_duck.cpp" />
@@ -238,6 +239,7 @@
     <ClCompile Include="core\features\oldhuds\oldhuds.cpp" />
     <ClCompile Include="core\features\oldhuds\urt.cpp" />
     <ClCompile Include="core\features\practice\dist_calc.cpp" />
+    <ClCompile Include="core\features\practice\pixel_finder.cpp" />
     <ClCompile Include="core\features\practice\points_hud.cpp" />
     <ClCompile Include="core\features\practice\practice.cpp" />
     <ClCompile Include="core\features\practice\recorder.cpp" />
@@ -496,9 +498,11 @@
     <ClInclude Include="core\features\movement\ground\ground_common.h" />
     <ClInclude Include="core\features\movement\head_surf\edgesurf_search.h" />
     <ClInclude Include="core\features\movement\head_surf\head_audit.h" />
+    <ClInclude Include="core\features\movement\finder\pixel_finder_scan.h" />
     <ClInclude Include="core\features\movement\head_surf\head_lips.h" />
     <ClInclude Include="core\features\movement\head_surf\head_policy.h" />
     <ClInclude Include="core\features\movement\jump\jump_common.h" />
+    <ClInclude Include="core\features\movement\ladder\climb.h" />
     <ClInclude Include="core\features\movement\leg_surf\knobs.h" />
     <ClInclude Include="core\features\movement\leg_surf\leg_surf.h" />
     <ClInclude Include="core\features\movement\leg_surf\leg_surf_internal.h" />

@@ -21,13 +21,14 @@ namespace
 	constexpr float COLLECT_UP = 320.f;
 	constexpr float RECOLLECT = 256.f;          // moved this far: read again
 	constexpr float TEST_REACH = 300.f;         // lips farther away than this are tried later
-	constexpr float SCAN_REACH = 256.f;
+	constexpr float SCAN_REACH = 500.f;         // 256 found 1.5 % fewer of the places that hold in time (lab 12-16)
 	constexpr float DRAW_ABOVE = 260.f;         // over the head
 	constexpr size_t MAX_LIPS = 256;            // of one wall, lower and top edges each
-	constexpr size_t MAX_WALLS = 96;
+	constexpr size_t MAX_WALLS = 256;           // a scan round is 128 traces: 96 threw walls out and read them again all the time (live 12-16)
 	constexpr ULONGLONG WALL_LIFE = 6000;       // ms without seeing it
 	constexpr size_t MAX_QUEUE = 1024;          // pieces waiting for a try
 	constexpr int SAMPLES = 60;                 // traces of one try of a piece
+	constexpr int SAMPLES_KNOWN = 90;           // of a lip that holds somewhere (lab 12-16: 0.8 % of its places first carry after 90, was 180)
 	constexpr double TEST_BUDGET_MS = 0.25;     // a command (lab 12-15: twice the lips known of the old 0.5 ms that threw its tries away)
 
 	// Props, pipes and beams are convex hulls (de_nuke: 5988 of them), not meshes: the trace's shape has no RnMesh_t, so their
@@ -43,9 +44,18 @@ namespace
 		Vector3D Normal3;                       // the face's own (a wall: Normal; leaning back: z up to MAX_LEAN)
 		double Plane = 0.0;                     // Normal3 . a point of it (a wall: Face)
 		Vector3D Centre;                        // where it was read from
+		float Flat = 0.f;                       // and how far along
 		ULONGLONG Seen = 0;
 		std::vector<Lip> Lips;
 		size_t Tops = 0;                        // of Lips: top edges (AddLips counts them)
+		uint64_t Key = 0;                       // hull walls: the plane
+		uint64_t Parts = 0;                     // and which hull faces it was made of
+	};
+
+	struct HullPiece
+	{
+		uint64_t Key = 0;
+		Wall Of;
 	};
 
 	struct Line
@@ -96,6 +106,8 @@ namespace
 		float Min[3], Max[3];
 		double CentreX = 0.0, CentreY = 0.0;
 		uint32_t Shape = 0;
+		bool Read = false;
+		std::vector<HullPiece> Pieces;          // its wall faces with level edges, read once
 	};
 
 	std::shared_ptr<const n_vp_mapgeo::Geometry> HullGeometry;   // kept alive while its shapes are indexed
@@ -159,10 +171,16 @@ namespace
 		}
 	}
 
-	// how far the lines go (the slider)
+	// How far the lines go (the slider). No lines: nothing wants the far lips, the catches read those next to the player (lab 12-16:
+	// as many near lips known at 100 as at 2000, for half the cost)
 	float Distance()
 	{
-		return static_cast<float>(std::clamp(Variables::Misc::HeadSurfDistance, 100, 2000));
+		return Variables::Misc::HeadSurfLines ? static_cast<float>(std::clamp(Variables::Misc::HeadSurfDistance, 100, 2000)) : 0.f;
+	}
+
+	float CollectFlat()
+	{
+		return (std::max)(COLLECT_FLAT, Distance() + 160.f);
 	}
 
 	// the level lower edges of one triangle of the wall, and the top edges of a plain wall (face below, open above)
@@ -250,11 +268,12 @@ namespace
 		const Vector3D along(-wall.Normal.y, wall.Normal.x, 0.f);
 		const double off = wall.Face - (static_cast<double>(wall.Normal.x) * wall.Centre.x + static_cast<double>(wall.Normal.y) * wall.Centre.y);
 		const Vector3D middle = Add(wall.Centre, wall.Normal, static_cast<float>(off));
-		const float flat = (std::max)(COLLECT_FLAT, Distance() + 160.f);
+		const float flat = wall.Flat = CollectFlat();
 		const Vector3D lowest(middle.x - std::fabs(along.x) * flat - 0.2f, middle.y - std::fabs(along.y) * flat - 0.2f, middle.z - COLLECT_UP);
 		const Vector3D highest(middle.x + std::fabs(along.x) * flat + 0.2f, middle.y + std::fabs(along.y) * flat + 0.2f, middle.z + COLLECT_UP);
 
-		ForTriangles(wall.Mesh, lowest, highest, [&](int, const Vector3D corners[3]) -> bool
+		// AddLips takes edges within 0.05 of the plane
+		ForTriangles(wall.Mesh, lowest, highest, Slab{ wall.Normal3, wall.Plane, 0.1 }, [&](int, const Vector3D corners[3]) -> bool
 			{
 				AddLips(wall, corners);
 				return wall.Lips.size() < 2 * MAX_LIPS;
@@ -327,6 +346,41 @@ namespace
 		return true;
 	}
 
+	void ReadHull(HullShape& hull)
+	{
+		hull.Read = true;
+		const mg::Geometry& g = *HullGeometry;
+		const mg::Shape& shape = g.shapes[hull.Shape];
+		for (uint32_t t = shape.firstTriangle; t < shape.firstTriangle + shape.triangleCount; ++t)
+		{
+			const mg::Triangle& triangle = g.triangles[t];
+			if (triangle.a >= g.vertices.size() || triangle.b >= g.vertices.size() || triangle.c >= g.vertices.size())
+				continue;
+
+			const mg::Vec3 &a = g.vertices[triangle.a], &b = g.vertices[triangle.b], &c = g.vertices[triangle.c];
+			Vector3D corners[3] = { Vector3D(a.x, a.y, a.z), Vector3D(b.x, b.y, b.z), Vector3D(c.x, c.y, c.z) };
+			head_hulls::Face face;
+			if (!head_hulls::Vertical(corners[0], corners[1], corners[2], hull.CentreX, hull.CentreY, face, MAX_LEAN_HULL))
+				continue;
+
+			HullPiece piece;
+			piece.Of.Mesh = HULLS;
+			piece.Of.Normal = Vector3D(face.NormalX, face.NormalY, 0.f);
+			piece.Of.Face = face.Plane;
+			piece.Of.Normal3 = Vector3D(face.Normal[0], face.Normal[1], face.Normal[2]);
+			piece.Of.Plane = face.Plane3;
+			AddLips(piece.Of, corners);
+			if (piece.Of.Lips.empty())
+				continue;
+
+			// one wall a plane (faces 0.1 apart may land in two: both are found)
+			piece.Key = (static_cast<uint64_t>(static_cast<uint32_t>(std::lround(face.Plane3 * 10.0))) << 32) |
+				(static_cast<uint64_t>(std::lround(face.Normal[2] * 1000.f)) << 30) ^
+				(static_cast<uint64_t>(std::lround(face.NormalX * 10000.f) + 20000) << 16) | static_cast<uint64_t>(std::lround(face.NormalY * 10000.f) + 20000);
+			hull.Pieces.push_back(std::move(piece));
+		}
+	}
+
 	// the hull faces around the player as walls, their level lower edges as lips, the nearest walls first
 	void CollectHulls(const Vector3D& origin)
 	{
@@ -338,68 +392,93 @@ namespace
 
 		HullsRead = true;
 		HullAt = origin;
-		DropHullWalls();
 
-		const mg::Geometry& g = *HullGeometry;
-		const ULONGLONG now = GetTickCount64();
-		std::vector<Wall> found;
-		std::unordered_map<uint64_t, size_t> planes;   // de_nuke A site: ~1350 planes with lips in reach, mostly crate bottoms
-		for (const HullShape& hull : HullShapes)
+		// the faces in reach by plane: a chain of its faces each, in the hulls' order
+		struct Plane
+		{
+			uint64_t Key = 0, Parts = 0;
+			int First = -1, Last = -1;
+			int Old = -1;                           // the wall it already is
+		};
+		struct Part
+		{
+			const Wall* pOf = nullptr;
+			int Next = -1;
+		};
+		std::vector<Plane> planes;                  // de_nuke A site: ~1350 planes with lips in reach, mostly crate bottoms
+		std::vector<Part> parts;
+		std::unordered_map<uint64_t, int> index;
+		index.reserve(2048);
+		for (HullShape& hull : HullShapes)
 		{
 			if (hull.Min[0] > origin.x + COLLECT_FLAT || hull.Max[0] < origin.x - COLLECT_FLAT || hull.Min[1] > origin.y + COLLECT_FLAT ||
 				hull.Max[1] < origin.y - COLLECT_FLAT || hull.Min[2] > origin.z + COLLECT_UP || hull.Max[2] < origin.z - COLLECT_UP)
 				continue;
 
-			const mg::Shape& shape = g.shapes[hull.Shape];
-			for (uint32_t t = shape.firstTriangle; t < shape.firstTriangle + shape.triangleCount; ++t)
+			if (!hull.Read)
+				ReadHull(hull);
+			for (const HullPiece& piece : hull.Pieces)
 			{
-				const mg::Triangle& triangle = g.triangles[t];
-				if (triangle.a >= g.vertices.size() || triangle.b >= g.vertices.size() || triangle.c >= g.vertices.size())
-					continue;
-
-				const mg::Vec3 &a = g.vertices[triangle.a], &b = g.vertices[triangle.b], &c = g.vertices[triangle.c];
-				Vector3D corners[3] = { Vector3D(a.x, a.y, a.z), Vector3D(b.x, b.y, b.z), Vector3D(c.x, c.y, c.z) };
-				head_hulls::Face face;
-				if (!head_hulls::Vertical(corners[0], corners[1], corners[2], hull.CentreX, hull.CentreY, face, MAX_LEAN_HULL))
-					continue;
-
-				Wall piece;
-				piece.Mesh = HULLS;
-				piece.Normal = Vector3D(face.NormalX, face.NormalY, 0.f);
-				piece.Face = face.Plane;
-				piece.Normal3 = Vector3D(face.Normal[0], face.Normal[1], face.Normal[2]);
-				piece.Plane = face.Plane3;
-				piece.Centre = origin;
-				piece.Seen = now;
-				AddLips(piece, corners);
-				if (piece.Lips.empty())
-					continue;
-
-				// one wall a plane (faces 0.1 apart may land in two: both are found)
-				const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(std::lround(face.Plane3 * 10.0))) << 32) |
-					(static_cast<uint64_t>(std::lround(face.Normal[2] * 1000.f)) << 30) ^
-					(static_cast<uint64_t>(std::lround(face.NormalX * 10000.f) + 20000) << 16) | static_cast<uint64_t>(std::lround(face.NormalY * 10000.f) + 20000);
-				const auto [it, fresh] = planes.try_emplace(key, found.size());
+				const auto [it, fresh] = index.try_emplace(piece.Key, static_cast<int>(planes.size()));
 				if (fresh)
-					found.push_back(std::move(piece));
-				else
-				{
-					Wall& into = found[it->second];
-					for (Lip& lip : piece.Lips)
-						if ((lip.Top ? into.Tops : into.Lips.size() - into.Tops) < MAX_LIPS)
-						{
-							into.Tops += lip.Top;
-							into.Lips.push_back(std::move(lip));
-						}
-				}
+					planes.push_back({ piece.Key });
+				Plane& plane = planes[it->second];
+				const int part = static_cast<int>(parts.size());
+				parts.push_back({ &piece.Of });
+				(plane.First < 0 ? plane.First : parts[plane.Last].Next) = part;
+				plane.Last = part;
+				plane.Parts = (plane.Parts ^ reinterpret_cast<uintptr_t>(&piece)) * 0x9E3779B97F4A7C15ull;
+				plane.Parts ^= plane.Parts >> 32;
 			}
 		}
 
-		for (Wall& wall : found)
+		// a wall of the same faces stays as it is (a step of 128 u changes few), the others go
+		for (size_t i = 0; i < Walls.size(); ++i)
 		{
-			Stitch(wall);
-			Walls.push_back(std::move(wall));
+			if (Walls[i].Mesh != HULLS)
+				continue;
+			const auto it = index.find(Walls[i].Key);
+			if (it != index.end() && planes[it->second].Parts == Walls[i].Parts)
+				planes[it->second].Old = static_cast<int>(i);
+			else
+				Keep(Walls[i]);
 		}
+
+		const ULONGLONG now = GetTickCount64();
+		std::vector<Wall> found;
+		found.reserve(planes.size());
+		for (const Plane& plane : planes)
+		{
+			if (plane.Old >= 0)
+			{
+				Wall& wall = found.emplace_back(std::move(Walls[plane.Old]));
+				for (Lip& lip : wall.Lips)
+					if (lip.Since && now - lip.Since >= TRIES_LIFE)
+					{
+						lip.Since = 0;
+						lip.Standing.assign(lip.Pieces, Untested);
+						lip.Ducked.assign(lip.Pieces, Untested);
+						lip.FloorStanding.clear();
+						lip.FloorDucked.clear();
+					}
+				continue;
+			}
+
+			Wall& wall = found.emplace_back(*parts[plane.First].pOf);
+			wall.Key = plane.Key;
+			wall.Parts = plane.Parts;
+			for (int part = parts[plane.First].Next; part >= 0; part = parts[part].Next)
+				for (const Lip& lip : parts[part].pOf->Lips)
+					if ((lip.Top ? wall.Tops : wall.Lips.size() - wall.Tops) < MAX_LIPS)
+					{
+						wall.Tops += lip.Top;
+						wall.Lips.push_back(lip);
+					}
+			Stitch(wall);
+		}
+
+		std::erase_if(Walls, [](const Wall& wall) { return wall.Mesh == HULLS; });
+		Walls.insert(Walls.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
 		++WallsVersion;
 	}
 
@@ -502,19 +581,31 @@ namespace
 		Queue.clear();
 		QueueVersion = WallsVersion;
 		QueueTime = GetTickCount64();
+		const float reach = (std::max)(TEST_REACH, Distance());
 
 		for (size_t w = 0; w < Walls.size(); ++w)
 		{
 			for (size_t l = 0; l < Walls[w].Lips.size(); ++l)
 			{
 				const Lip& lip = Walls[w].Lips[l];
+				const float ax = origin.x - lip.A.x, ay = origin.y - lip.A.y;
+				const float across = ax * lip.Dir.y - ay * lip.Dir.x, beside = ax * lip.Dir.x + ay * lip.Dir.y;
 				for (int ducked = 0; ducked < 2; ++ducked)
 				{
-					const std::vector<uint8_t>& states = lip.States(ducked != 0);
-					const bool carries = lip.Any(ducked != 0);
 					const float top = ducked ? DUCK_TOP : STAND_TOP;
 
-					for (int piece = 0; piece < lip.Pieces; ++piece)
+					// the pieces in reach (one more each side: the test of each stays)
+					const float up = lip.A.z - top - origin.z, left = reach * reach - across * across - up * up;
+					if (left < -64.f)
+						continue;
+					const float half = std::sqrt((std::max)(left, 0.f)) + 2.f * PIECE;
+					const int from = (std::max)(static_cast<int>((beside - half) / PIECE), 0), to = (std::min)(static_cast<int>((beside + half) / PIECE) + 1, lip.Pieces);
+					if (from >= to)
+						continue;
+
+					const std::vector<uint8_t>& states = lip.States(ducked != 0);
+					const bool carries = lip.Any(ducked != 0);
+					for (int piece = from; piece < to; ++piece)
 					{
 						// every third place first, the rest only of a lip that holds at one of them
 						if (states[piece] != Untested || (!carries && lip.Pieces > 3 && piece % 3 != 1))
@@ -525,7 +616,6 @@ namespace
 
 						Pending pending;
 						pending.Distance = dx * dx + dy * dy + dz * dz;
-						const float reach = (std::max)(TEST_REACH, Distance());
 						if (pending.Distance > reach * reach)
 							continue;
 
@@ -599,7 +689,7 @@ namespace
 				lip.Since = GetTickCount64();
 
 			const bool carried = lip.Any(pending.Ducked);
-			states[pending.Piece] = TryPiece(lip, pending.Piece, pending.Ducked, carried ? SAMPLES * 3 : SAMPLES, Trying.Sample, until);
+			states[pending.Piece] = TryPiece(lip, pending.Piece, pending.Ducked, carried ? SAMPLES_KNOWN : SAMPLES, Trying.Sample, until);
 			if (states[pending.Piece] == Untested)
 			{
 				Queue.push_back(pending);
@@ -837,7 +927,7 @@ namespace
 				continue;
 
 			wall.Seen = now;
-			if (Length(Sub(wall.Centre, origin)) > RECOLLECT)
+			if (Length(Sub(wall.Centre, origin)) > RECOLLECT || wall.Flat < CollectFlat())   // the lines came on, the slider went up
 			{
 				wall.Centre = origin;
 				Collect(wall);
@@ -925,6 +1015,12 @@ namespace HeadLips
 		ReleaseSRWLockExclusive(&LinesLock);
 	}
 
+
+	bool Holds(const Lip& lip, int piece, bool ducked)
+	{
+		int sample = 0;
+		return TryPiece(lip, piece, ducked, SAMPLES * 3, sample, DBL_MAX) == Carries;
+	}
 
 	void See(const CGameTrace& hit, const Vector3D& start, const Vector3D& end, const Vector3D& origin)
 	{

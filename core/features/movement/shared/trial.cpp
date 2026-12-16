@@ -74,14 +74,14 @@ namespace
 		return RunCommandTrial::Unpredicted(ctx.Controller, ctx.Pawn, pCommand, ctx.Before);
 	}
 
-	bool RunOne(CUserCmd* pCommand, TrialContext& ctx, MovementInternal::TrialPlayer& after)
+	bool RunOne(CUserCmd* pCommand, TrialContext& ctx, MovementInternal::TrialPlayer& after, int ticks = 1)
 	{
 		after = MovementInternal::TrialPlayer{};
 		const uintptr_t pawn = reinterpret_cast<uintptr_t>(ctx.Pawn);
-		RunCommandTrial::Run(ctx.Controller, ctx.Pawn, pCommand, ctx.Before, 1, [&](int) -> bool
+		RunCommandTrial::Run(ctx.Controller, ctx.Pawn, pCommand, ctx.Before, ticks, [&](int tick) -> bool
 			{
 				ReadPlayer(pawn, ctx.Services, reinterpret_cast<uintptr_t>(ctx.Controller), after);
-				return true;
+				return tick >= ticks;
 			}, false);
 		return after.Ok;
 	}
@@ -89,13 +89,13 @@ namespace
 
 namespace MovementInternal
 {
-	bool TrialTick(CUserCmd* pCommand, TrialPlayer& start, TrialPlayer& after)
+	bool TrialTick(CUserCmd* pCommand, TrialPlayer& start, TrialPlayer& after, int ticks)
 	{
 		TrialContext ctx;
 		if (!Prepare(pCommand, ctx, &start))
 			return false;
 
-		return RunOne(pCommand, ctx, after);
+		return RunOne(pCommand, ctx, after, ticks);
 	}
 
 	bool TrialJumpAt(CUserCmd* pCommand, float when, TrialPlayer& after, bool held, bool duckPulse)
@@ -138,13 +138,13 @@ namespace MovementInternal
 		return ran && after.Velocity.z > 50.f && !(after.Flags & FL_ONGROUND);
 	}
 
-	bool TrialFall(CUserCmd* pCommand, bool duck, bool heldBefore, int ticks, bool& landed, float& z)
+	int TrialFall(CUserCmd* pCommand, bool duck, bool heldBefore, int ticks, bool& landed, float& z)
 	{
 		landed = false;
 		z = 0.f;
 		TrialContext ctx;
 		if (!Prepare(pCommand, ctx, nullptr))
-			return false;
+			return 0;
 
 		CBaseUserCmdPB* pBase = pCommand->CSGOUserCmd.BaseUserCmd;
 		auto& subtickMoves = pBase->SubtickMoves;
@@ -157,7 +157,7 @@ namespace MovementInternal
 		if ((toggle && !AddStep(pCommand, IN_DUCK, duck, 0.f, 0.f, 0.f, true, false, false)) || !subtickMoves.pRep)
 		{
 			TrickCore::SetStepCount(pCommand, count);
-			return false;
+			return 0;
 		}
 
 		CSubtickMoveStep* saved[MAX_SUBTICK_STEPS + 4] = {};
@@ -165,7 +165,7 @@ namespace MovementInternal
 		if (added > MAX_SUBTICK_STEPS + 4)
 		{
 			TrickCore::SetStepCount(pCommand, count);
-			return false;
+			return 0;
 		}
 
 		for (int i = 0; i < added; i++)
@@ -177,8 +177,10 @@ namespace MovementInternal
 
 		const uintptr_t pawn = reinterpret_cast<uintptr_t>(ctx.Pawn);
 		const uint32_t flags = Field("C_BaseEntity", "m_fFlags");
-		const int ran = RunCommandTrial::Run(ctx.Controller, ctx.Pawn, pCommand, ctx.Before, ticks, [&](int) -> bool
+		int ran = 0; // Run's own count has the replayed cmds in
+		RunCommandTrial::Run(ctx.Controller, ctx.Pawn, pCommand, ctx.Before, ticks, [&](int tick) -> bool
 			{
+				ran = tick;
 				if (!(Read<uint32_t>(pawn, flags, 0) & FL_ONGROUND))
 					return false;
 
@@ -195,6 +197,6 @@ namespace MovementInternal
 		if (pState)
 			pState->ButtonPressed = pressed;
 
-		return ran > 0;
+		return ran;
 	}
 }

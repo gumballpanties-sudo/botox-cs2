@@ -1945,6 +1945,17 @@ namespace n_variables
 		ADD_VARIABLE( bool, m_mv_corner_stuck_visualize, false );
 		ADD_VARIABLE( bool, m_mv_corner_stuck_steer, false );
 		ADD_VARIABLE( float, m_mv_corner_stuck_steer_range, 32.f );
+		/* appended 12-16: pixel finder ( botox csgo drag scan ) */
+		ADD_VARIABLE( bool, m_pixel_finder, false );
+		ADD_VARIABLE( key_bind_t, m_pixel_finder_key, key_bind_t( 0, 1 ) );
+		ADD_VARIABLE( bool, m_pixel_finder_texturebugs, true );
+		ADD_VARIABLE( c_color, m_pixel_finder_texturebugs_color, c_color( 0, 200, 255, 255 ) );
+		ADD_VARIABLE( bool, m_pixel_finder_bounces, true );
+		ADD_VARIABLE( c_color, m_pixel_finder_bounces_color, c_color( 255, 0, 0, 255 ) );
+		ADD_VARIABLE( bool, m_pixel_finder_headsurfs, true );
+		ADD_VARIABLE( c_color, m_pixel_finder_headsurfs_color, c_color( 0, 255, 0, 255 ) );
+		ADD_VARIABLE( bool, m_pixel_finder_length, true );
+		ADD_VARIABLE( bool, m_mv_head_surf_turn, false ); /* appended 12-16: hs "change direction" */
 #ifdef _DEBUG
 		ADD_VARIABLE( bool, m_debugger_visual, false );
 		ADD_VARIABLE( bool, m_disable_interp, false );

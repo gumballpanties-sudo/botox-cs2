@@ -736,6 +736,7 @@ void f_practice::on_paint( )
 	practice_think( pawn );
 	n_practice::rec_paint( );
 	n_practice::dist_paint( );
+	n_practice::finder_paint( );
 
 	std::scoped_lock lock( s_draw_mutex );
 	s_ready.swap( s_building );
@@ -764,6 +765,7 @@ void f_practice::on_create_move( CUserCmd* cmd )
 	C_CSPlayerPawn* const pawn = Globals::LocalPlayerPawn;
 	n_practice::rec_create_move( cmd );
 	n_practice::dist_create_move( cmd );
+	n_practice::finder_create_move( cmd );
 	jump_stats_cmd( cmd, pawn );
 }
 
@@ -777,6 +779,7 @@ void f_practice::on_level_init( const char* map )
 {
 	n_practice::rec_level( map ? map : "" );
 	n_practice::dist_level( );
+	n_practice::finder_level( );
 	s_js = { };
 }
 
@@ -784,5 +787,6 @@ void f_practice::on_level_shutdown( )
 {
 	n_practice::rec_level( "" );
 	n_practice::dist_level( );
+	n_practice::finder_level( );
 	s_js = { };
 }

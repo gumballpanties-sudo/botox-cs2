@@ -384,6 +384,7 @@ void n_menu::impl_t::tab_movement( )
 						ImGui::Label( "head surf keybind" );
 						ImGui::Keybind( "head surf key", &GET_VARIABLE( g_variables.m_mv_head_surf_key, key_bind_t ) );
 						ImGui::Checkbox( "reverse & brake##mvhsbrake", &GET_VARIABLE( g_variables.m_mv_head_surf_reverse_brake, bool ) );
+						ImGui::Checkbox( "change direction##mvhsturn", &GET_VARIABLE( g_variables.m_mv_head_surf_turn, bool ) );
 						ImGui::Checkbox( "use duck pose##mvhsduck", &GET_VARIABLE( g_variables.m_mv_head_surf_duck_pose, bool ) );
 						ImGui::Checkbox( "advanced##mvhsadv", &GET_VARIABLE( g_variables.m_mv_head_surf_advanced, bool ) );
 						if ( GET_VARIABLE( g_variables.m_mv_head_surf_advanced, bool ) )
@@ -568,6 +569,24 @@ void n_menu::impl_t::tab_movement( )
 					[ & ]( ) {
 						ImGui::Label( "point key" );
 						ImGui::Keybind( "distance calculator key", &GET_VARIABLE( g_variables.m_dist_calc_key, key_bind_t ) );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
+			ImGui::Checkbox( "pixel finder", &GET_VARIABLE( g_variables.m_pixel_finder, bool ) );
+			if ( GET_VARIABLE( g_variables.m_pixel_finder, bool ) ) {
+				ImGui::OptionPopup(
+					"pixel finder settings",
+					[ & ]( ) {
+						ImGui::Label( "scan key ( hold on a wall, drag, let go )" );
+						ImGui::Keybind( "pixel finder key", &GET_VARIABLE( g_variables.m_pixel_finder_key, key_bind_t ) );
+						ImGui::Checkbox( "texturebugs", &GET_VARIABLE( g_variables.m_pixel_finder_texturebugs, bool ) );
+						ImGui::ColorEdit4( "##pixel finder texturebug color", &GET_VARIABLE( g_variables.m_pixel_finder_texturebugs_color, c_color ), color_picker_alpha_flags );
+						ImGui::Checkbox( "bounces", &GET_VARIABLE( g_variables.m_pixel_finder_bounces, bool ) );
+						ImGui::ColorEdit4( "##pixel finder bounce color", &GET_VARIABLE( g_variables.m_pixel_finder_bounces_color, c_color ), color_picker_alpha_flags );
+						ImGui::Checkbox( "headsurfs", &GET_VARIABLE( g_variables.m_pixel_finder_headsurfs, bool ) );
+						ImGui::ColorEdit4( "##pixel finder headsurf color", &GET_VARIABLE( g_variables.m_pixel_finder_headsurfs_color, c_color ), color_picker_alpha_flags );
+						ImGui::Checkbox( "draw length", &GET_VARIABLE( g_variables.m_pixel_finder_length, bool ) );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}

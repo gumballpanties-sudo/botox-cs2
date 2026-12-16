@@ -353,13 +353,16 @@ void n_practice::dist_render( ImDrawList* list )
 		line = s_line;
 	}
 	static float offset = 0.f;
-	offset              = std::fmod( offset + 50.f * ImGui::GetIO( ).DeltaTime, 20.f );
-	if ( !line.on )
-		return;
+	if ( line.on )
+		dashed_line( list, line.a, line.b, offset );
+}
+
+void n_practice::dashed_line( ImDrawList* list, const ImVec2& sa, const ImVec2& sb, float& offset )
+{
+	offset = std::fmod( offset + 50.f * ImGui::GetIO( ).DeltaTime, 20.f );
 
 	/* clip to screen: a point near the camera plane projects 1e6+ px away */
 	const ImVec2 view = ImGui::GetIO( ).DisplaySize;
-	const ImVec2 sa = line.a, sb = line.b;
 	const float dx = sb.x - sa.x, dy = sb.y - sa.y;
 	const float p[ 4 ] = { -dx, dx, -dy, dy }, q[ 4 ] = { sa.x, view.x - sa.x, sa.y, view.y - sa.y };
 	float t0 = 0.f, t1 = 1.f;

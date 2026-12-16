@@ -97,6 +97,13 @@ namespace n_practice
 	void dist_paint( );
 	void dist_render( ImDrawList* list );
 	void dist_level( );
+	/* render thread: dashes accent / grey running along a -> b, offset = the line's own clock */
+	void dashed_line( ImDrawList* list, const ImVec2& a, const ImVec2& b, float& offset );
+
+	/* ---- pixel_finder.cpp ---- */
+	void finder_create_move( CUserCmd* cmd );
+	void finder_paint( );
+	void finder_level( );
 
 	/* ---- points_hud.cpp ---- */
 	void points_render( );

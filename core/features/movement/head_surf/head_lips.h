@@ -62,6 +62,9 @@ namespace HeadLips
 	void Update(const Vector3D& origin, bool onGround, float top);
 	void Reset();
 
+	// one piece tried now, as long as it takes (up to 180 traces): the hull's top carries on it (pixel finder)
+	bool Holds(const Lip& lip, int piece, bool ducked);
+
 	// the wall a trace hit
 	void See(const CGameTrace& hit, const Vector3D& start, const Vector3D& end, const Vector3D& origin);
 
@@ -103,8 +106,8 @@ template<class Lip> unsigned stitch(std::vector<Lip>& lips)
 {
     constexpr unsigned limit=256;
     if(lips.size()<2||lips.size()>limit)return 0;
-    struct Span{double x{},y{},z{},bx{},by{},nx{},ny{};unsigned parent{},parts=1;};
-    std::array<Span,limit> spans{};const auto count=unsigned(lips.size());
+    struct Span{double x,y,z,bx,by,nx,ny;unsigned parent,parts;};
+    std::array<Span,limit> spans;const auto count=unsigned(lips.size());
     for(unsigned i=0;i<count;++i){const auto& l=lips[i];spans[i]={l.A.x,l.A.y,l.A.z,l.B.x,l.B.y,l.Normal.x,l.Normal.y,i,1};}
     const auto root=[&](unsigned i){while(spans[i].parent!=i)i=spans[i].parent;return i;};
     unsigned joins=0;

@@ -55,6 +55,7 @@ namespace Variables::Misc
 	inline bool HeadSurfSimple = false;
 	inline int HeadSurfDistance = 500;
 	inline bool HeadSurfReverseBrake = false; // "endpoint braking": off = no brake / reverse at a lip end
+	inline bool HeadSurfTurn = false;         // "change direction": a key held back along the lip turns the ride around
 	inline bool HeadSurfAdvanced = false;     // "advanced": head surf + texturebug seam solver race per cmd
 	inline float HeadSurfAdvancedMs = 9.f;    // "CPU allowance" 1 .. 50
 	inline bool HeadSurfDuckPose = false;     // the leg surf engine's head mode may duck (user: opt-in, default off)

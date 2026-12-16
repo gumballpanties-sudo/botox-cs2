@@ -279,7 +279,12 @@ namespace AirModel
 		out.ApexFloor = -(0.015625f * (Gravity() * 0.5f));
 	}
 
-	void Tick(Rules& world, Player& player, float wishX, float wishY, float strength, float time)
+	void Land(Rules& world, Player& player)
+	{
+		Categorize(world, player);
+	}
+
+	void Tick(Rules& world, Player& player, float wishX, float wishY, float strength, float time, bool land)
 	{
 		// AirMove 0x1808e5bab: the jump's apex flag is read (and cleared) once vz is no longer rising
 		bool apex = false;
@@ -316,7 +321,8 @@ namespace AirModel
 			player.Velocity.y += late.y;
 			player.Velocity.z -= half;
 		}
-		Categorize(world, player);
+		if (land)
+			Categorize(world, player);
 	}
 
 	void Free(const Rules& world, Player& player, float wishX, float wishY, float strength)

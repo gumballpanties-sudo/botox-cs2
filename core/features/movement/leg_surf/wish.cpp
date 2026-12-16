@@ -2,7 +2,10 @@
 #include "leg_surf_internal.h"
 #endif
 
+#include "angle.h"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace LegSurf
@@ -10,8 +13,6 @@ namespace LegSurf
 	namespace
 	{
 		constexpr double DT = 0.015625;
-
-		double Rad(double deg) { return deg * 3.141592653589793 / 180.0; }
 
 		// velocity gain of one piece: half accel before the move, half after, same wish dir
 		double PieceGain(double add, double full)
@@ -25,25 +26,43 @@ namespace LegSurf
 		}
 
 		// 24 steps on [-90, 90]: smallest angle whose value reaches want (f assumed rising)
-		template <class F> double Bisect(F f, double want, bool& solved)
+		template <class F> double Bisect(F f, double want, bool& solved, Angle& at)
 		{
-			double lo = -90.0, hi = 90.0;
-			double fLo = f(-90.0);
-			if (fLo <= want && want <= f(90.0))
+			static const Angle LOW = Angle::Deg(-90.0), HIGH = Angle::Deg(90.0);
+			static const std::array<Angle, 24> STEPS = []
 			{
+				std::array<Angle, 24> a;
+				for (int i = 0; i < 24; i++)
+					a[i] = Angle::Deg(std::ldexp(90.0, -i));
+				return a;
+			}();
+			double lo = -90.0, hi = 90.0;
+			double fLo = f(LOW);
+			if (fLo <= want && want <= f(HIGH))
+			{
+				Angle low = LOW;
+				at = HIGH;
 				for (int i = 0; i < 24; i++)
 				{
 					double mid = 0.5 * (hi + lo);
-					double v = f(mid);
+					const Angle m = low.Plus(STEPS[i]);
+					double v = f(m);
 					if (want <= v)
+					{
 						hi = mid;
+						at = m;
+					}
 					if (v < want)
+					{
 						lo = mid;
+						low = m;
+					}
 				}
 				solved = true;
 				return hi;
 			}
 			solved = false;
+			at = want < fLo ? LOW : HIGH;
 			return want < fLo ? -90.0 : 90.0;
 		}
 
@@ -53,9 +72,9 @@ namespace LegSurf
 			double a2 = 0.0, rem = 0.0;
 
 			// frame-y travel over the tick with piece 1 at a1; piece 2 is solved so the tick ends at vyTarget
-			double Eval(double a1)
+			double Eval(const Angle& a1)
 			{
-				double r = Rad(a1), c = std::cos(r), s = std::sin(r);
+				const double c = a1.C, s = a1.S;
 				double add = cap - (c * vx + vy * s);
 				double vxg = 0.0, vyg = 0.0, d1 = 0.0;
 				if (add > 0.0)
@@ -70,16 +89,13 @@ namespace LegSurf
 				}
 				double vx1 = vxg + vx, vy1 = vyg + vy;
 				double need = vyTarget - vy1;
-				auto gainY = [&](double a)
-				{
-					double ra = Rad(a), ca = std::cos(ra), sa = std::sin(ra);
-					return sa * PieceGain(cap - (ca * vx1 + sa * vy1), f2 * k);
-				};
+				auto gainY = [&](const Angle& a) { return a.S * PieceGain(cap - (a.C * vx1 + a.S * vy1), f2 * k); };
 				bool solved;
-				a2 = Bisect(gainY, need, solved);
+				Angle at2;
+				a2 = Bisect(gainY, need, solved, at2);
 				double p1 = vy * f1 * DT + d1;
 				rem = gap - p1;
-				double r2 = Rad(a2), c2 = std::cos(r2), s2 = std::sin(r2);
+				const double c2 = at2.C, s2 = at2.S;
 				double add2 = cap - (c2 * vx1 + s2 * vy1);
 				double d2 = add2 > 0.0 ? s2 * f2 * DT * (std::min)(add2, f2 * k * 0.5) : 0.0;
 				return f2 * vy1 * DT + p1 + d2;
@@ -105,8 +121,9 @@ namespace LegSurf
 		m.f2 = 1.0 - m.f1;
 		double want = static_cast<double>(s.Gap) - hold;
 		bool solved;
-		double a1 = Bisect([&](double a) { return m.Eval(a); }, want, solved);
-		double total = m.Eval(a1);
+		Angle at1;
+		double a1 = Bisect([&](const Angle& a) { return m.Eval(a); }, want, solved, at1);
+		double total = m.Eval(at1);
 		HeaderOut(s, n, a1, m.a2, out);
 		if (gapAtCut)
 			*gapAtCut = m.rem;
@@ -119,18 +136,23 @@ namespace LegSurf
 	{
 		double f2 = 1.0 - n * DT, fdt = f2 * DT;
 		double cap = s.VMax, vx = s.VAlong, vy = s.VInto, lim = 0.5 * s.AccelTick * accelScale * f2;
-		auto g = [&](double a)
+		auto g = [&](const Angle& a)
 		{
-			double r = Rad(a), c = std::cos(r), sn = std::sin(r);
-			double add = cap - (vx * c + vy * sn);
-			return add > 0.0 ? sn * (std::min)(add, lim) * fdt : 0.0;
+			double add = cap - (vx * a.C + vy * a.S);
+			return add > 0.0 ? a.S * (std::min)(add, lim) * fdt : 0.0;
 		};
+		static const Angle NEXT = Angle::Deg(0.0001), QUARTER = Angle::Deg(45.0);
+		Angle low = Angle::Deg(90.0), step = QUARTER;
 		double lo = 90.0, hi = 180.0;
-		for (int i = 0; i < 20; i++)
+		for (int i = 0; i < 20; i++, step = step.Half())
 		{
 			double mid = 0.5 * (hi + lo);
-			if (g(mid) < g(mid + 0.0001))
+			const Angle m = low.Plus(step);
+			if (g(m) < g(m.Plus(NEXT)))
+			{
 				lo = mid;
+				low = m;
+			}
 			else
 				hi = mid;
 		}
@@ -143,19 +165,19 @@ namespace LegSurf
 		double f1 = n * DT, f2 = end - f1;
 		auto travel = [&](double pvx, double pvy, double f)
 		{
-			return [=](double a)
+			return [=](const Angle& a)
 			{
-				double r = Rad(a), c = std::cos(r), sn = std::sin(r);
-				double add = cap - (pvx * c + pvy * sn);
-				double d = add > 0.0 ? sn * (std::min)(add, f * k * 0.5) * (f * DT) : 0.0;
+				double add = cap - (pvx * a.C + pvy * a.S);
+				double d = add > 0.0 ? a.S * (std::min)(add, f * k * 0.5) * (f * DT) : 0.0;
 				return pvy * f * DT + d;
 			};
 		};
 		bool ok1, ok2;
-		double a1 = Bisect(travel(vx, vy, f1), static_cast<double>(s.Gap) - gapAtCut, ok1);
-		double r = Rad(a1), c = std::cos(r), sn = std::sin(r);
+		Angle at1, at2;
+		double a1 = Bisect(travel(vx, vy, f1), static_cast<double>(s.Gap) - gapAtCut, ok1, at1);
+		const double c = at1.C, sn = at1.S;
 		double tot = PieceGain(cap - (c * vx + vy * sn), f1 * k);
-		double a2 = Bisect(travel(c * tot + vx, sn * tot + vy, f2), gapAtCut - endGap, ok2);
+		double a2 = Bisect(travel(c * tot + vx, sn * tot + vy, f2), gapAtCut - endGap, ok2, at2);
 		HeaderOut(s, n, a1, a2, out);
 		return ok1 && ok2;
 	}

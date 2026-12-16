@@ -57,6 +57,18 @@ namespace EdgePolicy
 
 	using TraceFn = Met (*)(void* pContext, const Vec& start, const Vec& end, Vec& normal, float& fraction);
 
+	// surf glue: the pushes that keep a stopped hull dead still on a level lip. They hang on the last bits of the origin, and a
+	// full stop does not move it: what held once holds again. Kept by the caller from command to command.
+	struct RestPlans
+	{
+		Vec Origin;
+		Move Moves[6];
+		int Count = 0;
+		int Known = -1;          // can a hull rest here: -1 not looked at, 0 no, 1 yes
+		Move Flips[2][4];        // speed flip: the last pushes that held, by the way the hull went. Mostly they hold again
+		int FlipCount[2]{};
+	};
+
 	struct Input
 	{
 		Vec Origin;
@@ -77,6 +89,7 @@ namespace EdgePolicy
 		bool PreserveProgress = false; // head surf opts in, the risebug keeps its policy
 		bool AllowEndBrake = true;
 		bool Brake = false;                  // surf glue (head surf): the push against the travel first, the slowest end wins
+		RestPlans* Rest = nullptr;           // set (surf glue): full stops the next commands can keep come first
 		double Offset = 0.0;                 // Brake: how far along the stop the hull is, steered back to 0
 		double HoldCeil = 0.0;               // > 0 (head surf): a hold / catch ending farther off the wall than this costs, and is pulled back
 		EvaluateAtFn EvaluateAt = nullptr;   // set (head surf): a catch is run again from starts 1 ulp off, one that drops there costs
@@ -98,6 +111,7 @@ namespace EdgePolicy
 	{
 		Kind What = Kind::None;
 		bool ProgressLost = false, EndpointStop = false, EndpointBraking = false;
+		bool Rest = false;      // a full stop that can be kept
 		EdgePolicy::Move Move;
 		Outcome Result;
 		int Rail = -1;          // index in Input::Rails
@@ -125,6 +139,19 @@ namespace EdgePolicy
 
 	// Falling from here onto a level edge: whether the command that passes it can catch, and in how many commands that is.
 	bool LevelPhase(double inside, double velocityZ, double halfFall, double accel, int& commands);
+
+	// Surf glue, speed flip: how far along the wall speed of an end is from where the next move stands still (in.Rest set)
+	double FlipMiss(const Input& in, const Outcome& outcome);
+
+	// 64ths of the command to push the other way first for it to end there (below 1: none)
+	double FlipFirst(const Input& in);
+
+	// the push that changes the speed across the wall by `target` (> 0 toward it) and goes along by `side`
+	bool PushFor(const Input& in, double side, double target, Move& move);
+
+	// The last piece (`part` of the tick, `piece` = the input at its start, its acceleration and fall) after a first piece the other way:
+	// the push back along the wall that keeps the lip and ends nearest the flip speed
+	bool FlipPiece(const Input& in, const Input& piece, double part, double inside, int tries, EvaluateFn evaluate, void* pContext, Move& move, Outcome& end);
 
 	// the same far off: no command catches there at all
 	bool HopelessPhase(double inside, double velocityZ, double halfFall, double accel);

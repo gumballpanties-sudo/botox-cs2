@@ -55,7 +55,9 @@ namespace AirModel
 	void Build(uintptr_t pawn, uintptr_t services, Rules& out);
 
 	// Into a direction (unit, flat) with a part of the full key (0: nothing pressed); `time`: a piece of a tick.
-	void Tick(Rules& world, Player& player, float wishX, float wishY, float strength, float time = 0.015625f);
+	// land false: without its ground check (Land)
+	void Tick(Rules& world, Player& player, float wishX, float wishY, float strength, float time = 0.015625f, bool land = true);
+	void Land(Rules& world, Player& player);
 
 	// the same with nothing in the way
 	void Free(const Rules& world, Player& player, float wishX, float wishY, float strength);

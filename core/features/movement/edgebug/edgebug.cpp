@@ -497,9 +497,13 @@ namespace
 		std::uint32_t resume_cmd = 0;
 		int base_rot = 0;             // pass 0 slot the last search's budget cut at
 		int scout_job = 0;            // the scout's next shape
+		int dry_jobs = 0;             // shapes flown in a row with no plan, for one contact ( its cmd ) on one path
+		int dry_contact = 0;
+		bool dry_duck = false;
+		Vector3D dry_velocity;
 		Clock::time_point search_end{ };
 		bool key_on = false;
-		int n_vz = 0, n_air = 0, n_run = 0, n_hit = 0;
+		int n_vz = 0, n_air = 0, n_run = 0, n_hit = 0, n_dry = 0;
 		ULONGLONG next_report = 0;
 	} eb;
 
@@ -522,6 +526,7 @@ namespace
 	// share of "max turn" a scout shape may use, tried in this order ( 12-13: no order, no limit = circles for an eb a nudge gives )
 	constexpr float k_scout_turn[] = { 0.3f, 1.f };
 	constexpr int k_scout_tiers    = static_cast< int >( std::size( k_scout_turn ) );
+	constexpr int k_scout_jobs     = static_cast< int >( Shape::count ) * 4; // a tier: both sides, both stances
 
 	// ---- edge skip state ----
 
@@ -780,9 +785,9 @@ namespace
 		if ( !eb.found || replan || verify ) do {
 			if ( const ULONGLONG now = GetTickCount64( ); now >= eb.next_report ) {
 				eb.next_report = now + 1000;
-				if ( eb.n_vz || eb.n_air || eb.n_run )
-					MESSAGE_INFO( "[eb] gates vz=%d air=%d run=%d hit=%d", eb.n_vz, eb.n_air, eb.n_run, eb.n_hit );
-				eb.n_vz = eb.n_air = eb.n_run = eb.n_hit = 0;
+				if ( eb.n_vz || eb.n_air || eb.n_run || eb.n_dry )
+					MESSAGE_INFO( "[eb] gates vz=%d air=%d run=%d hit=%d dry=%d", eb.n_vz, eb.n_air, eb.n_run, eb.n_hit, eb.n_dry );
+				eb.n_vz = eb.n_air = eb.n_run = eb.n_hit = eb.n_dry = 0;
 			}
 			if ( !set.rising && root.velocity.z >= ( mode >= 1 ? -4.f : -10.f ) ) {
 				eb.n_vz++;
@@ -799,6 +804,22 @@ namespace
 			}
 			eb.steer_since_plan = 0.f;
 			eb.plan_count       = 0;
+			// every shape flown for this contact, no plan: the last ticks before it only reach less of the same
+			const int contact_cmd = static_cast< int >( cmd->CommandNumber ) + reach_tick;
+			if ( eb.found || eb.resume_cmd + 1 != cmd->CommandNumber || std::abs( contact_cmd - eb.dry_contact ) > 2 ||
+			     user_duck != eb.dry_duck || TrickCore::Length2D( root.velocity - eb.dry_velocity ) > 20.f ) {
+				eb.dry_jobs     = 0;
+				eb.dry_contact  = contact_cmd;
+				eb.dry_duck     = user_duck;
+				eb.dry_velocity = root.velocity;
+			}
+			const bool dry = eb.dry_jobs >= k_scout_tiers * k_scout_jobs;
+			if ( dry && reach_tick >= 1 && reach_tick <= 8 ) {
+				eb.resume_cmd        = cmd->CommandNumber;
+				eb.last_contact_tick = reach_tick;
+				eb.n_dry++;
+				break;
+			}
 			const int want_paths = steer ? set.paths : 1;
 			bool verified        = false;
 			const auto enough    = [ & ] { return verified || eb.plan_count >= want_paths; };
@@ -873,6 +894,8 @@ namespace
 			                          std::chrono::duration< double, std::micro >( Clock::now( ) - MovementInternal::CmdClockStart ).count( ) ) *
 			                        ( es_wants_clock ? 0.5 : 1.0 );
 			budget.limit_us       = std::max( 0.0, std::min( ask.share * 1000000.0 * k_ipt, cmd_left ) );
+			if ( dry || replan ) // a replan has a plan to fly meanwhile: its shapes go round over the cmds
+				budget.limit_us *= 0.5;
 			double worst_run_us = 0.0;
 			bool run_cut        = false; // the last run ended on the budget, no verdict
 			const int duck_retry  = 3;
@@ -1295,7 +1318,7 @@ namespace
 			// SCOUT: shapes on the air model, finds run through the game ( eb_scout.h )
 			int scout_ok = 0, scout_bad = 0;
 			const auto scout_pass = [ & ] {
-				scout.runs = scout.ticks = 0;
+				scout.runs = scout.ticks = scout.clear.count = 0;
 				// mouse rate is your own keys: runs with autostrafe to edge off too, the shapes do not
 				const bool rate_on = ( user_fwd || user_left ) && std::fabs( delta ) >= 0.05f;
 				if ( !set.scout || !( autostrafe || rate_on ) || verified || !host.services )
@@ -1305,6 +1328,8 @@ namespace
 					return TrickCore::Read< float >( host.services, TrickCore::Field( "CCSPlayer_MovementServices", "m_flAccumulatedJumpError" ), 0.f );
 				};
 				AirModel::Build( pawn, host.services, scout.rules );
+				scout.duck_rules = scout.rules;
+				scout.duck_rules.MaxSpeed *= ( 1.f * 0.34f + 1.f ) - 1.f;
 				bool read = false;
 				RunCommandTrial::CommandStart( host.controller, host.pawn, cmd, [ & ] {
 					scout.root             = { };
@@ -1323,6 +1348,7 @@ namespace
 				scout.course_yaw    = eb.course_yaw;
 				scout.course_valid  = eb.course_valid;
 				scout.cone          = set.max_angle;
+				scout.strict        = mode == 2;
 				// a find still needs its run through the game: ~60 us + ~25 us a tick ( log 12-13 )
 				const double spare = std::min( budget.limit_us * 0.25, 60.0 + 25.0 * ( reach_tick + 6 ) );
 				const auto expired = [ & ] { return budget.used_us( ) + spare >= budget.limit_us || enough( ); };
@@ -1349,7 +1375,6 @@ namespace
 					} );
 				};
 				const bool first_duck = scout.root.Ducked;
-				constexpr int k_jobs  = static_cast< int >( Shape::count ) * 4;
 				const float shift     = static_cast< float >( cmd->CommandNumber * 0.6180339887498949 - std::floor( cmd->CommandNumber * 0.6180339887498949 ) ) - 0.5f;
 				const int full_limit  = scout.limit;
 				struct
@@ -1362,6 +1387,13 @@ namespace
 				stances[ 0 ].on  = allow_stand;
 				stances[ 1 ].on  = allow_duck;
 				const auto found = [ & ]( const Scout::Out& at, const std::array< ScoutStep, 129 >& steps ) {
+					for ( int p = 0; p < eb.plan_count; p++ )
+						if ( eb.plans[ p ].variant == 16 && ( eb.plans[ p ].end_pos - at.at ).Length( ) < 4.f )
+							return true;
+					if ( path_turn( at.tick + 2, [ & ]( const int p ) { return p <= at.tick ? scout.flown[ p ].Origin : at.at; } ) > set.max_turn ) {
+						turn_rej++;
+						return false;
+					}
 					script          = steps.data( );
 					script_last     = at.tick;
 					const int plans = eb.plan_count;
@@ -1369,7 +1401,7 @@ namespace
 					run_variant( 16, -1 );
 					if ( eb.plan_count > plans )
 						scout_ok++;
-					else if ( !same_plan )
+					else if ( !same_plan && !run_cut )
 						scout_bad++;
 					return eb.plan_count > plans || same_plan;
 				};
@@ -1397,8 +1429,9 @@ namespace
 						scout.limit = std::min( full_limit, st.touch + 3 );
 					script_duck      = duck != 0;
 					fam_now          = rate ? 17 : 10 + static_cast< int >( shape );
-					const float from = rate || !tier ? 0.f : shape_effort( shape, k_scout_turn[ tier - 1 ] * set.max_turn, st.horizon, speed, scout.rules.AirWishSpeed );
-					const float to   = rate ? 1.f : shape_effort( shape, k_scout_turn[ tier ] * set.max_turn, st.horizon, speed, scout.rules.AirWishSpeed );
+					const float cap  = Scout::push_cap( duck ? scout.duck_rules : scout.rules );
+					const float from = rate || !tier ? 0.f : shape_effort( shape, k_scout_turn[ tier - 1 ] * set.max_turn, st.horizon, speed, cap );
+					const float to   = rate ? 1.f : shape_effort( shape, k_scout_turn[ tier ] * set.max_turn, st.horizon, speed, cap );
 					if ( to > from )
 						scout.search( shape, side, from, to, 5, shift, 9, expired, found );
 					if ( !rate )
@@ -1407,8 +1440,8 @@ namespace
 				// gentlest first: a harder tier only when every shape of the one before came up empty. Nothing new turns up in an empty
 				// tier a cmd later ( same path, less time ), so the next cmd goes on where this one stopped
 				const bool carry  = eb.resume_cmd + 1 == cmd->CommandNumber && !eb.found;
-				const int total   = k_scout_tiers * k_jobs;
-				const int start   = carry ? eb.scout_job % total : 0;
+				const int total   = k_scout_tiers * k_scout_jobs;
+				const int start   = carry ? eb.scout_job % total : replan ? eb.scout_job % k_scout_jobs : 0;
 				const float speed = TrickCore::Length2D( root.velocity );
 				// mouse rate: the path you are flying turned less, your stance first. Lab: first when the shapes are off ( 5.8 -> 8.6 % ),
 				// before them it costs them 0.7 pts, so after
@@ -1426,22 +1459,31 @@ namespace
 				eb.scout_job = 0;
 				for ( int j = 0; j < total && autostrafe && !expired( ); j++ ) {
 					const int job  = ( start + j ) % total;
-					const int tier = job / k_jobs, at = job % k_jobs;
+					const int tier = job / k_scout_jobs, at = job % k_scout_jobs;
 					if ( eb.plan_count > 0 && at == 0 && j )
 						break; // paths of this tier only: no harder one next to a gentle plan
 					go( ( ( at & 1 ) != 0 ) == first_duck ? 0 : 1, static_cast< Shape >( at / 4 ), ( at & 2 ) ? -1.f : 1.f, tier, speed );
-					eb.scout_job = job + ( expired( ) ? 0 : 1 );
+					if ( eb.scout_job = job; !expired( ) ) {
+						eb.scout_job++;
+						if ( run_ticks > reach_tick + 10 ) // a window cut short leaves ticks unflown
+							eb.dry_jobs++;
+					}
 				}
 				if ( autostrafe )
 					rate_pass( );
 			};
 			scout_pass( );
+			// the passes below never had a first find after a scout that ran ( log 12-16: 0 of 105, lab 0 of 4044 ): only without one, or when
+			// the game refused its finds ( air model off )
+			const bool native = scout.runs == 0 || !autostrafe || ( scout_bad > 0 && eb.plan_count == 0 ) || TrickCore::Length2D( root.velocity ) < 1.f;
+			if ( native || eb.plan_count > 0 )
+				eb.dry_jobs = 0;
 
 			// PASS 0: every variant once, from where the last cmd's budget cut it
 			const int base_rot = !verify && eb.resume_cmd + 1 == cmd->CommandNumber ? eb.base_rot : 0;
 			int base_used = 0, base_last = -1;
 			bool base_cut = false;
-			for ( int idx = 0; idx < search_count && !enough( ); idx++ ) {
+			for ( int idx = 0; native && idx < search_count && !enough( ); idx++ ) {
 				const int v = variant_at( base_slot( idx, search_count, base_rot ) );
 				if ( user_move_dead && ( v == replay_variant || v == replay_variant + 1 ) )
 					continue;
@@ -1587,11 +1629,13 @@ namespace
 			};
 			// which of 0b / 0c spends the budget first flips every cmd ( exit is new, unscored: the log's fam 5 vs 8 / 9 finds say who wins )
 			const bool exit_first = set.lip_exit && ( cmd->CommandNumber & 1 ) != 0;
-			if ( exit_first )
-				exit_pass( );
-			refine_pass( );
-			if ( !exit_first )
-				exit_pass( );
+			if ( native ) {
+				if ( exit_first )
+					exit_pass( );
+				refine_pass( );
+				if ( !exit_first )
+					exit_pass( );
+			}
 
 			int sweep_first[ 8 ]{ }, sweep_last[ 8 ]{ };
 			int wide_runs = 0, bend_runs = 0, eb_runs = 0;
@@ -1684,9 +1728,10 @@ namespace
 					}
 				}
 			};
-			later_passes( );
+			if ( native )
+				later_passes( );
 			// carry wrapped ( every job left was tried last cmd ): start the later passes over in this cmd
-			if ( skip_jobs > 0 && jobs_run == 0 && !enough( ) && !out_of_budget( ) ) {
+			if ( native && skip_jobs > 0 && jobs_run == 0 && !enough( ) && !out_of_budget( ) ) {
 				skip_jobs = 0;
 				job       = 0;
 				later_passes( );
@@ -1772,15 +1817,16 @@ namespace
 			// 8 / 9 lip exit late / hook, 10+ scout, 17 scout mouse rate ), lx = lip exit runs, xf = lip exit ran before refine this cmd
 			eb.search_end = Clock::now( );
 			// cu = cmd came back to back with the last search ( base 0.3 tick cap, not the effort one ), dup = runs / ticks a finished run
-			// answered ( no trial ), sc = scout runs / ticks / finds the game kept / refused, turn = degrees the new plan's path turns, trej = plans over max turn
+			// answered ( no trial ), sc = scout runs / ticks / finds the game kept / refused, turn = degrees the new plan's path turns, trej = plans over max turn,
+			// dry = eb.dry_jobs
 			MESSAGE_INFO( "[eb] ver=%d skip=%d jobs=%d mode=%d win=%d run=%d reach=%d edge=%d vars=%d base=%d sw=%d rel=%d sims=%d/%d cut=%d us=%.0f/%.0f con=%d vz=%.2f found=%d "
-			              "var=%d at=%d pth=%d/%d bd=%d bnd=%.2f ebv=%d rf=%d wd=%d fam=%d st=%d srej=%d bst=%d rs=%d frej=%d rot=%d cu=%d esh=%d dup=%d/%d lx=%d xf=%d sc=%d/%d/%d/%d turn=%.0f trej=%d",
+			              "var=%d at=%d pth=%d/%d bd=%d bnd=%.2f ebv=%d rf=%d wd=%d fam=%d st=%d srej=%d bst=%d rs=%d frej=%d rot=%d cu=%d esh=%d dup=%d/%d lx=%d xf=%d sc=%d/%d/%d/%d turn=%.0f trej=%d dry=%d",
 			              verify ? ( verified ? 1 : 0 ) : -1, skip_jobs, jobs_run, mode, max_ticks, run_ticks, reach_tick, eb.edge_target_valid ? 1 : 0, search_count, base_runs, sweep_runs, release_runs,
 			              total_predictions, MAX_PREDICTIONS, tail_cut_ticks, budget.used_us( ), budget.limit_us, best_contact, root.velocity.z,
 			              eb.found ? 1 : 0, eb.last_variant, eb.found ? eb.prediction_ticks : -1, eb.plan_count, want_paths, bend_runs, eb.last_bend, eb_runs,
 			              refine_runs, wide_runs, eb.last_fam, ( allow_duck ? 1 : 0 ) | ( allow_stand ? 2 : 0 ), stance_rej,
 			              eb.found ? eb.last_bug_duck : -1, reach_solid ? 1 : 0, fake_rej, base_rot, catch_up ? 1 : 0, es_wants_clock ? 1 : 0, dup_runs, dup_ticks, exit_runs, exit_first ? 1 : 0,
-			              scout.runs, scout.ticks, scout_ok, scout_bad, sel >= 0 ? eb.plans[ sel ].turn : -1.f, turn_rej );
+			              scout.runs, scout.ticks, scout_ok, scout_bad, sel >= 0 ? eb.plans[ sel ].turn : -1.f, turn_rej, eb.dry_jobs );
 		} while ( false );
 
 		// the held ( checked above ) or new plan's cmd for this tick

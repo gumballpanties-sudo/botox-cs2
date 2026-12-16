@@ -30,7 +30,7 @@ namespace n_view
 	/* game thread: every var reads off while ejecting so each feature runs its own restore branch */
 	bool ejecting( );
 
-	/* convar owned while a feature is on: value saved on first take, put back on release ( console command, callbacks fire ) */
+	/* convar owned while a feature is on: value saved on first take, put back on release ( console command, cheat flagged bool = value written direct ) */
 	struct owned_convar_t {
 		const char* m_name = nullptr;
 		std::string m_saved{ };

@@ -1,4 +1,5 @@
 #include "leg_surf_internal.h"
+#include "angle.h"
 #include "../shared/physics/physics.h"
 
 #include <algorithm>
@@ -20,6 +21,10 @@ namespace LegSurf
 		constexpr double HOLD = 0.02734375;
 		constexpr double WINDOW = 0.046875;
 
+		// deviation: a falling tick's search with no candidate by then ends (of 2000 / 3000). Lab 12-16: the first one comes by 190 in half the
+		// searches, 820 in 95 %, and dry ones were half of all work (live: up to 14 ms each); rides -0.4 %, cmds over 8 ms -15 %
+		constexpr int DRY_WORK = 1400;
+
 		double R64(double x)
 		{
 			const double y = 64.0 * x;
@@ -37,6 +42,7 @@ namespace LegSurf
 			double Score = 0.0;
 			bool ZValid = false;
 			double ZDrop = 0.0, ZRem = 0.0;
+			FirstPiece Coast;
 		};
 
 		struct Rec
@@ -152,6 +158,9 @@ namespace LegSurf
 			std::vector<Rec> recs;
 			std::vector<Vector3D> path;
 
+			Angle steps[26];             // Alpha: span / 2, / 4, ...
+			double stepSpan = NAN;
+
 			std::unique_ptr<HeadTable> head;
 			double headBest = 0.0, ghalf = 0.0, wwDepth = 0.0, wwMax = 0.0, wwTheta = 90.0;
 			float tO = 0.f, tR = 0.f, sideSign = 1.f;
@@ -205,9 +214,10 @@ namespace LegSurf
 			}
 
 			// cheap sim with piece records (+3); index of the piece that ends at the cut, -1 none
-			int Sim(const Plan& p, TickRec& r)
+			// draw: only EdgeHit, the origins and a hit's result are read of it
+			int Sim(const Plan& p, TickRec& r, bool draw = false)
 			{
-				r = SimPlan(w, start, p, nullptr, &path);
+				r = SimPlan(w, start, p, nullptr, &path, draw ? &s.Vz0 : nullptr, p.Type == 2 && !p.Count && !p.Fwd0 && p.N > 0 && p.N < 64 ? &slots[p.N].Coast : nullptr);
 				b.Used[b.Pool] += 3;
 				float ends[16], yaws[16];
 				bool fwds[16];
@@ -394,12 +404,26 @@ namespace LegSurf
 			double Alpha(int n, double sign, double need, double tm, bool side = false)
 			{
 				double lo = side ? tm : 0.0, hi = side ? 180.0 : tm;
+				if (stepSpan != hi - lo)
+				{
+					stepSpan = hi - lo;
+					steps[0] = Angle::Deg(stepSpan * 0.5);
+					for (int i = 1; i < 26; ++i)
+						steps[i] = steps[i - 1].Half();
+				}
+				const double f = 1.0 - n * DT, most = f * Tick(n).Accel * s.AccelTick * 0.5, into = sign * s.VInto;
+				Angle low = Angle::Deg(lo);
 				for (int i = 0; i < 26; ++i)
 				{
 					const double mid = (lo + hi) * 0.5;
-					const bool ok = need <= std::fabs(Reach(n, sign * mid));
+					const Angle m = low.Plus(steps[i]);
+					const double room = static_cast<double>(s.VMax) - (static_cast<double>(s.VAlong) * m.C + into * m.S);
+					const bool ok = need <= (room > 0.0 ? std::fabs(m.S * f * DT * (std::min)(room, most)) : 0.0); // Reach(n, sign * mid)
 					if (ok == side)
+					{
 						lo = mid;
+						low = m;
+					}
 					else
 						hi = mid;
 				}
@@ -516,7 +540,7 @@ namespace LegSurf
 					return;
 				const Plan p = Shaped(r.N, Alpha(r.N, sign, std::fabs(d), tm, r.Side));
 				TickRec e;
-				const int i = Sim(p, e);
+				const int i = Sim(p, e, true);
 				const bool eval = EdgeHit(e);
 				if (!r.Calibrated)
 				{
@@ -591,7 +615,7 @@ namespace LegSurf
 				const double t = span > 0.0 ? (u - r.Cum[i]) / span : 0.0;
 				const Plan p = Shaped(r.N, t * (r.Th[i + 1] - r.Th[i]) + r.Th[i]);
 				TickRec e;
-				Sim(p, e);
+				Sim(p, e, true);
 				if (EdgeHit(e))
 					Count(r, Verify(p, !r.FullFirst, &e));
 			}
@@ -602,14 +626,14 @@ namespace LegSurf
 				if (!SolveTwoPiece(s, r.N, r.G1, target, p) && !r.Force)
 					return;
 				TickRec e;
-				int i = Sim(p, e);
+				int i = Sim(p, e, true);
 				if (i < 0)
 					return;
 				const double g1 = r.G1 - (static_cast<double>(Gap(path[i])) - r.G1);
 				const double t2 = target - (static_cast<double>(Gap(e.Origin)) - target);
 				if (!SolveTwoPiece(s, r.N, g1, t2, p) && !r.Force)
 					return;
-				i = Sim(p, e);
+				i = Sim(p, e, true);
 				if (i >= 0 && EdgeHit(e))
 					Count(r, Verify(p, !r.FullFirst, &e));
 			}
@@ -690,6 +714,7 @@ namespace LegSurf
 					}
 					recs.insert(recs.begin(), twins.begin(), twins.end());
 				}
+				const bool full = nested || GlueMode || s.Rising;
 				for (int round = 0;; ++round)
 				{
 					bool pending = false;
@@ -699,7 +724,7 @@ namespace LegSurf
 							return;
 						Rec& r = recs[i];
 						b.Pool = r.Pool;
-						if (r.Dead || b.Used[r.Pool] >= b.Limit[r.Pool])
+						if (r.Dead || b.Used[r.Pool] >= (full || emitted ? b.Limit[r.Pool] : (std::min)(b.Limit[r.Pool], DRY_WORK)))
 							continue;
 						if (r.Start > round)
 						{
@@ -824,7 +849,7 @@ namespace LegSurf
 							++fails;
 							continue;
 						}
-						Sim(p, e);
+						Sim(p, e, true);
 						if (EdgeHit(e))
 							Verify(p, false, &e);
 					}

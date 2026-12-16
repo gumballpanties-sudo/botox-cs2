@@ -368,6 +368,9 @@ namespace
 		{ Base::Pawn, "C_BaseEntity", "m_flSimulationTime", 4 },
 		{ Base::Pawn, "C_BaseEntity", "m_nSimulationTick", 4 },
 		{ Base::Pawn, "C_BaseEntity", "m_flWaterLevel", 4 },
+		// a trial that leaves / catches a ladder left the live pawn (and the next trial's start) in the other move type
+		{ Base::Pawn, "C_BaseEntity", "m_MoveType", 1 },
+		{ Base::Pawn, "C_BaseEntity", "m_nActualMoveType", 1 },
 		{ Base::SceneNode, "CGameSceneNode", "m_vecAbsOrigin", 12 },
 		{ Base::Pawn, "C_CSPlayerPawn", "m_flVelocityModifier", 4 },
 		{ Base::Pawn, "C_CSPlayerPawn", "m_flFlinchStack", 4 },

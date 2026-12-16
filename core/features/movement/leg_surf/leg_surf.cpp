@@ -748,6 +748,9 @@ namespace LegSurf
 
 		// lab 12-14 (tb engine rows): 6 ms lost 5-60 rides to the end, 10 ms up to 3, 14 ms none; worst cmd 31-40 -> 18 ms
 		constexpr double SEARCH_MS = 14.0;
+		// leg lines from a fall: DRY_WORK ends the dry ones, more time finds no more (lab 12-16: rides to the end 4400 -> 4392, cmds over 8 ms
+		// halved). Head lines alone need the long one (ducked 90 -> 82 of 200)
+		constexpr double LEG_SEARCH_MS = 7.0;
 		// while a surf is held (user 12-14 "every surf on it lags"): held ticks searched the full 14 ms. Lab 5 ms: avg cmd about half,
 		// ps rows same, tb engine rows -6..9 % to the end (3 ms: -13..15 %)
 		constexpr double HOLD_SEARCH_MS = 5.0;
@@ -947,6 +950,9 @@ namespace LegSurf
 		// the wall. Where the upper brush is lower than the box, a whole tick at that speed also grazes its top edge on the 1/32 push up: the
 		// wall clip leaves the box 1/2048 u further off each tick and past 7/256 nothing holds. A tick cut in two falls less a piece: floor, no
 		// graze, and the box drifts in. Lab 12-15: 98 % of the held states have such a tick, at any speed along
+		// std::nearbyint = CRT call without /arch:AVX, was most of the search time
+		inline int Near(float v) { return _mm_cvtss_si32(_mm_set_ss(v)); }
+
 		namespace Thin
 		{
 			constexpr double MS = 2.0;
@@ -1036,9 +1042,9 @@ namespace LegSurf
 				bool Piece(At& s, int n, float& v)
 				{
 					const float half = 0.5f * G * n / 4096.f, down = -(s.Vz - half) * n / 64.f - s.Rest;
-					const int d = static_cast<int>(std::nearbyint(down));
+					const int d = Near(down);
 					const float rest = d - down;
-					const int k = static_cast<int>(std::nearbyint((std::max)(v, 0.f) * n / 4096.f / Step));
+					const int k = Near((std::max)(v, 0.f) * n / 4096.f / Step);
 					if (d > FALLS || d < 0)
 						return false;
 					if (v < 0.f || s.H - d >= 2)
@@ -1057,7 +1063,7 @@ namespace LegSurf
 					s.Vz = 1.f / 32.f - half;
 					// what is left of the piece moves on at 1/32 u/s up
 					const float more = rest + n * (1.f - (s.H - 2.f) / d) / 2048.f;
-					const int up = static_cast<int>(std::nearbyint(more));
+					const int up = Near(more);
 					s.Rest = more - up;
 					if (up >= 0 && up < 2 && Cast(2, n, up ? FALLS + 1 : 0, k) == 0)
 					{
@@ -1148,8 +1154,6 @@ namespace LegSurf
 				int Count = 0;
 			};
 
-			// std::nearbyint = CRT call without /arch:AVX, was most of the search time
-			inline int Near(float v) { return _mm_cvtss_si32(_mm_set_ss(v)); }
 
 			// how deep a tick end sits in states that ride for ever: last press length (from vz) + carry, borders from lab kernel.cpp
 			float Depth(const State& s)
@@ -1471,6 +1475,7 @@ namespace LegSurf
 		const char* const THIN_CATCH_WHY = "thin line catch";
 		float thinCatchLine = FLT_MAX; // the line of the last one
 		bool thinCatchFlat = false;    // it was FlatCatch's
+		bool thinCatchAhead = false;   // the tick after it holds too
 
 		// crossing tick of a fall: fast fall that stands at line + 1/64, or a sweep that meets the line, then pieces that ride on
 		bool FlatCatch(const World& w, const Body& body, const Keep::Frame& f, float viewYaw, Result& r)
@@ -1687,7 +1692,7 @@ namespace LegSurf
 		bool ThinCatch(const World& w, const Body& body, float viewYaw, bool inDuck, Result& r)
 		{
 			const float fall = -body.P.Velocity.z;
-			thinCatchFlat = false;
+			thinCatchFlat = thinCatchAhead = false;
 			if (r.Type == Kind::Surf && !r.Head && r.LineValid && r.Pred.Vz > -9.5f && fall > 9.5f && (body.P.Ducked || inDuck) == body.P.Ducked && r.Duck == body.P.Ducked)
 			{
 				// engine's own catch stays when anything holds the tick after
@@ -1780,6 +1785,7 @@ namespace LegSurf
 					best.Pred.Vz, gap, hypotf(body.P.Velocity.x, body.P.Velocity.y), ahead ? "rides on" : "no next tick found", sims, clock.Ms());
 			r = best;
 			thinCatchLine = line;
+			thinCatchAhead = ahead;
 			return true;
 		}
 
@@ -1889,7 +1895,7 @@ namespace LegSurf
 			const auto floors = [&](Thin::Table& tab, const Thin::At& s, int n, const std::function<bool(float)>& fn) -> bool
 				{
 					const float part = 0.5f * w.Rules.Gravity * n / 4096.f, unit = t.Step * 4096.f / n;
-					const int d = static_cast<int>(std::nearbyint((part - s.Vz) * n / 64.f - s.Rest));
+					const int d = Near((part - s.Vz) * n / 64.f - s.Rest);
 					if (s.H - d >= 2)
 						return fn(0.2f * unit) || fn(-0.6f * unit);
 					if (d > Thin::FALLS)
@@ -2609,6 +2615,37 @@ namespace LegSurf
 		return Toggle(w, body, alt);
 	}
 
+	bool RidesOn(const World& w, const Body& body, Result& r, int ticks, double until)
+	{
+		const float line = thinCatchLine;
+		const bool flat = thinCatchFlat;
+		const bool rides = ThinCatch(w, body, body.ViewYaw, (body.Held & IN_DUCK) != 0, r) && (thinCatchFlat || thinCatchAhead);
+		thinCatchLine = line;
+		thinCatchFlat = flat;
+		if (rides)
+			return true;
+		if (r.Type != Kind::Surf || r.Head || !r.LineValid || !(r.Pred.Vz > -9.5f))
+			return false;
+		const Keep::Frame f(w, body, body.P.Ducked, r.Nx, r.Ny, r.Gap - (r.Nx * body.P.Origin.x + r.Ny * body.P.Origin.y), FLT_MAX);
+		Body at;
+		int sims = 0;
+		const TickRec q = SimPlan(w, body, r.P, &at);
+		if (!q.Ok || q.Ended)
+			return false;
+		Body on = at;
+		if (Keep::Chain(w, f, on, ticks, sims, until) >= ticks)
+			return true;
+		// the thin line keeper's next ticks, as ThinCatch asks for them
+		Thin::Table next(w, at, f, until);
+		if (!(f.Gap(at) < HOLD_GAP) || !next.FindLine())
+			return false;
+		Thin::At s;
+		s.H = next.H;
+		s.Vz = at.P.Velocity.z;
+		s.Rest = at.P.Remainder * 64.f;
+		return next.Ways(s, 0, 2, [](int, float, float, const Thin::At&) { return true; });
+	}
+
 	const char* SearchTick(CUserCmd* cmd, const World& w, const Body& body, const Switches& in, Result& r)
 	{
 		const bool inDuck = (body.Held & IN_DUCK) != 0;
@@ -2759,14 +2796,14 @@ namespace MovementInternal
 		const bool keepDuck = sw.DuckPose && ride.On && body.P.Ducked && Last.Command + 1 == command && Last.P.Duck;
 		const bool inDuck = (pre.Buttons & IN_DUCK) != 0 || keepDuck;
 		// a held surf last cmd: a cmd the search or the game refuses gets the keeper presses (SurfKeep) before the ride ends
-		const bool keepable = surfHold.Command + 1 == command && body.P.Velocity.z <= RISE_VZ && (eff.Leg || eff.Head) && !sw.SurfGlue;
+		const bool keepable = surfHold.Command + 1 == command && body.P.Velocity.z <= RISE_VZ && (eff.Head || (eff.Leg && !surfHold.Head)) && !sw.SurfGlue;
 		// the surf glue bind's cmds: Interium's unit budgets only, no clock (it cut head line verifies mid-way: live 12-14 19:15 "none
 		// verified" with 1370 units left at 7.5 ms; lab 14 ms clock vs none: airhead 1.0 vs 47.1 %, air 30.9 vs 36.9 %, airslow 57.6 vs 65.7 %)
 		struct SearchTime
 		{
 			explicit SearchTime(double ms) { SearchUntilMs = ms > 0.0 ? AirModel::Clock() + ms : 0.0; }
 			~SearchTime() { SearchUntilMs = 0.0; }
-		} searchTime(sw.SurfGlue ? 0.0 : keepable ? HOLD_SEARCH_MS : SEARCH_MS);
+		} searchTime(sw.SurfGlue ? 0.0 : keepable ? HOLD_SEARCH_MS : eff.Leg && body.P.Velocity.z <= RISE_VZ ? LEG_SEARCH_MS : SEARCH_MS);
 		Result r;
 		r.Duck = body.P.Ducked;
 		const char* why = nullptr;

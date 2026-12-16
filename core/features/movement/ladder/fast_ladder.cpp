@@ -14,7 +14,7 @@ namespace MovementInternal
 		if (!pCommand || !pCommand->CSGOUserCmd.BaseUserCmd || !GET_VARIABLE(g_variables.m_mv_fast_ladder, bool) || !BindActive(g_variables.m_mv_fast_ladder_key))
 			return;
 		// no ladder regrab took the keys out of this jump off the ladder
-		if (NoRegrabCommand == pCommand->CommandNumber)
+		if (NoRegrabCommand == pCommand->CommandNumber || LadderTopCommand == pCommand->CommandNumber)
 			return;
 
 		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;

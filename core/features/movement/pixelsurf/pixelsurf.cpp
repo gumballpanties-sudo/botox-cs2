@@ -121,6 +121,29 @@ namespace MovementInternal
 		return true;
 	}
 
+	// the tb bind takes a lip at the head like a texturebug, no ride along it (user 12-16): HEAD_HOLD held cmds, then no head lines until
+	// the top of the hull is HEAD_CLEAR under the lip. The hs bind rides lips
+	bool TextureBugHeadOff(uint32_t command, const PreState& pre)
+	{
+		constexpr int HEAD_HOLD = 3;
+		constexpr float HEAD_CLEAR = 1.f;
+		static int held = 0;
+		static float lip = 0.f;
+
+		const float top = pre.Origin.z + pre.Maxs.z;
+		if ((Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive()) || pre.OnGround || top < lip - HEAD_CLEAR)
+			held = 0;
+		// the engine names a cmd's hold at the next cmd's search: this is the one before the last
+		if (LegSurfHitCommand != 0 && LegSurfHitCommand + 2 == command && LegSurfHitType == 1 && LegSurfLastHead)
+		{
+			if (held++ == 0)
+				lip = top;
+			if (held + 1 == HEAD_HOLD)
+				MESSAGE_INFO("[texturebug] head lip let go after %d held cmds, top z %.3f", HEAD_HOLD, top);
+		}
+		return held + 1 >= HEAD_HOLD;
+	}
+
 	// the ledge ride = ps bind only (user 12-09: tb must not lock onto edges). Not while the surf glue bind is held
 	bool ClassicBindHeld()
 	{

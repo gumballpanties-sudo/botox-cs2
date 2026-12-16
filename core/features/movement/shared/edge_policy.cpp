@@ -96,6 +96,25 @@ namespace
 		if (GainAt(in, side, 0.0, toward) < wanted || GainAt(in, side, HALF_PI, toward) > wanted)
 			return false;
 
+		// surf glue (thousands a command): the same bisection on the sine
+		if (in.Rest)
+		{
+			const double into = Closing(in, in.Velocity) * (toward ? 1.0 : -1.0), along = Along(in, in.Velocity) * side;
+			double less = 0.0, more = 1.0;
+			for (int i = 0; i < 40; ++i)
+			{
+				const double s = 0.5 * (less + more), c = std::sqrt(1.0 - s * s);
+				if (c * (std::min)((std::max)(in.WishSpeed - c * into - s * along, 0.0), in.Accel) > wanted)
+					less = s;
+				else
+					more = s;
+			}
+			const double c = std::sqrt(1.0 - more * more) * (toward ? -1.0 : 1.0), s = more * side;
+			move.X = c * in.NormalX + s * in.AlongX;
+			move.Y = c * in.NormalY + s * in.AlongY;
+			return true;
+		}
+
 		double low = 0.0, high = HALF_PI;
 		for (int i = 0; i < 40; ++i)
 		{
@@ -552,6 +571,7 @@ namespace
 		then.Accel = in.AccelFull * (outcome.Velocity.z > 0.f && outcome.Velocity.z <= 140.f ? 0.25 : 1.0);
 		then.AccelFull = in.AccelFull;
 		then.HalfFall = in.HalfFall;
+		then.Rest = in.Rest;
 		then.Gap = GapOf(in, outcome.Origin);
 		if (then.Gap < 0.0003 || then.Gap >= WINDOW)
 			return out;
@@ -637,6 +657,52 @@ namespace
 		return std::clamp(-in.Offset * BRAKE_BACK, -in.WishSpeed, in.WishSpeed);
 	}
 
+	constexpr double FLIP_RANGE = 1.0;      // units off the stop; farther the ride is steered back the old way
+	constexpr double FLIP_BACK = 8.0;       // u/s back a unit off it ...
+	constexpr double FLIP_BACK_MOST = 2.0;
+	constexpr double FLIP_NEAR = 0.1;       // what costs: the last 3 u/s off the flip speed, again
+	constexpr double FLIP_EVEN = 0.03;      // a u/s of uneven push into the wall
+	constexpr double FLIP_HARD = 0.3;       // a u/s of it that forbids the next command's first piece
+	constexpr double FLIP_MOVED = 2.0;      // a unit moved
+	constexpr double FLIP_OFF = 1.0;        // the square of the way off the stop
+	constexpr double FLIP_GOOD = 0.1;       // cheap enough to end the search
+	constexpr int FLIP_ENOUGH = 120;        // tries, with one that lives (lab: 50 = 10 % faster, half again the jitter)
+
+	// slow enough for the flip (below) and near the stop; others brake / are steered back
+	bool Flips(const Input& in)
+	{
+		return in.Brake && in.Rest && std::fabs(Along(in, in.Velocity)) <= in.WishSpeed + 2.0 && std::fabs(in.Offset) < FLIP_RANGE;
+	}
+
+	// Surf glue. Half of a push is added before the command's move, half after it: a hull that ends a command at half a push stands
+	// still in the next one's move when that one pushes the other way. So the speed flips and the hull stays.
+	// the end speed that stands still next, a bit of it back to where the hull stopped
+	double FlipSpeed(const Input& in, double side, double off)
+	{
+		return side * 0.995 * in.AccelFull - std::clamp(off * FLIP_BACK, -FLIP_BACK_MOST, FLIP_BACK_MOST);
+	}
+
+	double FlipOff(const Input& in, const Outcome& outcome)
+	{
+		const double along = Along(in, outcome.Velocity);
+		const double off = in.Offset + in.AlongX * (static_cast<double>(outcome.Origin.x) - in.Origin.x) + in.AlongY * (static_cast<double>(outcome.Origin.y) - in.Origin.y);
+		const double wanted = FlipSpeed(in, along > 0.0 ? 1.0 : -1.0, off);
+		return std::fabs(along - wanted);
+	}
+
+	double FlipCost(const Input& in, const Outcome& outcome)
+	{
+		const double miss = FlipOff(in, outcome);
+		// half of what goes into the wall is still there for the next command: the same both ways, or one way along gets the longer push
+		const double uneven = std::fabs(Closing(in, outcome.Velocity) - 48.0 * in.Gap);
+		// slower than the flip: the next command has to make up for it with a first piece off the wall, which a hard press forbids
+		const double hard = miss > 1.0 && std::fabs(Along(in, outcome.Velocity)) < in.AccelFull ? (std::max)(Closing(in, outcome.Velocity) - 0.6, 0.0) : 0.0;
+		const double step = in.AlongX * (static_cast<double>(outcome.Origin.x) - in.Origin.x) + in.AlongY * (static_cast<double>(outcome.Origin.y) - in.Origin.y);
+		const double after = in.Offset + step;
+		return BRAKE_COST * miss + FLIP_NEAR * (std::min)(miss, 3.0) + FLIP_EVEN * uneven + FLIP_HARD * hard + FLIP_MOVED * std::fabs(step) +
+			FLIP_OFF * (after * after - in.Offset * in.Offset);
+	}
+
 	double SpeedCost(const Input& in, const Vec& velocity)
 	{
 		return in.Brake ? BRAKE_COST * std::fabs(Along(in, velocity) - BrakeTo(in)) : 0.0;
@@ -656,7 +722,7 @@ namespace
 		const double gap = GapOf(in, outcome.Origin);
 		if (gap < 0.0003 || gap >= WINDOW)
 			value -= 10.0;
-		value -= DriftCost(in, gap) + FloorCost(in, gap) + SpeedCost(in, outcome.Velocity);
+		value -= DriftCost(in, gap) + FloorCost(in, gap) + (Flips(in) ? FlipCost(in, outcome) : SpeedCost(in, outcome.Velocity));
 		return true;
 	}
 
@@ -695,6 +761,116 @@ namespace
 		return mask;
 	}
 
+	// ---- dead still (surf glue) ----
+
+	constexpr int REST_TRIES = 100;     // a fall step (lab: 2..10 % of the pushes of a place that has any)
+	constexpr int STOP_TRIES = 200;     // the stop itself, at a place known to keep it
+	constexpr double REST_DEEP = 2.5;   // gaps into the face, hardly any deeper
+
+	bool Still(const Outcome& from, const Outcome& to)
+	{
+		return to.Origin.x == from.Origin.x && to.Origin.y == from.Origin.y && to.Origin.z == from.Origin.z && to.Velocity.x == 0.f && to.Velocity.y == 0.f &&
+			std::fabs(to.Velocity.z) < 0.01f;
+	}
+
+	// a push that ends the command from `from` in a full stop. evaluate null: not this command's start, NextAt runs it
+	bool FindStill(const Input& in, const Rail& rail, const Outcome& from, int tries, EvaluateFn evaluate, void* pContext, Move& move, Outcome& end, int& used)
+	{
+		const double fall = -Rounded((from.Velocity.z - in.HalfFall) * TICK + from.Remainder);
+		const double deep = (std::min)(REST_DEEP, 0.997 * fall / rail.Inside);
+		if (deep <= 1.0005)
+			return false;
+
+		Input at = in;
+		at.Velocity = from.Velocity;
+		if (!evaluate)
+			at.Accel = in.AccelFull;
+		const double closing = Closing(at, at.Velocity);
+		const double phase = in.Seed * 0.7548776662;
+		for (int i = 0; i < tries; ++i)
+		{
+			const double factor = 1.0005 + (deep - 1.0005) * Frac(phase + i * 0.61803398875);
+			if (!MoveFor(at, (i & 1) ? -1.0 : 1.0, in.Gap * factor * 64.0 - closing, move))
+				continue;
+			++used;
+			if (!(evaluate ? evaluate(pContext, move, end) : in.NextAt(pContext, move, from, end)))
+				return false;
+			if (Still(from, end))
+				return true;
+		}
+		return false;
+	}
+
+	bool RestStop(const Input& in, const Rail& rail, EvaluateFn evaluate, void* pContext, Output& out)
+	{
+		// a wall square to the axes: after the catch the hull goes exactly along it, nothing more is met and no full stop can be kept
+		// (lab: 0 of 222 places, others 298 of 585)
+		if (!in.Rest || !in.NextAt || in.NormalX == 0.0 || in.NormalY == 0.0 || std::fabs(rail.Dir.z) >= LEVEL || rail.Inside <= 0.0003)
+			return false;
+
+		RestPlans& known = *in.Rest;
+		if (known.Origin.x != in.Origin.x || known.Origin.y != in.Origin.y || known.Origin.z != in.Origin.z)
+		{
+			known.Count = 0;
+			known.Known = -1;
+			known.Origin = in.Origin;
+		}
+		const auto add = [&](const Move& move) { if (known.Count < 6) known.Moves[known.Count++] = move; };
+		const auto take = [&](const Move& move, const Outcome& end)
+		{
+			out.Rest = true;
+			out.What = Kind::Catch;
+			out.Move = move;
+			out.Result = end;
+			out.Catches = 1;
+			out.InsideAfter = rail.Inside;
+			return true;
+		};
+
+		Move move;
+		Outcome end;
+		const bool resting = in.Velocity.x == 0.f && in.Velocity.y == 0.f;
+		for (int i = 0; resting && i < known.Count; ++i)
+		{
+			++out.Tries;
+			if (!evaluate(pContext, known.Moves[i], end))
+				return false;
+			if (Still(Outcome{ in.Origin, in.Velocity, in.Remainder }, end))
+				return take(known.Moves[i], end);
+		}
+
+		if (known.Known < 0)
+		{
+			// z is rounded to 1/64: a stopped hull falls one of two whole steps, by what the rounding left over. Both have to hold
+			known.Known = 1;
+			const double fall = in.HalfFall * TICK / GRID;
+			const double edge = fall - std::nearbyint(fall - 0.5) - 0.5;
+			for (double rest : { 0.5 * (edge - 0.5), 0.5 * (edge + 0.5) })
+			{
+				const Outcome from{ in.Origin, Vec{}, rest * GRID };
+				bool holds = false;
+				for (int i = 0; i < known.Count && !holds; ++i)
+					holds = in.NextAt(pContext, known.Moves[i], from, end) && Still(from, end);
+				if (holds)
+					continue;
+				if (!FindStill(in, rail, from, REST_TRIES, nullptr, pContext, move, end, out.Tries))
+				{
+					known.Known = 0;
+					break;
+				}
+				add(move);
+			}
+		}
+		if (!known.Known)
+			return false;
+
+		if (!FindStill(in, rail, Outcome{ in.Origin, in.Velocity, in.Remainder }, STOP_TRIES, evaluate, pContext, move, end, out.Tries))
+			return false;
+		if (resting)
+			add(move);
+		return take(move, end);
+	}
+
 	bool OnEdge(const Input& in, const Rail& rail, EvaluateFn evaluate, void* pContext, Output& out)
 	{
 		const double closing = Closing(in, in.Velocity);
@@ -708,6 +884,9 @@ namespace
         const bool endpointBrake=endpointSide*Along(in,in.Velocity)<-.5;
         out.EndpointBraking=in.Brake||(endpointBrake&&in.AllowEndBrake);
         if(endpointBrake&&!in.AllowEndBrake){out.EndpointStop=true;return true;}
+		if (RestStop(in, rail, evaluate, pContext, out))
+			return true;
+		out.Tries = 0;
         const bool protect=in.PreserveProgress&&!out.EndpointBraking;
         const auto preserves=[&](const Outcome& o){return !protect||head_policy::progress(Along(in,in.Velocity),Along(in,o.Velocity));};
 		// the holds first: three moves
@@ -718,8 +897,12 @@ namespace
 		Outcome holdOutcome;
 		double holdInside = 0.0;
 		Ahead holdAhead;
+		// the flip wants catches: these only when there was none (below)
+		const bool flips = Flips(in);
 		for (double side : { 1.0, 0.0, -1.0 })
 		{
+			if (flips)
+				break;
 			Move move;
 			if (side == 0.0)
 			{
@@ -828,24 +1011,31 @@ namespace
 		out.Ideal = plan.Best(now, DEPTH, &back);
         if(protect)back=false;
 		if (in.Brake)
-			back = Along(in, in.Velocity) > BrakeTo(in);
+			back = Along(in, in.Velocity) > (Flips(in) ? 0.0 : BrakeTo(in));
 
 		if (count)
 		{
 			out.Step = steps[0];
 			const double phase = in.Seed * 0.7548776662;
 
-			for (int i = 0; i < in.MaxTries * 3 && out.Tries < in.MaxTries; ++i)
+			RestPlans* const known = Flips(in) ? in.Rest : nullptr;
+			const int way = Along(in, in.Velocity) > 0.0 ? 1 : 0, again = known ? (std::min)(known->FlipCount[way], 4) : 0;
+			for (int i = -again; i < in.MaxTries * 3 && out.Tries < in.MaxTries; ++i)
 			{
+				if (known && have && bestAlive && (out.Tries >= FLIP_ENOUGH || FlipCost(in, out.Result) < FLIP_GOOD))
+					break;
+
 				// mostly the push the plan wants; head surf: a catch with the push back is never taken, so none is tried
 				const bool turn = in.Brake && !bestAlive && out.Tries >= BRAKE_TRIES;
-				const int which = count < 2 ? 0 : protect ? 0 : (i % 4 == 3) != (back != turn) ? 1 : 0;
+				const int which = count < 2 || i < 0 ? 0 : protect ? 0 : (i % 4 == 3) != (back != turn) ? 1 : 0;
 				double lowest, highest;
-				Approaches(rail, i, 0.997 * steps[which] / rail.Inside, in.Gap, lowest, highest, in.Head);
+				Approaches(rail, (std::max)(i, 0), 0.997 * steps[which] / rail.Inside, in.Gap, lowest, highest, in.Head);
 
 				Move move;
 				const double factor = lowest + (highest - lowest) * Frac(phase + i * 0.61803398875);
-				if (!MoveFor(in, sides[which], in.Gap * factor * 64.0 - closing, move))
+				if (i < 0)
+					move = known->Flips[way][-1 - i];
+				else if (!MoveFor(in, sides[which], in.Gap * factor * 64.0 - closing, move))
 					continue;
 
 				Outcome outcome;
@@ -872,9 +1062,13 @@ namespace
 				// stuck between planes: caught, and all of the speed gone
 				const double before = std::fabs(Dot(Moving(in, move), rail.Dir));
 				if (in.Brake)
-					value -= SpeedCost(in, outcome.Velocity);
+					value -= Flips(in) ? FlipCost(in, outcome) : SpeedCost(in, outcome.Velocity);
 				else if (in.KeepSpeed > 0.0 && before > 12.0)
 					value -= in.KeepSpeed * (std::max)(1.0 - std::fabs(Dot(outcome.Velocity, rail.Dir)) / before, 0.0);
+
+				// all that follows only takes away
+				if (Flips(in) && have && bestAlive && value <= bestScore)
+					continue;
 
 				// the next command has to be able to as well
 				const Ahead ahead = LookAhead(in, rail, plan, next, outcome, AHEAD_TRIES, AHEAD_ENOUGH, pContext);
@@ -912,6 +1106,8 @@ namespace
 				// as good as the plan's best, or a few to choose from
 				if ((bestProgress&&bestRobust&&best >= out.Ideal - 0.08) || out.Catches >= (in.Trace ? 24 : 10))
 					break;
+				if (known)
+					continue;
 				if (in.Brake && bestRobust && out.Ahead != 0 && (Along(in, out.Result.Velocity) < Along(in, in.Velocity)) == back)
 					break;
 
@@ -929,9 +1125,26 @@ namespace
 			out.ProgressLost=!bestProgress;
 			out.What = Kind::Catch;
 			out.Value = best;
+			if (Flips(in))
+			{
+				RestPlans& known = *in.Rest;
+				const int way = Along(in, in.Velocity) > 0.0 ? 1 : 0;
+				bool there = false;
+				for (int i = 0; i < (std::min)(known.FlipCount[way], 4); ++i)
+					there = there || (known.Flips[way][i].X == out.Move.X && known.Flips[way][i].Y == out.Move.Y);
+				if (!there)
+					known.Flips[way][known.FlipCount[way]++ % 4] = out.Move;
+			}
 			return true;
 		}
 
+		if (flips)
+		{
+			Input plain = in;
+			plain.Rest = nullptr;
+			out.Missed = false;
+			return OnEdge(plain, rail, evaluate, pContext, out);
+		}
 		if (!haveHold)
 			return false;
 
@@ -1279,6 +1492,49 @@ namespace EdgePolicy
 		Approaches(Rail{}, index, 0.997 * reach, piece.Gap, lowest, highest, true);
 		const double factor = lowest + (highest - lowest) * Frac(piece.Seed * 0.7548776662 + index * 0.61803398875);
 		return MoveFor(piece, 1.0, piece.Gap * factor * 64.0 / part - Closing(piece, piece.Velocity), move);
+	}
+
+	double FlipMiss(const Input& in, const Outcome& outcome) { return FlipOff(in, outcome); }
+
+	bool PushFor(const Input& in, double side, double target, Move& move) { return MoveFor(in, side, target, move); }
+
+	double FlipFirst(const Input& in)
+	{
+		const double along = Along(in, in.Velocity);
+		return 32.0 - 16.0 * std::fabs(FlipSpeed(in, along > 0.0 ? -1.0 : 1.0, in.Offset) - along) / in.AccelFull;
+	}
+
+	bool FlipPiece(const Input& in, const Input& piece, double part, double inside, int tries, EvaluateFn evaluate, void* pContext, Move& move, Outcome& end)
+	{
+		const double fall = -Rounded((piece.Velocity.z - piece.HalfFall) * TICK * part + piece.Remainder);
+		const double deep = (std::min)(REST_DEEP, 0.997 * fall / inside);
+		if (deep <= 1.0005 || piece.Gap < 0.0003 || piece.Gap >= WINDOW)
+			return false;
+
+		const double closing = Closing(piece, piece.Velocity);
+		const double side = Along(piece, piece.Velocity) > 0.0 ? -1.0 : 1.0;
+		const double phase = in.Seed * 0.7548776662;
+		double best = 1e9;
+		for (int i = 0; i < tries && best > 0.5; ++i)
+		{
+			Move at;
+			if (!MoveFor(piece, side, piece.Gap * (1.0005 + (deep - 1.0005) * Frac(phase + i * 0.61803398875)) * 64.0 / part - closing, at))
+				continue;
+			Outcome out;
+			if (!evaluate(pContext, at, out))
+				break;
+			const double gap = GapOf(in, out.Origin);
+			if (out.Origin.z != piece.Origin.z || out.Velocity.z < piece.Velocity.z - 2.0 * piece.HalfFall + 0.5 || gap < head_policy::GAP_FLOOR || gap >= WINDOW)
+				continue;
+			const double miss = FlipOff(in, out);
+			if (miss < best)
+			{
+				best = miss;
+				move = at;
+				end = out;
+			}
+		}
+		return best < 1e8;
 	}
 
 	bool HopelessPhase(double inside, double velocityZ, double halfFall, double accel)

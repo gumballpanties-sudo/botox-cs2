@@ -450,6 +450,16 @@ namespace
 	               hop_land_frac( -0.048828f, -300.f, 293.75f, 12.5f, 1.f / 64.f ) < 0.51f );
 	static_assert( hop_land_frac( 0.f, 0.f, -12.5f, 12.5f, 1.f / 64.f ) == 1.f );
 
+	/* cmd numbers restart per level: a mark left from the last one is ahead of tick, unsigned wrap = not recent */
+	constexpr bool cmd_recent( const int tick, const std::uint32_t mark, const std::uint32_t within )
+	{
+		return mark && static_cast< std::uint32_t >( tick ) - mark <= within;
+	}
+	static_assert( cmd_recent( 100, 100, 2 ) && cmd_recent( 100, 98, 2 ) );
+	static_assert( !cmd_recent( 101, 98, 2 ) );
+	static_assert( !cmd_recent( 209, 10758, 2 ) ); /* log 12-16: ps / tb stuck on for 2 min after a map change */
+	static_assert( !cmd_recent( 1, 0, 2 ) );
+
 	/* ledge ride / engine leg surf owner: 1 tb, 2 ps, 0 none. a bounce ( hit type 4 ) never gets here */
 	constexpr int surf_owner( const bool tb_bind, const bool classic, const bool ls_surf, const bool ls_ps )
 	{
@@ -622,7 +632,7 @@ namespace
 		const bool ls_ps   = tick - d.m_ls_ps_tick <= 2;
 		const bool ls_tb   = tick - d.m_ls_tb_tick <= 2;
 		const std::uint32_t ls_hit_cmd = MovementInternal::LegSurfHitCommand;
-		const bool ls_hit  = ls_hit_cmd != d.m_ls_hit_seen && tick - static_cast< int >( ls_hit_cmd ) <= 3;
+		const bool ls_hit  = ls_hit_cmd != d.m_ls_hit_seen && cmd_recent( tick, ls_hit_cmd, 3 );
 		if ( ls_hit )
 			d.m_ls_hit_seen = ls_hit_cmd;
 		const bool ls_bounce = ls_hit && MovementInternal::LegSurfHitType == 4;
@@ -635,7 +645,7 @@ namespace
 		}
 
 		/* a ledge ride's own on-edge count ( boosted rides swing vz -0.4 .. -6.6, never pinned ); the bind that ran it names it */
-		const bool classic = MovementInternal::ClassicHeldCommand && tick - static_cast< int >( MovementInternal::ClassicHeldCommand ) <= 2;
+		const bool classic = cmd_recent( tick, MovementInternal::ClassicHeldCommand, 2 );
 		/* a head line hit without the hs bind = the tb bind's own ( top of the hull ) */
 		const bool hs_bind = Variables::Misc::HeadSurf && Variables::Misc::HeadSurfKey.IsActive( );
 		const bool ls_surf = ls_hit && MovementInternal::LegSurfHitType == 1 && ( !MovementInternal::LegSurfLastHead || !hs_bind );
@@ -664,7 +674,7 @@ namespace
 				MESSAGE_INFO( "[mvfx] cs vz=%.3f tick=%d", vz, tick );
 		}
 
-		const bool ls_as   = ( ls_hit && MovementInternal::LegSurfHitType == 5 ) || ( SurfGlueVars::Held( ) && SurfGlueVars::HeadRideCommand && tick - static_cast< int >( SurfGlueVars::HeadRideCommand ) <= 2 );
+		const bool ls_as   = ( ls_hit && MovementInternal::LegSurfHitType == 5 ) || ( SurfGlueVars::Held( ) && cmd_recent( tick, SurfGlueVars::HeadRideCommand, 2 ) );
 		const bool as_phys = ( ( pinned && vel.x == 0.f && vel.y == 0.f ) || ls_as ) && !cs_phys;
 		if ( fresh( as_phys, d.m_as_off ) ) {
 			d.m_fired_as++;
@@ -948,6 +958,7 @@ void f_indicators::on_event( void*, const char* ) { }
 
 void f_indicators::on_level_init( const char* )
 {
+	MovementInternal::ClassicHeldCommand = MovementInternal::LegSurfHitCommand = SurfGlueVars::HeadRideCommand = 0;
 	s_det   = { };
 	s_speed = { .m_seq = s_speed.m_seq };
 }

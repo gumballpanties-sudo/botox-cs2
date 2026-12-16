@@ -24,6 +24,8 @@ namespace CornerStuck
 	constexpr float AIMS_SHALLOW[][2] = { { 0.f, 1.f }, { 2.f, -6.f }, { 1.f, -3.f }, { 2.f, -2.f }, { 1.f, -7.f } };
 	// corners of convex hulls: the game casts them another way, the hull holds a little off both faces, in a wider place
 	constexpr float AIMS_CONVEX[][2] = { { 3.f, 2.f }, { 2.f, 4.f }, { 4.f, 4.f }, { 5.f, 2.f }, { 1.f, 6.f } };
+	// inside corners: { gap to one wall, gap to the other } (lab 12-16: 5 / 256 u and more off both walls hold at 99 % of heights)
+	constexpr float AIMS_INNER[][2] = { { 6.f, 6.f }, { 8.f, 8.f }, { 6.f, 9.f }, { 7.f, 7.f }, { 9.f, 9.f } };
 	constexpr float SNAP = 4.f;       // magnet: hull edge this close to the corner edge -> small steps onto the pocket
 	constexpr int LOOKS = 16;         // ends a tick that get the hold fan
 	constexpr int LOOK_STRIDE = 2;
@@ -41,10 +43,11 @@ namespace CornerStuck
 		float NBx = 0.f, NBy = 0.f;
 		float ZLo = 0.f, ZHi = 0.f;
 		float Bx = 0.f, By = 0.f;     // out of the corner (between the normals)
-		float Vx = 0.f, Vy = 0.f;     // from the hull's middle to its vertical edge that meets the corner
+		float Vx = 0.f, Vy = 0.f;     // from the hull's middle to its vertical edge that meets the corner (Inner: to P while it touches both walls)
 		float Dist = 0.f;             // hull edge to corner edge (2D) when found
 		bool Convex = false;          // of a convex hull (prop, crate, beam), not of a map mesh: holds in other places
 		bool Blocked = false;         // the hull does not fit in its pocket at this height (sorted last)
+		bool Inner = false;           // the inside of a corner: both walls in front of the hull
 	};
 
 	enum class Kind : int { None = 0, Hold = 1, Commit = 2, Snap = 3 };
@@ -112,8 +115,14 @@ namespace CornerStuck
 	constexpr int MAX_CORNERS = 6;    // FindCorners: open ones kept, nearest first
 	constexpr int MAX_TESTED = 24;    // and candidates traced for it (4 short traces each)
 
+	// the inside of a corner with this cosine between the walls' normals holds from rest: a whole-tick press into both walls is clipped on
+	// one, then the other, what is left against the press = vz^2 - press^2 * cos * sin^2(bend / 2), and <= 0 = the game zeroes the tick.
+	// At 250 u/s, airaccelerate 12: bends of 35 .. 79 deg. Square ones (90 deg) never: they would need the tick cut into 38+ pieces, the
+	// server drops every sub-tick step of a cmd with more than 32 (server 0x180c7d840). Ducked: never
+	bool InnerHolds(const LegSurf::World& w, bool ducked, float cosine);
+
 	// the outer corners (two wall faces on one vertical edge, proven by traces) whose hull-side edge is within reach and spans the hull's
-	// height: open ones first, nearest first, every cmd anew (lab: keeping the last one lost catches). edgesRead: for the log. False: none
+	// height, and the inside ones that can still lock at this fall speed: open ones first, nearest first, every cmd anew (lab: keeping the last one lost catches). edgesRead: for the log. False: none
 	bool FindCorners(const LegSurf::World& w, const LegSurf::Body& b, float reach, std::vector<Corner>& out, int& edgesRead);
 
 	// the press that holds the hull where it is, the one that keeps holding the most ticks (last cmd's press or one within 6 deg of it, else
