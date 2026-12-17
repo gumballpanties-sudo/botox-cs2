@@ -276,8 +276,7 @@ void n_menu::impl_t::tab_movement( )
 							                    "%.0f%%" );
 						}
 
-						ImGui::Combo( "detection sound##ebsound", &GET_VARIABLE( g_variables.m_mv_edge_bug_sound, int ),
-						              "none\0arena switch\0button\0money\0beep\0custom\0" );
+						detection_sound_combo( "detection sound##ebsound", GET_VARIABLE( g_variables.m_mv_edge_bug_sound, int ) );
 						if ( GET_VARIABLE( g_variables.m_mv_edge_bug_sound, int ) == 5 )
 							sound_file_combo( "sound file##ebsndpath", GET_VARIABLE( g_variables.m_mv_edge_bug_sound_file, std::string ) );
 						if ( GET_VARIABLE( g_variables.m_mv_edge_bug_sound, int ) > 0 )
@@ -346,8 +345,7 @@ void n_menu::impl_t::tab_movement( )
 							                    100.f, "%.0f%%" );
 						}
 
-						ImGui::Combo( "detection sound##essound", &GET_VARIABLE( g_variables.m_mv_edge_skip_sound, int ),
-						              "none\0arena switch\0button\0money\0beep\0custom\0" );
+						detection_sound_combo( "detection sound##essound", GET_VARIABLE( g_variables.m_mv_edge_skip_sound, int ) );
 						if ( GET_VARIABLE( g_variables.m_mv_edge_skip_sound, int ) == 5 )
 							sound_file_combo( "sound file##essndpath", GET_VARIABLE( g_variables.m_mv_edge_skip_sound_file, std::string ) );
 						if ( GET_VARIABLE( g_variables.m_mv_edge_skip_sound, int ) > 0 )
@@ -366,8 +364,7 @@ void n_menu::impl_t::tab_movement( )
 						ImGui::Label( "pixel surf keybind" );
 						ImGui::Keybind( "pixel surf key", &GET_VARIABLE( g_variables.m_mv_pixel_surf_key, key_bind_t ) );
 						leg_surf_knobs( "mvpsleg", GET_VARIABLE( g_variables.m_mv_leg_surf_assist_fov, float ), GET_VARIABLE( g_variables.m_mv_leg_surf_assist_ticks, int ) );
-						ImGui::Combo( "detection sound##pssound", &GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ),
-						              "none\0arena switch\0button\0money\0beep\0custom\0" );
+						detection_sound_combo( "detection sound##pssound", GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ) );
 						if ( GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ) == 5 )
 							sound_file_combo( "sound file##pssndpath", GET_VARIABLE( g_variables.m_mv_pixel_surf_sound_file, std::string ) );
 						if ( GET_VARIABLE( g_variables.m_mv_pixel_surf_sound, int ) > 0 )
@@ -395,8 +392,7 @@ void n_menu::impl_t::tab_movement( )
 						if ( GET_VARIABLE( g_variables.m_mv_head_surf_lines, bool ) )
 							ImGui::SliderInt( "render distance##mvhsdist", &GET_VARIABLE( g_variables.m_mv_head_surf_distance, int ), 100, 2000, "%d u",
 							                  ImGuiSliderFlags_AlwaysClamp );
-						ImGui::Combo( "detection sound##hssound", &GET_VARIABLE( g_variables.m_mv_head_surf_sound, int ),
-						              "none\0arena switch\0button\0money\0beep\0custom\0" );
+						detection_sound_combo( "detection sound##hssound", GET_VARIABLE( g_variables.m_mv_head_surf_sound, int ) );
 						if ( GET_VARIABLE( g_variables.m_mv_head_surf_sound, int ) == 5 )
 							sound_file_combo( "sound file##hssndpath", GET_VARIABLE( g_variables.m_mv_head_surf_sound_file, std::string ) );
 						if ( GET_VARIABLE( g_variables.m_mv_head_surf_sound, int ) > 0 )
@@ -473,8 +469,7 @@ void n_menu::impl_t::tab_movement( )
 						ImGui::Label( "texture bug keybind" );
 						ImGui::Keybind( "texture bug key", &GET_VARIABLE( g_variables.m_mv_texture_bug_key, key_bind_t ) );
 						leg_surf_knobs( "mvtbleg", GET_VARIABLE( g_variables.m_mv_texture_bug_assist_fov, float ), GET_VARIABLE( g_variables.m_mv_texture_bug_assist_ticks, int ) );
-						ImGui::Combo( "detection sound##tbsound", &GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ),
-						              "none\0arena switch\0button\0money\0beep\0custom\0" );
+						detection_sound_combo( "detection sound##tbsound", GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ) );
 						if ( GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ) == 5 )
 							sound_file_combo( "sound file##tbsndpath", GET_VARIABLE( g_variables.m_mv_texture_bug_sound_file, std::string ) );
 						if ( GET_VARIABLE( g_variables.m_mv_texture_bug_sound, int ) > 0 )

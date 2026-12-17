@@ -78,6 +78,8 @@ public:
 	// logs `[ps] trial vs real`. TickCompareAirMove: the AirMove hook, before and after the original.
 	static void WatchTick(uint32_t cmd, int ride);
 	static void TickCompareSent(CUserCmd* pCmd);
+	// every CreateMove pass, last: which cpu maker the server's wall casts answer like (cpu_match.h)
+	static void CpuTest(CUserCmd* pCmd);
 	static void TickCompareAirMove(void* pServices, const uint8_t* pMove, bool after);
 	// the game's walk-or-air move (client 0x1808dfa80, once per movement piece). Real predictions only: a piece run again from
 	// the rounded snapshot starts from where it did the first time (exact_start.h).

@@ -215,6 +215,10 @@ void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 		PERF_SCOPE("cm TickCompareSent ( tickdiag )");
 		Prediction::TickCompareSent(pUserCmd);
 	}
+	{
+		PERF_SCOPE("cm CpuTest");
+		Prediction::CpuTest(pUserCmd);
+	}
 
 	if (const Vector3D* const pViewAfter = pView ? Interfaces::pCSGOInput->GetViewAngles() : nullptr)
 		view_flip_features_turned(yawBefore, pViewAfter->y);

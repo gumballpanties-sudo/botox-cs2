@@ -60,8 +60,20 @@ namespace LegSurf
 			return out;
 		}
 
+		// nothing in the box everything within 2 u of the hull is in (its upper half swept): one trace for the 8 rays, the same answer
+		bool Open(const World& w, const Vector3D& o, float z0, float z1)
+		{
+			constexpr float R = 18.125f, PAD = 0.125f;
+			const float half = (z1 - z0) * 0.5f;
+			CGameTrace tr{};
+			return TraceHull(w, o, Vector3D(o.x, o.y, o.z + half), Vector3D(-R, -R, z0 - PAD), Vector3D(R, R, z0 + half + PAD), tr)
+				&& !TrickCore::StartSolid(tr) && !(tr.Fraction < 1.f);
+		}
+
 		Probe HullProbe8(const World& w, const Vector3D& o, float z0, float z1)
 		{
+			if (Open(w, o, z0, z1))
+				return Probe{};
 			static constexpr float D = 0.70710677f;
 			static constexpr float dirs[8][2] = { { 1.f, 0.f }, { -1.f, 0.f }, { 0.f, 1.f }, { 0.f, -1.f }, { D, D }, { D, -D }, { -D, D }, { -D, -D } };
 
@@ -198,6 +210,10 @@ namespace LegSurf
 		const float feet = S.Origin.z, head = feet + h;
 		const float G1 = w.Rules.AirAccelerate, G2 = w.Rules.AirWishSpeed, maxSpeed = S.Ducked ? w.Rules.MaxSpeed * DUCK_WISH : w.Rules.MaxSpeed;
 
+		// open air: no coast tick, no mesh read. Falls only, the bounce search reads Rising of a miss too
+		if (S.Velocity.z <= RISE_VZ && Open(w, S.Origin, -(6.f * (std::fabs(S.Velocity.z) + w.Rules.Gravity / 64.f) / 64.f + 3.25f), h + 0.25f))
+			return false;
+
 		// 2.1 one coast tick
 		Plan coast;
 		coast.Type = 1;
@@ -282,6 +298,29 @@ namespace LegSurf
 						bestNx = nx;
 						bestNy = ny;
 					}
+				}
+			}
+		}
+
+		if (have && !rising)
+		{
+			const float sup = 16.f * (std::fabs(bestNx) + std::fabs(bestNy)), half = sup + 1.f / 32.f;
+			const float at = -bestNy * S.Origin.x + bestNx * S.Origin.y, plane = bestNx * S.Origin.x + bestNy * S.Origin.y - sup - bestGap;
+			const auto onFace = [&](const Vector3D& v) { return std::fabs(bestNx * v.x + bestNy * v.y - plane) <= 0.05f; };
+			for (size_t i = 0; i < tris.size() && !s.SlopeTop; ++i)
+			{
+				const Vector3D n = PhysicsMesh::Cross(tris[i][1] - tris[i][0], tris[i][2] - tris[i][0]);
+				const float l = std::sqrt(PhysicsMesh::Dot(n, n)), nz = std::fabs(n.z);
+				if (!(nz > 0.2f * l) || !(nz < 0.9995f * l))
+					continue;
+				for (int k = 0; k < 3; ++k)
+				{
+					const Vector3D& a = tris[i][k];
+					const Vector3D& b = tris[i][(k + 1) % 3];
+					const float ta = -bestNy * a.x + bestNx * a.y, tb = -bestNy * b.x + bestNx * b.y, z = (std::max)(a.z, b.z);
+					if (onFace(a) && onFace(b) && std::fabs(tb - ta) >= 0.001f && (std::max)(ta, tb) > at - half && (std::min)(ta, tb) < at + half &&
+						z <= feet + 1.f / 64.f && z >= feet - depthMax)
+						s.SlopeTop = true;
 				}
 			}
 		}

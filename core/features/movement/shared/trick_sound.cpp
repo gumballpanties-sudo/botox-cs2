@@ -45,9 +45,11 @@ namespace
 	struct request_t
 	{
 		bool m_hit = false;
+		bool m_warm = false; // load + open only, no sound
 		int m_index = 0;
 		float m_volume = 1.f;
 		std::string m_custom; // utf-8
+		ULONGLONG m_asked = 0;
 	};
 
 	struct clip_t
@@ -70,6 +72,7 @@ namespace
 	std::mutex g_lock;
 	std::vector<request_t> g_queue;
 	std::string g_custom[Movement::trick_sound_max];
+	int g_warmed[Movement::trick_sound_max]{}; // index last asked to load
 	HANDLE g_wake = nullptr;
 	HANDLE g_thread = nullptr;
 	std::atomic<bool> g_stop{ false };
@@ -138,7 +141,7 @@ namespace
 
 	bool same_time(const FILETIME& a, const FILETIME& b) { return a.dwLowDateTime == b.dwLowDateTime && a.dwHighDateTime == b.dwHighDateTime; }
 
-	// pcm 8 / 16 / 24 / 32 bit int and 32 bit float ( plain or WAVE_FORMAT_EXTENSIBLE ) -> 16 bit pcm x volume, channels kept
+	// pcm 8 / 16 / 24 / 32 bit int and 32 bit float ( plain or WAVE_FORMAT_EXTENSIBLE ) -> 16 bit pcm x volume, channels kept, quiet lead cut
 	bool load_clip(const std::wstring& path, float volume, clip_t& out)
 	{
 		FILE* file = nullptr;
@@ -212,6 +215,19 @@ namespace
 						std::memcpy(out.m_data.data() + (f * channels + c) * 2, &sample, 2);
 					}
 
+				// a quiet lead is heard as delay ( ebsound.wav: 90 ms ): start 3 ms before the first sample over 8 % of the peak
+				const auto level = [&](std::size_t i) { std::int16_t s = 0; std::memcpy(&s, out.m_data.data() + i * 2, 2); return std::abs(static_cast<int>(s)); };
+				const std::size_t samples = out.m_data.size() / 2;
+				int peak = 0;
+				for (std::size_t i = 0; i < samples; i++)
+					peak = (std::max)(peak, level(i));
+				std::size_t first = 0;
+				while (first < samples && level(first) * 100 < peak * 8)
+					first++;
+				const std::size_t frame = first / channels, back = rate * 3 / 1000;
+				if (frame > back && frame < frames)
+					out.m_data.erase(out.m_data.begin(), out.m_data.begin() + (frame - back) * channels * 2);
+
 				out.m_format = {};
 				out.m_format.wFormatTag = WAVE_FORMAT_PCM;
 				out.m_format.nChannels = static_cast<WORD>(channels);
@@ -265,51 +281,57 @@ namespace
 		return (g_clips[key] = std::move(clip)).get();
 	}
 
-	// trick slots overlap; the hit sound restarts its own slot
-	void play_clip(const clip_t& clip, const std::wstring& path, bool hit)
+	bool open_slot(slot_t& slot, const clip_t& clip, const std::wstring& path)
 	{
-		slot_t* pick = hit ? &g_slots[0] : nullptr;
-		if (!pick)
-			for (int i = 1; i < k_slots; i++)
-				if (!g_slots[i].m_prepared || (g_slots[i].m_header.dwFlags & WHDR_DONE))
-				{
-					pick = &g_slots[i];
-					break;
-				}
-		if (!pick)
-			pick = &*std::min_element(std::begin(g_slots) + 1, std::end(g_slots), [](const slot_t& a, const slot_t& b) { return a.m_started < b.m_started; });
-
-		slot_t& slot = *pick;
-		stop_slot(slot);
 		if (slot.m_out && std::memcmp(&slot.m_format, &clip.m_format, sizeof(WAVEFORMATEX)))
 			close_slot(slot);
-		if (!slot.m_out)
+		if (slot.m_out)
+			return true;
+		if (waveOutOpen(&slot.m_out, WAVE_MAPPER, &clip.m_format, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR)
 		{
-			if (waveOutOpen(&slot.m_out, WAVE_MAPPER, &clip.m_format, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR)
-			{
-				slot.m_out = nullptr;
-				log_once(L"waveOutOpen failed", path);
-				return;
-			}
-			slot.m_format = clip.m_format;
+			slot.m_out = nullptr;
+			log_once(L"waveOutOpen failed", path);
+			return false;
 		}
+		slot.m_format = clip.m_format;
+		return true;
+	}
+
+	// trick slots overlap; the hit sound restarts its own slot
+	slot_t& pick_slot(const clip_t& clip, bool hit)
+	{
+		if (hit)
+			return g_slots[0];
+		// free + open in this format ( no open = no wait ), free + closed, free, oldest
+		const auto rank = [&](const slot_t& slot)
+		{
+			if (slot.m_prepared && !(slot.m_header.dwFlags & WHDR_DONE))
+				return 3;
+			return !slot.m_out ? 1 : std::memcmp(&slot.m_format, &clip.m_format, sizeof(WAVEFORMATEX)) ? 2 : 0;
+		};
+		return *std::min_element(std::begin(g_slots) + 1, std::end(g_slots), [&](const slot_t& a, const slot_t& b)
+		{
+			const int ra = rank(a), rb = rank(b);
+			return ra != rb ? ra < rb : ra == 3 && a.m_started < b.m_started;
+		});
+	}
+
+	bool play_clip(slot_t& slot, const clip_t& clip, const std::wstring& path)
+	{
+		stop_slot(slot);
+		if (!open_slot(slot, clip, path))
+			return false;
 
 		slot.m_header = {};
 		slot.m_header.lpData = const_cast<char*>(clip.m_data.data());
 		slot.m_header.dwBufferLength = static_cast<DWORD>(clip.m_data.size());
-		if (waveOutPrepareHeader(slot.m_out, &slot.m_header, sizeof(slot.m_header)) != MMSYSERR_NOERROR)
-		{
-			close_slot(slot);
-			return;
-		}
-		slot.m_prepared = true;
+		slot.m_prepared = waveOutPrepareHeader(slot.m_out, &slot.m_header, sizeof(slot.m_header)) == MMSYSERR_NOERROR;
 		slot.m_started = GetTickCount64();
-		// device lost: never WHDR_DONE, so the slot is closed and opened again next time
-		if (waveOutWrite(slot.m_out, &slot.m_header, sizeof(slot.m_header)) != MMSYSERR_NOERROR)
-		{
-			close_slot(slot);
-			log_once(L"waveOutWrite failed", path);
-		}
+		if (slot.m_prepared && waveOutWrite(slot.m_out, &slot.m_header, sizeof(slot.m_header)) == MMSYSERR_NOERROR)
+			return true;
+		close_slot(slot);
+		log_once(L"waveOutWrite failed", path);
+		return false;
 	}
 
 	void handle(const request_t& request)
@@ -329,7 +351,18 @@ namespace
 
 		if (const clip_t* clip = clip_for(path, request.m_volume))
 		{
-			play_clip(*clip, path, request.m_hit);
+			slot_t& slot = pick_slot(*clip, request.m_hit);
+			if (request.m_warm)
+			{
+				open_slot(slot, *clip, path);
+				return;
+			}
+			// device lost: the slot got closed, the 2nd try opens it on the new device
+			if (!play_clip(slot, *clip, path) && !play_clip(slot, *clip, path))
+				return;
+			const int late = static_cast<int>(GetTickCount64() - request.m_asked);
+			if (late > 40)
+				MESSAGE_INFO("[mvfx] sound late: %d ms from ask to play, %s", late, narrow(path).c_str());
 			if (g_logged.size() < 256 && g_logged.insert(L"played|" + path).second)
 				MESSAGE_INFO("[mvfx] sound first play: %s ( %s )", narrow(path).c_str(), request.m_hit ? "hit slot" : "trick slot");
 		}
@@ -337,6 +370,8 @@ namespace
 
 	DWORD WINAPI worker(LPVOID)
 	{
+		// the game keeps every core busy: at normal priority a sound waited up to 1 s for this thread
+		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
 		while (!g_stop.load())
 		{
 			WaitForSingleObject(g_wake, INFINITE);
@@ -367,16 +402,46 @@ namespace
 		g_clips.clear();
 		return 0;
 	}
+
+	// g_lock held
+	void push(request_t request)
+	{
+		if (g_stop.load())
+			return;
+		if (!g_thread)
+		{
+			if (!g_wake)
+				g_wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+			g_thread = g_wake ? CreateThread(nullptr, 0, worker, nullptr, 0, nullptr) : nullptr;
+			if (!g_thread)
+				return;
+		}
+		if (g_queue.size() < 16)
+			g_queue.push_back(std::move(request));
+		SetEvent(g_wake);
+	}
 }
 
 void Movement::SyncTrickSoundFiles()
 {
 	for (int trick = 0; trick < trick_sound_max; trick++)
 	{
-		const std::string& name = GET_VARIABLE(trick_vars(trick).m_file, std::string);
+		const trick_vars_t& vars = trick_vars(trick);
+		const std::string& name = GET_VARIABLE(vars.m_file, std::string);
+		const float volume = GET_VARIABLE(vars.m_volume, float);
+		const bool on = volume > 0.f && (trick != trick_sound_hit || GET_VARIABLE(g_variables.m_hit_sound, bool));
+		const int index = on ? GET_VARIABLE(vars.m_sound, int) + vars.m_offset : 0;
 		std::lock_guard lock(g_lock);
-		if (g_custom[trick] != name)
+		const bool renamed = g_custom[trick] != name;
+		if (renamed)
 			g_custom[trick] = name;
+		// picked sound: file loaded + output open before the first play
+		if (index != g_warmed[trick] || (renamed && index == 5))
+		{
+			g_warmed[trick] = index;
+			if (index > 0 && index <= k_last_index)
+				push({ .m_hit = trick == trick_sound_hit, .m_warm = true, .m_index = index, .m_volume = volume, .m_custom = index == 5 ? name : std::string() });
+		}
 	}
 }
 
@@ -391,19 +456,7 @@ void Movement::PlayTrickSound(int trick)
 		return;
 
 	std::lock_guard lock(g_lock);
-	if (g_stop.load())
-		return;
-	if (!g_thread)
-	{
-		if (!g_wake)
-			g_wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
-		g_thread = g_wake ? CreateThread(nullptr, 0, worker, nullptr, 0, nullptr) : nullptr;
-		if (!g_thread)
-			return;
-	}
-	if (g_queue.size() < 16)
-		g_queue.push_back({ trick == trick_sound_hit, index, volume, index == 5 ? g_custom[trick] : std::string() });
-	SetEvent(g_wake);
+	push({ .m_hit = trick == trick_sound_hit, .m_index = index, .m_volume = volume, .m_custom = index == 5 ? g_custom[trick] : std::string(), .m_asked = GetTickCount64() });
 }
 
 void Movement::StopTrickSounds()

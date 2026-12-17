@@ -76,6 +76,19 @@ inline void sound_file_combo( const char* widget_id, std::string& var )
 	ImGui::EndCombo( );
 }
 
+/* id 3 money = money_collect_01.wav, never shipped in C:\botox-cs2\sounds ( silent ): hidden, stale id snaps to arena switch */
+inline void detection_sound_combo( const char* label, int& var )
+{
+	static constexpr int k_ids[]       = { 0, 1, 2, 4, 5, 6, 7, 8 };
+	static const char* const k_names[] = { "none", "arena switch", "button", "beep", "custom", "bell", "blip", "power switch" };
+	int shown                          = 1;
+	for ( int i = 0; i < IM_ARRAYSIZE( k_ids ); i++ )
+		if ( k_ids[ i ] == var )
+			shown = i;
+	ImGui::Combo( label, &shown, k_names, IM_ARRAYSIZE( k_names ) );
+	var = k_ids[ shown ];
+}
+
 /* safe mode: greyed + shown off, feature code skips it too */
 inline void safe_checkbox( const char* label, bool* v )
 {

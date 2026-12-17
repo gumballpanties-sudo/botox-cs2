@@ -711,6 +711,9 @@
     <ClCompile Include="core\features\prediction\air_probe.cpp">
       <Filter>core\features\prediction</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\prediction\cpu_match.cpp">
+      <Filter>core\features\prediction</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\prediction\prediction.cpp">
       <Filter>core\features\prediction</Filter>
     </ClCompile>
@@ -1495,6 +1498,9 @@
       <Filter>core\features\practice</Filter>
     </ClInclude>
     <ClInclude Include="core\features\prediction\air_probe.h">
+      <Filter>core\features\prediction</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\prediction\cpu_match.h">
       <Filter>core\features\prediction</Filter>
     </ClInclude>
     <ClInclude Include="core\features\prediction\exact_start.h">

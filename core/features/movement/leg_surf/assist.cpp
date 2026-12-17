@@ -40,7 +40,7 @@ namespace LegSurf
 
 		bool SameSwitches(const Switches& a, const Switches& b)
 		{
-			return a.Leg == b.Leg && a.Bounce == b.Bounce && a.HeadBounce == b.HeadBounce && a.DuckPose == b.DuckPose && a.Accel == b.Accel && a.AssistFov == b.AssistFov && a.MaxTicks == b.MaxTicks;
+			return a.Leg == b.Leg && a.Bounce == b.Bounce && a.HeadBounce == b.HeadBounce && a.DuckPose == b.DuckPose && a.Accel == b.Accel && a.Quick == b.Quick && a.AssistFov == b.AssistFov && a.MaxTicks == b.MaxTicks;
 		}
 
 		bool Stop(const char* why)
@@ -166,7 +166,8 @@ namespace LegSurf
 						return vn / 64.0 + s * first / 64.0;
 					};
 				const auto airScale = [](double vz) { return vz > 0.0 && vz <= 140.0 ? 0.25 : 1.0; };
-				// distance toward the line while braking the approach a from x down to floor
+				// distance toward the line while braking the approach a from x down to floor: turning, or (Quick) straight off the wall, the whole
+				// accel a tick where the turn has 30 u/s
 				const auto brake = [&](double x, double floor)
 					{
 						double t = std::sqrt((std::max)(0.0, vt * vt + vn * vn - x * x)), a = x, dist = 0.0;
@@ -176,12 +177,12 @@ namespace LegSurf
 							if (k > 4096)
 								return 1e9;
 							const double acc = airScale(vz0 - k * gTick) * accBase;
-							const double r = (std::atan2(a, t) * 180.0 / PI - 90.0) * PI / 180.0;
+							const double r = ((Sw.Quick ? 0.0 : std::atan2(a, t) * 180.0 / PI) - 90.0) * PI / 180.0;
 							const double s = std::sin(r), c = std::cos(r);
 							double first;
 							const double total = Split(Cap - (t * c + a * s), acc, first);
 							const double dA = s * total, dT = c * total;
-							if (dA >= 0.0 && dT <= 0.0)
+							if (dA >= 0.0 && (Sw.Quick || dT <= 0.0))
 								return 1e9;
 							dist += a / 64.0 + s * first / 64.0;
 							a += dA;
@@ -258,13 +259,14 @@ namespace LegSurf
 
 				const double d = target - vn;
 				double phi;
-				if (d < dvn(alpha - 90.0))
-					phi = alpha - 90.0;
+				const double out = Sw.Quick ? -90.0 : alpha - 90.0;
+				if (d < dvn(out))
+					phi = out;
 				else if (d > dvn(alpha + 90.0))
 					phi = alpha + 90.0;
 				else
 				{
-					double lo = -90.0, hi = 90.0;
+					double lo = out - alpha, hi = 90.0;
 					for (int i = 0; i < 26; ++i)
 					{
 						const double mid = (lo + hi) * 0.5;
@@ -375,7 +377,7 @@ namespace LegSurf
 							const float vx = typeHold ? res.Pred.Vx : res.ParkedVx;
 							const float vy = typeHold ? res.Pred.Vy : res.ParkedVy;
 							const float spd = Q.SlideOk ? cosf(Q.SlideYaw * DEG2RAD) * vx + sinf(Q.SlideYaw * DEG2RAD) * vy : hypotf(vx, vy);
-							ok = spd >= ap.Speed0 + -3.f;
+							ok = Sw.Quick || spd >= ap.Speed0 + -3.f;
 						}
 						return ok;
 					}
@@ -407,6 +409,9 @@ namespace LegSurf
 						}
 						if (steer)
 						{
+							// Quick: a wall the commit has no plan for yet is steered at on
+							if (Sw.Quick && vz <= RISE_VZ && !committed)
+								tbLine = false;
 							if (tbLine != committed)
 								return false;
 							if (lineSeen && !tbLine)
@@ -424,7 +429,7 @@ namespace LegSurf
 						else
 							rec = SimPlan(W, cur, OwnPlan(cur), &end);
 						lineSeen = lineSeen || tbLine;
-						if (!noSteer && hypotf(rec.Vx, rec.Vy) < hypotf(cur.P.Velocity.x, cur.P.Velocity.y) - 3.f)
+						if (!noSteer && !Sw.Quick && hypotf(rec.Vx, rec.Vy) < hypotf(cur.P.Velocity.x, cur.P.Velocity.y) - 3.f)
 							return false;
 					}
 

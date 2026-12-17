@@ -1,4 +1,5 @@
 #include "hooks.h"
+#include "../features/prediction/cpu_match.h"
 
 #include <d3d11.h>
 #include <atomic>
@@ -202,6 +203,7 @@ bool HooksManager::Setup()
 		create_hook_at( "tier0 V_sincosf", reinterpret_cast< void* >( GetProcAddress( tier0, "V_sincosf" ) ), reinterpret_cast< void** >( &o_sincosf ),
 			reinterpret_cast< void* >( hk_sincosf ) );
 	}
+    CpuMatch::Setup();
     Features::Setup();
     return true;
 }

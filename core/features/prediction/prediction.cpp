@@ -5,6 +5,7 @@
 #include "run_command_trial.h"
 #include "net_queue.h"
 #include "exact_start.h"
+#include "cpu_match.h"
 #include "../../schema/schema.h"
 #include "../../../valve/interfaces/global_vars.h"
 
@@ -212,6 +213,7 @@ uint32_t JumpErrorRows = 0, JumpErrorBehind = 0, JumpErrorSynced = 0, OriginSync
 float JumpErrorMaxOff = 0.f, OriginMaxOff = 0.f, VelocityMaxOff = 0.f;
 
 exact_start::Book ExactStarts;
+cpu_match::Judge CpuJudge;
 uint32_t StartsPutBack = 0, StartsElsewhere = 0, StartsSame = 0;
 float StartOriginOff = 0.f, StartVelocityOff = 0.f, StartRestOff = 0.f;
 // where in a run the put backs / real mispredictions fall (a run = the engine predicting from a cmd's start on)
@@ -945,6 +947,56 @@ static void LogMisprediction(uint32_t label, const exact_start::Start& got, cons
 		NewestLabel - label, (flags & 1) ? "on the ground" : "in the air", duck, modifier, health, substitutes, known);
 }
 
+static void CpuVote(int vote, uint32_t cmd)
+{
+	if (!vote)
+		return;
+	MESSAGE_INFO("[cpu match] cmd %u: the server ended the hold like %s (we answer like %s, lead %d)", cmd, vote > 0 ? CpuMatch::Now() : CpuMatch::Other(),
+		CpuMatch::Now(), CpuJudge.Lead + vote);
+	if (!CpuJudge.Add(vote))
+		return;
+	CpuMatch::Switch();
+	MESSAGE_INFO("[cpu match] the server's cpu is the other maker's: wall casts answer like %s now", CpuMatch::Now());
+}
+
+// end of CreateMove, the cmd as it goes out: while you hang on a wall, where would this tick end on a cpu of the other maker?
+void Prediction::CpuTest(CUserCmd* pCmd)
+{
+	static uint32_t tested = 0;
+	C_CSPlayerPawn* const pawn = Globals::LocalPlayerPawn;
+	CCSPlayerController* const controller = Globals::LocalPlayerController;
+	if (!CpuMatch::Ready() || !pCmd || pCmd->CommandNumber == tested || !pawn || !controller || !pawn->IsEntityAlive())
+		return;
+	tested = pCmd->CommandNumber;
+	CpuVote(CpuJudge.Acked(static_cast<uint32_t>((std::max)(netState.LastChecked, 0)), &Prediction::RanAsSubstitute), tested);
+
+	// a held tick falls 6.25 u/s or a little more (half a tick of gravity), a free one 12.5 more than the last
+	const PredictedState now = Capture(pawn);
+	uint32_t serverCommand, words[12];
+	if (!now.Valid || (now.Flags & 1) || now.Velocity.z > 0.f || now.Velocity.z < -10.f || ServerPlayerOf(pawn, serverCommand, words))
+		return;
+	static std::vector<CUserCmd*> before;
+	if (!RunCommandTrial::Ready() || RunCommandTrial::Running() || !RunCommandTrial::CommandStart(controller, pawn, pCmd, {}) ||
+		!RunCommandTrial::Unpredicted(controller, pawn, pCmd, before) || !before.empty())
+		return;
+	float mine[3], other[3];
+	bool ok = false;
+	const auto run = [&](float* end)
+	{
+		ok = false;
+		RunCommandTrial::Run(controller, pawn, pCmd, before, 1, [&](int) -> bool { ok = RunCommandTrial::NodeOrigin(pawn, end); return true; });
+		return ok;
+	};
+	if (!run(mine))
+		return;
+	{
+		const CpuMatch::Swapped swapped;
+		if (!run(other))
+			return;
+	}
+	CpuJudge.Trials(tested, mine, other);
+}
+
 void __fastcall Prediction::hkWalkOrAir(void* pServices, uint8_t* pMove, bool checked)
 {
 	constexpr uint32_t MOVE_VELOCITY = 0x38, MOVE_ORIGIN = 0xc8; // air_probe.cpp
@@ -1054,6 +1106,12 @@ void __fastcall Prediction::hkWalkOrAir(void* pServices, uint8_t* pMove, bool ch
 			default: break;
 			}
 		}
+		if (label < PieceLabel)
+		{
+			void* const client = NetClient();
+			const int cmd = static_cast<int>(label);
+			CpuVote(CpuJudge.Snapshot(label, game.Origin, client && cmd <= LastExecuted(client) && !Substituted(client, cmd)), label);
+		}
 		if (Proof.Armed)
 		{
 			const int32_t ahead = static_cast<int32_t>(label - Proof.Label);
@@ -1090,6 +1148,7 @@ void __fastcall Prediction::hkWalkOrAir(void* pServices, uint8_t* pMove, bool ch
 		std::memcpy(&end.Rest, services + restOffset, 4);
 		ExactStarts.Ended(label, end);
 		RealChain.Ended(label, end.Origin, RunPieces);
+		CpuJudge.Real(label + 1, RealChain.End); // a later pass's shorter run never replaces the full one
 	}
 	else if (trial)
 		TrialChain.Ended(static_cast<uint32_t>(TrialTick), reinterpret_cast<const float*>(pMove + MOVE_ORIGIN));
@@ -1122,6 +1181,8 @@ void Prediction::NetRestore()
 	NewestLabel = PieceLabel = RunLabel = 0;
 	RunLogged = false;
 	RealChain.Have = TrialChain.Have = Proof.Armed = false;
+	// the maker stays: most likely the next server's too
+	CpuJudge.Reset();
 }
 
 // ---- diag 12-10: our trial of a ps ride cmd vs the real tick (hull props: trials fall, the real game holds) ----

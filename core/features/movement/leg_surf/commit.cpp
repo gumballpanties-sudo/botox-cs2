@@ -122,6 +122,42 @@ namespace LegSurf
 			return true;
 		}
 
+		// deviation (12-17): a gap one tick cannot close: the hardest push that can still stop at T, straight off the wall (the whole accel a
+		// tick). The speed table never goes over 30 u/s in. Falls only (a rise: bounces after a bhop 577 -> 563)
+		bool FastIn(const World& w, const Sit& s, const Body& start, double T, Cand& io)
+		{
+			if (!SteerHold || s.Rising || !s.SlideOk || !(s.AccelTick > 1.f))
+				return false;
+			const double push = s.AccelTick;
+			bool have = false;
+			const auto takes = [&](float yaw)
+				{
+					Plan p;
+					p.Fwd0 = true;
+					p.Yaw0 = p.Yaw1 = Norm180(yaw * s.Side + s.SlideYaw);
+					const TickRec r = SimPlan(w, start, p);
+					if (!r.Ok || r.Ended)
+						return false;
+					double v = -(s.Nx * r.Vx + s.Ny * r.Vy), need = T;
+					for (; v > 0.01; v -= (std::min)(push, v))
+						need += (v - 0.5 * (std::min)(push, v)) * 0.015625;
+					if (GapOf(s, r) < need || !NearEnough(s, r))
+						return false;
+					io.P = p;
+					io.R = r;
+					return have = true;
+				};
+			float lo = -90.f, hi = (std::min)(atan2f(s.VInto, (std::max)(s.VAlong, 0.f)) * 57.29578f + 90.f, 120.f);
+			if (takes(hi))
+				return true;
+			for (int i = 0; i < 8; ++i)
+			{
+				const float mid = 0.5f * (lo + hi);
+				(takes(mid) ? lo : hi) = mid;
+			}
+			return have;
+		}
+
 		// T0 = the commit's first target: the coast accept bound moves with T - T0 on the fallback calls
 		bool GapSolve(const World& w, const Sit& s, double T, double T0, Cand& io)
 		{
@@ -145,7 +181,7 @@ namespace LegSurf
 			Plan p;
 			double pred = 0.0;
 			bool reach = WishAngle(s, 32, t, 0.0, p, nullptr, &pred);
-			if (!reach && t + 0.002 < pred && ((s.Rising && s.AccelTick < WEAK_PUSH && CloseIn(w, s, start, T, io)) || SpeedTable(w, s, start, T, hi, t, io)))
+			if (!reach && t + 0.002 < pred && ((s.Rising && s.AccelTick < WEAK_PUSH && CloseIn(w, s, start, T, io)) || FastIn(w, s, start, T, io) || SpeedTable(w, s, start, T, hi, t, io)))
 				return true;
 
 			double corr = 0.0;
@@ -229,11 +265,12 @@ namespace LegSurf
 		constexpr double DEEP_GAP = 0.012;
 
 		// on the fall, already inside the 7/256 skin: creep on toward the wall as fast as no sweep meets it. A held tick on a line flush in the
-		// wall leaves the box 1/2048 u further off, past 7/256 nothing holds: the gap it arrives with is how long it rides (lab 12-15)
+		// wall leaves the box 1/2048 u further off, past 7/256 nothing holds: the gap it arrives with is how long it rides (lab 12-15).
+		// Not over a slope's edge: it catches from 7/256, not from deep in (lab 12-17: 77 won, 7 lost)
 		bool Deepen(const World& w, const Sit& s, const Body& start, Cand& io)
 		{
 			const float vz = start.P.Velocity.z;
-			if (!s.MeshPlane || !(vz < DEEP_VZ) || !(s.Gap < BAND) || !(s.Gap > DEEP_GAP))
+			if (!s.MeshPlane || s.SlopeTop || !(vz < DEEP_VZ) || !(s.Gap < BAND) || !(s.Gap > DEEP_GAP))
 				return false;
 			const float full = (start.P.Ducked ? w.Rules.MaxSpeed * DUCK_WISH : w.Rules.MaxSpeed) * w.Rules.AirAccelerate * start.P.Friction / 64.f;
 			const float in0 = -(s.Nx * start.P.Velocity.x + s.Ny * start.P.Velocity.y), along0 = -s.Ny * start.P.Velocity.x + s.Nx * start.P.Velocity.y;

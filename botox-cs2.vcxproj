@@ -244,6 +244,7 @@
     <ClCompile Include="core\features\practice\practice.cpp" />
     <ClCompile Include="core\features\practice\recorder.cpp" />
     <ClCompile Include="core\features\prediction\air_probe.cpp" />
+    <ClCompile Include="core\features\prediction\cpu_match.cpp" />
     <ClCompile Include="core\features\prediction\prediction.cpp" />
     <ClCompile Include="core\features\prediction\run_command_trial.cpp" />
     <ClCompile Include="core\features\scaleform\sf.cpp" />
@@ -549,6 +550,7 @@
     <ClInclude Include="core\features\practice\approach_plan.h" />
     <ClInclude Include="core\features\practice\practice.h" />
     <ClInclude Include="core\features\prediction\air_probe.h" />
+    <ClInclude Include="core\features\prediction\cpu_match.h" />
     <ClInclude Include="core\features\prediction\exact_start.h" />
     <ClInclude Include="core\features\prediction\net_queue.h" />
     <ClInclude Include="core\features\prediction\prediction.h" />

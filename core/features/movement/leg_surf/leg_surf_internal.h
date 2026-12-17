@@ -29,6 +29,7 @@ namespace LegSurf
 		bool SurfGlue = false;   // sw[4]: brake to a stop on a line and hang there; the surf path then runs leg | head
 		bool DuckPose = false;
 		bool Accel = false;
+		bool Quick = false;      // tb bind: the assist brakes straight off the wall and may lose speed for a catch
 		float AssistFov = 0.f;
 		int MaxTicks = 0;
 
@@ -119,6 +120,7 @@ namespace LegSurf
 		bool MeshPlane = false, GroundFound = false;
 		float GroundZ = 0.f, MinGap = 0.f;
 		bool HasLeg = false, HasHead = false, NonMesh = false;
+		bool SlopeTop = false;               // falling: an edge on the face within 6 ticks of the feet has a slope behind it, no floor
 		float LegZ = 0.f, HeadZ = 0.f;
 		Line Head[8]; int HeadCount = 0;
 		Line Leg[8]; int LegCount = 0;
