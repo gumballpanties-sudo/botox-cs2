@@ -213,6 +213,9 @@ uint32_t JumpErrorRows = 0, JumpErrorBehind = 0, JumpErrorSynced = 0, OriginSync
 float JumpErrorMaxOff = 0.f, OriginMaxOff = 0.f, VelocityMaxOff = 0.f;
 
 exact_start::Book ExactStarts;
+exact_start::Rests ServerRests;
+uint32_t RestFixes = 0;
+float RestFixMax = 0.f;
 cpu_match::Judge CpuJudge;
 uint32_t StartsPutBack = 0, StartsElsewhere = 0, StartsSame = 0;
 float StartOriginOff = 0.f, StartVelocityOff = 0.f, StartRestOff = 0.f;
@@ -896,6 +899,10 @@ void Prediction::NetTick(CUserCmd* pCmd, double workMs)
 	if (StartsPutBack || StartsElsewhere)
 		MESSAGE_INFO("[prediction] run again from a snapshot: %u move starts rounded by it, put back exactly (max off %.6f u, %.5f u/s, rest %.6f); %u starts somewhere else (real mispredictions), %u the same",
 			StartsPutBack, StartOriginOff, StartVelocityOff, StartRestOff, StartsElsewhere, StartsSame);
+	if (RestFixes)
+		MESSAGE_INFO("[prediction] z rest: %u times the server's height was 1/64 off ours, rest set to what its heights allow (by %.6f at most)", RestFixes, RestFixMax);
+	RestFixes = 0;
+	RestFixMax = 0.f;
 	StartsPutBack = StartsElsewhere = StartsSame = 0;
 	StartOriginOff = StartVelocityOff = StartRestOff = 0.f;
 	if (PutBackAt[0] || PutBackAt[1] || PutBackAt[2] || ElsewhereAt[0] || ElsewhereAt[1] || ElsewhereAt[2] || PiecesWentOn)
@@ -1055,6 +1062,18 @@ void __fastcall Prediction::hkWalkOrAir(void* pServices, uint8_t* pMove, bool ch
 			count(0, link, RealChain.End, game.Origin);
 		if (link == exact_start::Link::PutBack || link == exact_start::Link::Broken)
 			std::memcpy(pMove + MOVE_ORIGIN, start.Origin, 12);
+		static const uint32_t flagsOffset = SchemaManager::FindOffsetIn("C_BaseEntity", "m_fFlags");
+		const bool air = flagsOffset && !(*reinterpret_cast<const uint32_t*>(pawn + flagsOffset) & 1);
+		// a run from a snapshot whose z is 1/64 off ours: the rest the server never sends is another one
+		if (const float rest = start.Rest; label < PieceLabel && air && ServerRests.Correct(label, start))
+		{
+			ExactStarts.Forget(label);
+			std::memcpy(pMove + MOVE_ORIGIN, start.Origin, 12);
+			std::memcpy(pMove + MOVE_VELOCITY, start.Velocity, 12);
+			std::memcpy(services + restOffset, &start.Rest, 4);
+			++RestFixes;
+			RestFixMax = (std::max)(RestFixMax, std::fabs(start.Rest - rest));
+		}
 		const exact_start::Start found = start;
 		exact_start::Start ours = start;
 		const exact_start::Seen seen = ExactStarts.Piece(label, start, &ours);
@@ -1105,6 +1124,14 @@ void __fastcall Prediction::hkWalkOrAir(void* pServices, uint8_t* pMove, bool ch
 			case exact_start::Seen::Same: ++StartsSame; break;
 			default: break;
 			}
+		}
+		if (label != PieceLabel)
+		{
+			exact_start::Start ran;
+			std::memcpy(ran.Origin, pMove + MOVE_ORIGIN, 12);
+			std::memcpy(ran.Velocity, pMove + MOVE_VELOCITY, 12);
+			std::memcpy(&ran.Rest, services + restOffset, 4);
+			ServerRests.Ran(label, ran, air);
 		}
 		if (label < PieceLabel)
 		{
@@ -1181,6 +1208,7 @@ void Prediction::NetRestore()
 	NewestLabel = PieceLabel = RunLabel = 0;
 	RunLogged = false;
 	RealChain.Have = TrialChain.Have = Proof.Armed = false;
+	ServerRests = {};
 	// the maker stays: most likely the next server's too
 	CpuJudge.Reset();
 }

@@ -252,7 +252,7 @@ namespace n_motion_blur_math
 	                                         "float4 cen=tex2Dpt(s0,uv);"
 	                                         "float4 w=world_at(uv);"
 	                                         "bool gun=gun_at(w);"
-	                                         "float4 q=gun?float4((w.xyz-c10.xyz*w.w)*sign(w.w),0.0):w;"
+	                                         "float4 q=gun?float4((w.xyz-c10.xyz*w.w)*sign(w.w),0.0):w.w<0.0?float4(w.xyz-c10.xyz*w.w,0.0):w;"
 	                                         "float4 p=float4(dot(c4,q),dot(c5,q),dot(c6,q),dot(c7,q));"
 	                                         "float k=gun?c11.y:1.0;"
 	                                         "float2 vel=0.0;"
@@ -390,11 +390,11 @@ namespace n_motion_blur_math
 	   c0..c3 inverse view proj, c8 = { target w, h, depth w, h }, c9 = { radius units, max radius px, gun range, taps }, c10 = eye,
 	   c11 = color rgba, c12 = { strength, debug, bias }. normal = cross of the shorter neighbour steps ( no halo at edges ), turned to the eye.
 	   sky ( w 0 ) and gun pixels untouched. debug = occlusion grey, white = open */
-	inline constexpr char k_ao_shader[] = MB_DEPTH_COMMON "float3 pos_at(float2 uv){float4 w=world_at(uv);return abs(w.w)<1e-9?float3(1e9,1e9,1e9):w.xyz/w.w;}\n"
+	inline constexpr char k_ao_shader[] = MB_DEPTH_COMMON "float3 pos_at(float2 uv){float4 w=world_at(uv);return w.w<1e-9?float3(1e9,1e9,1e9):w.xyz/w.w;}\n"
 	                                      "float4 main(float2 uv:TEXCOORD0):COLOR0{"
 	                                      "float4 cen=tex2Dpt(s0,uv);"
 	                                      "float4 w=world_at(uv);"
-	                                      "if(abs(w.w)<1e-9||gun_at(w))return c12.y>0.5?float4(1.0,1.0,1.0,cen.a):cen;"
+	                                      "if(w.w<1e-9||gun_at(w))return c12.y>0.5?float4(1.0,1.0,1.0,cen.a):cen;"
 	                                      "float3 p=w.xyz/w.w;"
 	                                      "float2 px=1.0/min(c8.xy,c8.zw);"
 	                                      "float3 r=pos_at(uv+float2(px.x,0.0))-p,l=p-pos_at(uv-float2(px.x,0.0));"
@@ -423,13 +423,21 @@ namespace n_motion_blur_math
 	struct ao_settings_t {
 		float m_radius    = 32.f;
 		float m_max_px    = 80.f;
-		float m_gun_range = 40.f;
+		float m_gun_range = 54.f;
 		int m_taps        = 16;
 		float m_color[ 4 ]{ 0.f, 0.f, 0.f, 1.f };
 		float m_strength = 1.f;
 		bool m_debug     = false;
 		float m_bias     = 0.1f;
 	};
+
+	/* cs2 draws the world into a slice of the depth buffer ( viewport 0 .. 0.95, 3d skybox 0.95 .. 1 ): z row -> what the buffer holds.
+	   without it every distance is bent, worse the farther. behind the slice = rebuilt w below 0 */
+	inline void fold_depth_range( float view_proj[ 4 ][ 4 ], const float low, const float high )
+	{
+		for ( int c = 0; c < 4; ++c )
+			view_proj[ 2 ][ c ] = view_proj[ 3 ][ c ] * low + view_proj[ 2 ][ c ] * ( high - low );
+	}
 
 	/* camera = the point where clip x, y and w are all 0 ( rows 0, 1, 3 ). false = singular */
 	inline bool eye_from_view_proj( const float m[ 4 ][ 4 ], float eye[ 3 ] )

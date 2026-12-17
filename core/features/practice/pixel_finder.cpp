@@ -20,7 +20,7 @@ namespace
 	constexpr float k_max_span   = 1024.f;
 	constexpr float k_slack      = 2.f;
 	constexpr float k_line_piece = 16.f;
-	constexpr double k_step_ms   = 4.0;
+	constexpr double k_step_ms   = 6.0;
 	constexpr const char* k_names[ Finder::KINDS ] = { "texturebug", "bounce", "headsurf" };
 
 	struct ring_t {
@@ -118,7 +118,7 @@ namespace
 			MESSAGE_INFO( "[finder] %s%s%s z %.4f at %.2f %.2f, length %.0f..%.0f", k_names[ d.Type ], d.HeadLine ? " head" : " feet", d.Ducked ? " ducked" : "", d.At.z, d.At.x, d.At.y,
 			              d.From, d.To );
 		}
-		MESSAGE_INFO( "[finder] done: %d edges, %d spots, %d sims, %.1f ms", s_scan.EdgeCount( ), static_cast< int >( s_scan.Dots.size( ) ), s_scan.Sims, s_scan.SpentMs );
+		MESSAGE_INFO( "[finder] done: %d walls, %d edges, %d spots, %d sims, %.1f ms", s_scan.ColumnCount( ), s_scan.EdgeCount( ), static_cast< int >( s_scan.Dots.size( ) ), s_scan.Sims, s_scan.SpentMs );
 
 		std::string text;
 		for ( int k = 0; k < Finder::KINDS; ++k )
@@ -292,7 +292,7 @@ void n_practice::finder_paint( )
 		for ( const ring_t* r : hovered->ring )
 			if ( r )
 				rows.push_back( { k_names[ r->dot.Type ], r->dot.Ducked ? "ducked" : "standing" } );
-		panel( hovered->screen, "spot", std::move( rows ), hovered->progress, true, k_hover_size + 4.f );
+		panel( hovered->screen, "point",std::move( rows ), hovered->progress, true, k_hover_size + 4.f );
 	}
 
 	/* the dragged line, and while the scan looks at it */

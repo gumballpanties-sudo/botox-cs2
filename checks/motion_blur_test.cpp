@@ -1,6 +1,7 @@
 // built + run by motion_blur_test.bat: production shaders + math on a WARP device
 #define NOMINMAX
 #include "../core/features/screen/motion_blur_math.h"
+#include "../core/features/screen/reflections_math.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -55,7 +56,7 @@ struct gpu_t {
 		dev->CreateSamplerState( &d, &smp[ 1 ] );
 	}
 
-	image run( const char* body, const image& in, const float* rows, int count, const image* second = nullptr, const std::vector< float >* depth = nullptr )
+	image run( const char* body, const image& in, const float* rows, int count, const image* second = nullptr, const std::vector< float >* depth = nullptr, const image* third = nullptr )
 	{
 		const auto code = compile( std::string( k_prelude ) + body, "ps_5_0" );
 		ComPtr< ID3D11PixelShader > ps;
@@ -71,8 +72,8 @@ struct gpu_t {
 
 		D3D11_TEXTURE2D_DESC td{ W, H, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET };
 		D3D11_SUBRESOURCE_DATA ti{ in.data( ), W * sizeof( px ) };
-		ComPtr< ID3D11Texture2D > src, src2, dst, read, dep;
-		ComPtr< ID3D11ShaderResourceView > srv[ 2 ], dsrv;
+		ComPtr< ID3D11Texture2D > src, src2, src3, dst, read, dep;
+		ComPtr< ID3D11ShaderResourceView > srv[ 3 ], dsrv;
 		ComPtr< ID3D11RenderTargetView > rtv;
 		dev->CreateTexture2D( &td, &ti, &src );
 		dev->CreateTexture2D( &td, nullptr, &dst );
@@ -81,6 +82,11 @@ struct gpu_t {
 			D3D11_SUBRESOURCE_DATA ti2{ second->data( ), W * sizeof( px ) };
 			dev->CreateTexture2D( &td, &ti2, &src2 );
 			dev->CreateShaderResourceView( src2.Get( ), nullptr, &srv[ 1 ] );
+		}
+		if ( third ) {
+			D3D11_SUBRESOURCE_DATA ti3{ third->data( ), W * sizeof( px ) };
+			dev->CreateTexture2D( &td, &ti3, &src3 );
+			dev->CreateShaderResourceView( src3.Get( ), nullptr, &srv[ 2 ] );
 		}
 		dev->CreateRenderTargetView( dst.Get( ), nullptr, &rtv );
 		td.Usage = D3D11_USAGE_STAGING, td.BindFlags = 0, td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -104,7 +110,7 @@ struct gpu_t {
 			check( SUCCEEDED( dev->CreateTexture2D( &dd, &di, &dep ) ), "depth texture" );
 			dev->CreateShaderResourceView( dep.Get( ), nullptr, &dsrv );
 		}
-		ID3D11ShaderResourceView* views[ 9 ] = { srv[ 0 ].Get( ), srv[ 1 ].Get( ), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, dsrv.Get( ) };
+		ID3D11ShaderResourceView* views[ 9 ] = { srv[ 0 ].Get( ), srv[ 1 ].Get( ), srv[ 2 ].Get( ), nullptr, nullptr, nullptr, nullptr, nullptr, dsrv.Get( ) };
 		ctx->PSSetShaderResources( 0, 9, views );
 		ctx->OMSetRenderTargets( 1, rtv.GetAddressOf( ), nullptr );
 		ctx->Draw( 3, 0 );
@@ -461,11 +467,123 @@ int main( )
 				uv_of( p_sky, u, v );
 				check( at( tinted, u, v ).r == 0.5f && at( tinted, u, v ).g == 0.5f, "ao: sky untouched" );
 				check( at( tinted, gun_u, gun_v ).r == 0.5f && at( tinted, gun_u, gun_v ).g == 0.5f, "ao: gun untouched" );
+
+				/* ---- reflections, same scene: wall carries its height in red + green 1, floor + gun dark, sky blue ---- */
+				{
+					namespace ssr = n_reflections_math;
+					image scene( W * H );
+					for ( int y = 0; y < H; ++y )
+						for ( int x = 0; x < W; ++x ) {
+							const float n[ 4 ] = { ( x + 0.5f ) / W * 2.f - 1.f, 1.f - ( y + 0.5f ) / H * 2.f, d[ y * W + x ], 1.f };
+							float w[ 4 ]{ };
+							for ( int r = 0; r < 4; ++r )
+								w[ r ] = inv[ r ][ 0 ] * n[ 0 ] + inv[ r ][ 1 ] * n[ 1 ] + inv[ r ][ 2 ] * n[ 2 ] + inv[ r ][ 3 ] * n[ 3 ];
+							px& c = scene[ y * W + x ];
+							if ( is_gun( x, y ) )
+								c = { 0.f, 0.f, 0.f, 0.25f };
+							else if ( d[ y * W + x ] == z->sky )
+								c = { 0.f, 0.f, 1.f, 0.25f };
+							else if ( w[ 2 ] / w[ 3 ] > -63.9f )
+								c = { ( w[ 2 ] / w[ 3 ] + 64.f ) / 214.f, 1.f, 0.f, 0.25f };
+							else
+								c = { 0.f, 0.f, 0.f, 0.25f };
+						}
+					for ( int quality = 0; quality < 3; ++quality ) {
+						ssr::settings_t set{ };
+						set.m_intensity = 1.f, set.m_falloff = 0.f, set.m_quality = quality;
+						float b[ ssr::k_rows ][ 4 ];
+						check( ssr::constants( vp, W, H, W, H, set, b ), "reflections: constants" );
+						image normals = gpu.run( ssr::k_normals_shader, scene, b[ 0 ], ssr::k_rows, nullptr, &d );
+						uv_of( p_floor, u, v );
+						check( at( normals, u, v ).b > 0.99f, "reflections: floor normal up" );
+						ssr::axis( b, true );
+						normals = gpu.run( ssr::k_smooth_shader, normals, b[ 0 ], ssr::k_rows );
+						ssr::axis( b, false );
+						normals = gpu.run( ssr::k_smooth_shader, normals, b[ 0 ], ssr::k_rows );
+						const image sky = gpu.run( ssr::k_sky_shader, scene, b[ 0 ], ssr::k_rows, nullptr, &d );
+						check( sky[ 0 ].b > 0.99f && sky[ 0 ].g < 0.01f && sky[ 0 ].a > 0.9f, "reflections: sky color = sky pixels only" );
+						image r = gpu.run( ssr::k_trace_shader, normals, b[ 0 ], ssr::k_rows, &scene, &d, &sky );
+						const image raw = r;
+						r = gpu.run( ssr::k_blur_shader, r, b[ 0 ], ssr::k_rows, &normals );
+						ssr::axis( b, true );
+						r = gpu.run( ssr::k_blur_shader, r, b[ 0 ], ssr::k_rows, &normals );
+						const image done = gpu.run( ssr::k_composite_shader, r, b[ 0 ], ssr::k_rows, &scene );
+
+						/* floor at x reflects the wall at -64 + ( 300 - x ) * 64 / x */
+						float worst = 0.f;
+						int holes   = 0;
+						for ( float x = 110.f; x <= 290.f; x += 2.f )
+							for ( float y = -60.f; y <= 60.f; y += 4.f ) {
+								const float p[ 3 ] = { x, y, -64.f };
+								uv_of( p, u, v );
+								if ( u < 0.02f || u > 0.98f || v > 0.98f || is_gun( static_cast< int >( u * W ), static_cast< int >( v * H ) ) )
+									continue;
+								const px c = at( raw, u, v );
+								if ( c.g < 0.5f * c.a || c.a < 0.3f ) {
+									++holes;
+									continue;
+								}
+								worst = std::max( worst, std::fabs( c.r / c.a * 214.f - ( 300.f - x ) * 64.f / x ) );
+							}
+						std::printf( "     reflections q%d: mirrored wall height off by max %.1f units, %d holes\n", quality, worst, holes );
+						check( worst < 6.f && holes == 0, "reflections: floor mirrors the right part of the wall, no holes" );
+
+						/* no smear: next to the screen border only faded reflections or the plain sky color, never edge pixels of the wall */
+						float smear_g = 0.f;
+						for ( int y = H / 2; y < H; ++y )
+							for ( const int x : { 1, W - 2 } )
+								smear_g = std::max( smear_g, scene[ y * W + x ].g > 0.f ? 0.f : raw[ y * W + x ].g );
+						std::printf( "     reflections q%d: wall color left at the border %.3f\n", quality, smear_g );
+						check( smear_g < 0.35f, "reflections: border does not smear" );
+
+						const float p_mid[ 3 ] = { 200.f, 0.f, -64.f };
+						uv_of( p_mid, u, v );
+						check( at( done, u, v ).g > 0.5f && at( done, u, v ).a == 0.25f, "reflections: end up on the floor, alpha kept" );
+						uv_of( p_sky, u, v );
+						check( at( done, u, v ).b == 1.f && at( done, u, v ).r == 0.f, "reflections: sky untouched" );
+						check( at( done, gun_u, gun_v ).g == 0.f && at( done, gun_u, gun_v ).b == 0.f, "reflections: gun untouched" );
+
+						/* cs2: world drawn into 0 .. 0.95 of the buffer. folded = same picture, unfolded = bent */
+						if ( z->sky == 1.f ) {
+							std::vector< float > slice = d;
+							for ( float& value : slice )
+								value = value == z->sky ? 1.f : value * 0.95f;
+							const auto mirror_error = [ & ]( const bool fold ) {
+								float m[ 4 ][ 4 ], s[ ssr::k_rows ][ 4 ];
+								std::memcpy( m, vp, sizeof( m ) );
+								if ( fold )
+									fold_depth_range( m, 0.f, 0.95f );
+								ssr::constants( m, W, H, W, H, set, s );
+								const image nn = gpu.run( ssr::k_normals_shader, scene, s[ 0 ], ssr::k_rows, nullptr, &slice );
+								const image rr = gpu.run( ssr::k_trace_shader, nn, s[ 0 ], ssr::k_rows, &scene, &slice, &sky );
+								float off = 0.f;
+								for ( float x = 110.f; x <= 290.f; x += 4.f ) {
+									const float p[ 3 ] = { x, 0.f, -64.f };
+									uv_of( p, u, v );
+									const px c = at( rr, u, v );
+									off = std::max( off, c.a > 0.f ? std::fabs( c.r / c.a * 214.f - ( 300.f - x ) * 64.f / x ) : 99.f );
+								}
+								return off;
+							};
+							const float good = mirror_error( true ), bent = mirror_error( false );
+							std::printf( "     reflections q%d: depth slice 0.95, off by %.1f folded, %.1f unfolded\n", quality, good, bent );
+							check( good < 6.f && bent > 15.f, "reflections: depth slice undone" );
+						}
+
+						set.m_intensity = 0.f;
+						ssr::constants( vp, W, H, W, H, set, b );
+						const image none = gpu.run( ssr::k_composite_shader, gpu.run( ssr::k_trace_shader, normals, b[ 0 ], ssr::k_rows, &scene, &d, &sky ), b[ 0 ], ssr::k_rows, &scene );
+						check( diff( none, scene ) < 1e-6f, "reflections: intensity 0 = picture untouched" );
+					}
+				}
 			}
 		}
 	}
 	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + k_ao_shader, "ps_5_0" );
-	check( true, "ao shader msaa variant compiles" );
+	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + n_reflections_math::k_normals_shader, "ps_5_0" );
+	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + n_reflections_math::k_trace_shader, "ps_5_0" );
+	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + n_reflections_math::k_sky_shader, "ps_5_0" );
+	check( true, "ao + reflections msaa variants compile" );
 
 	const image red = gpu.run( k_tint_shader, vline, nullptr, 0 );
 	check( red[ H / 2 * W + W / 2 ].r == 1.f && red[ H / 2 * W + W / 2 ].g < 0.4f, "tint" );

@@ -1,8 +1,11 @@
 #include "world_internal.h"
 #include "../view/vp_removals.h"
+#include "csgo_viewmodel.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <unordered_map>
 
 namespace
 {
@@ -12,6 +15,7 @@ namespace
 		std::atomic< bool > m_bob_on{ false }, m_sway_on{ false };
 		std::atomic< float > m_bob_rate{ 1.f }, m_bob_vertical{ 1.f }, m_bob_lateral{ 1.f }, m_bob_lower{ 1.f }, m_sway{ 1.f };
 		std::atomic< bool > m_steady{ false };
+		std::atomic< bool > m_csgo_sway{ false };
 		std::atomic< float > m_pitch{ 0.f }, m_yaw{ 0.f };
 	};
 	camera_cfg_t g_cfg{ };
@@ -34,7 +38,70 @@ namespace
 		return lagged - current;
 	}
 
-	/* C_CS2HudModelArms viewmodel motion ( client 0x1810c9ac0, only caller C_CS2HudModelArms::UpdateAndSetupView 0x1810d544b ):
+	template< class T >
+	T read_at( const void* base, const std::uint32_t offset )
+	{
+		T value{ };
+		if ( base && offset )
+			std::memcpy( &value, static_cast< const std::uint8_t* >( base ) + offset, sizeof( T ) );
+		return value;
+	}
+
+	/* blend back to the sight line the game does last ( client 0x1808300b0 + 0x18082eff0 ): 0 = none */
+	float ironsight_amount( const void* weapon )
+	{
+		static const std::uint32_t controller = SchemaManager::FindOffsetIn( "C_CSWeaponBase", "m_IronSightController" );
+		static const std::uint32_t available  = SchemaManager::FindOffsetIn( "C_IronSightController", "m_bIronSightAvailable" );
+		static const std::uint32_t amount     = SchemaManager::FindOffsetIn( "C_IronSightController", "m_flIronSightAmount_Interpolated" );
+		static const std::uint32_t mode       = SchemaManager::FindOffsetIn( "C_CSWeaponBase", "m_iIronSightMode" );
+		static const std::uint32_t reload     = SchemaManager::FindOffsetIn( "C_CSWeaponBase", "m_bInReload" );
+		if ( !controller || !available || !amount || !mode || !read_at< bool >( weapon, controller + available ) || read_at< bool >( weapon, reload ) )
+			return 0.f;
+		const int state = read_at< int >( weapon, mode );
+		return state == 0 || state == 1 ? std::clamp( read_at< float >( weapon, controller + amount ), 0.f, 1.f ) : 0.f;
+	}
+
+	/* the game's turn lag out, csgo's in. bob stays the game's */
+	void csgo_sway( void* arms, float* position, const Vector3D& ang_in )
+	{
+		static const std::uint32_t owner_offset = SchemaManager::FindOffsetIn( "C_BaseEntity", "m_hOwnerEntity" );
+
+		const CGlobalVars* globals = Interfaces::GlobalVars( );
+		/* arms +0x1394 = curtime of the last full run: the game bailed out early when it is not now */
+		if ( !globals || !owner_offset || read_at< float >( arms, 0x1394 ) != globals->CurTime )
+			return;
+		auto* pawn = static_cast< C_CSPlayerPawn* >( EntitySystem::GetEntityByHandle( read_at< C_BaseHandle >( arms, owner_offset ) ) );
+		if ( !pawn )
+			return;
+		CPlayer_WeaponServices* services = pawn->GetWeaponServices( );
+		const C_BaseEntity* weapon       = services ? EntitySystem::GetEntityByHandle( services->GetWeaponHandle( ) ) : nullptr;
+
+		/* one per arms entity and player, like csgo's viewmodel */
+		struct arms_state_t {
+			const void* m_pawn = nullptr;
+			n_csgo_viewmodel::sway_t m_sway;
+		};
+		static std::unordered_map< const void*, arms_state_t > s_states;
+		if ( s_states.size( ) > 16 )
+			s_states.clear( );
+		arms_state_t& state = s_states[ arms ];
+		if ( state.m_pawn != pawn )
+			state = { pawn };
+
+		/* arms +0x1398 = jump lower, 0.2 deg each */
+		using n_csgo_viewmodel::vec_t;
+		const vec_t bobbed = n_csgo_viewmodel::cs2_bobbed( { ang_in.x - read_at< float >( arms, 0x1398 ) * 0.2f, ang_in.y, ang_in.z }, read_at< vec_t >( arms, 0x1364 ) );
+		const vec_t ours   = state.m_sway.frame( globals->CurTime, bobbed, g_cfg.m_sway_on ? 1.6f * g_cfg.m_sway : 1.6f );
+		const vec_t move   = ( ours - n_csgo_viewmodel::cs2_sway( bobbed, read_at< vec_t >( arms, 0x1388 ) ) ) * ( 1.f - ironsight_amount( weapon ) );
+		if ( !std::isfinite( move.x + move.y + move.z ) )
+			return;
+
+		position[ 0 ] += move.x;
+		position[ 1 ] += move.y;
+		position[ 2 ] += move.z;
+	}
+
+	/* C_CS2HudModelArms viewmodel motion ( client 0x1810caf20, only caller C_CS2HudModelArms::UpdateAndSetupView 0x1810d64b0 ):
 	   ( arms, in/out position, in/out angles ). all of cs2's procedural bob, landing dip and turn lag is added here from state
 	   kept on the arms ( +0x1350..+0x13a0 ). the game's own result is rescaled: position change per camera axis minus the
 	   turn lag = bob, turn lag = sway; the defaults of botox's convars give 1 = stock */
@@ -87,7 +154,9 @@ namespace
 			position[ 2 ] = out.z;
 		}
 
-		if ( !steady && g_cfg.m_sway_on ) {
+		if ( !steady && g_cfg.m_csgo_sway )
+			csgo_sway( arms, position, ang_in );
+		else if ( !steady && g_cfg.m_sway_on ) {
 			const float extra = g_cfg.m_sway - 1.f;
 			position[ 0 ] += sway.x * extra;
 			position[ 1 ] += sway.y * extra;
@@ -173,6 +242,8 @@ void n_world::camera_snapshot( )
 	g_cfg.m_pitch     = GET_VARIABLE( g_variables.m_viewmodel_pitch, float );
 	g_cfg.m_yaw       = GET_VARIABLE( g_variables.m_viewmodel_yaw, float );
 	g_cfg.m_steady    = GET_VARIABLE( g_variables.m_viewmodel_steady, bool );
+
+	g_cfg.m_csgo_sway = GET_VARIABLE( g_variables.m_viewmodel_csgo, bool );
 
 	/* botox cl_bobamt_vert 0.25, cl_bobamt_lat 0.4, cl_bob_lower_amt 21, cl_wpn_sway_scale 1.6 = stock */
 	g_cfg.m_bob_on       = GET_VARIABLE( g_variables.m_viewmodel_bob, bool );

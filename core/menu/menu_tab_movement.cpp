@@ -573,13 +573,16 @@ void n_menu::impl_t::tab_movement( )
 				ImGui::OptionPopup(
 					"pixel finder settings",
 					[ & ]( ) {
-						ImGui::Label( "scan key ( hold on a wall, drag, let go )" );
+						ImGui::Label( "scan key" );
 						ImGui::Keybind( "pixel finder key", &GET_VARIABLE( g_variables.m_pixel_finder_key, key_bind_t ) );
 						ImGui::Checkbox( "texturebugs", &GET_VARIABLE( g_variables.m_pixel_finder_texturebugs, bool ) );
+						ImGui::SameLine( );
 						ImGui::ColorEdit4( "##pixel finder texturebug color", &GET_VARIABLE( g_variables.m_pixel_finder_texturebugs_color, c_color ), color_picker_alpha_flags );
 						ImGui::Checkbox( "bounces", &GET_VARIABLE( g_variables.m_pixel_finder_bounces, bool ) );
+						ImGui::SameLine( );
 						ImGui::ColorEdit4( "##pixel finder bounce color", &GET_VARIABLE( g_variables.m_pixel_finder_bounces_color, c_color ), color_picker_alpha_flags );
 						ImGui::Checkbox( "headsurfs", &GET_VARIABLE( g_variables.m_pixel_finder_headsurfs, bool ) );
+						ImGui::SameLine( );
 						ImGui::ColorEdit4( "##pixel finder headsurf color", &GET_VARIABLE( g_variables.m_pixel_finder_headsurfs_color, c_color ), color_picker_alpha_flags );
 						ImGui::Checkbox( "draw length", &GET_VARIABLE( g_variables.m_pixel_finder_length, bool ) );
 					},

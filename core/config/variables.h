@@ -710,6 +710,16 @@ namespace n_variables
 		ADD_VARIABLE( c_color, m_ambient_occlusion_color, c_color( 0, 0, 0, 255 ) );
 		ADD_VARIABLE( bool, m_ambient_occlusion_debug, false );
 
+		ADD_VARIABLE( bool, m_reflections, false );
+		ADD_VARIABLE( float, m_reflections_intensity, 0.5f );
+		ADD_VARIABLE( float, m_reflections_distance, 4000.f );
+		ADD_VARIABLE( float, m_reflections_blur, 0.5f );
+		ADD_VARIABLE( float, m_reflections_falloff, 0.3f );
+		ADD_VARIABLE( int, m_reflections_quality, 1 );
+		ADD_VARIABLE( bool, m_reflections_smooth_normals, true );
+		ADD_VARIABLE( bool, m_reflections_viewmodel, false );
+		ADD_VARIABLE( bool, m_reflections_debug, false );
+
 		ADD_VARIABLE( bool, m_world_modulation, false );
 		ADD_VARIABLE( c_color, m_world_modulation_color, c_color( 255, 255, 255, 255 ) );
 		ADD_VARIABLE( float, m_world_modulation_brightness, 100.f );
@@ -957,6 +967,7 @@ namespace n_variables
 		ADD_VARIABLE( float, m_viewmodel_bob_vertical, 0.25f );
 		ADD_VARIABLE( float, m_viewmodel_bob_lateral, 0.4f );
 		ADD_VARIABLE( float, m_viewmodel_bob_lower, 21.f );
+		ADD_VARIABLE( bool, m_viewmodel_csgo, false );
 		ADD_VARIABLE( float, m_viewmodel_shift_left, 1.5f );
 		ADD_VARIABLE( float, m_viewmodel_shift_right, 0.75f );
 		ADD_VARIABLE( bool, m_viewmodel_low_fps, false );

@@ -1,5 +1,6 @@
 #include "practice.h"
 #include "approach_plan.h"
+#include "../chud/chud.h"
 #include "../movement/shared/trick_plan.h"
 #include "../prediction/run_command_trial.h"
 
@@ -33,10 +34,18 @@ namespace
 	constexpr const char* k_root_dir     = "C:\\botox-cs2\\recordings";
 	constexpr float k_start_radius       = 28.f;
 	constexpr float k_preview_line_dist  = 300.f;
-	constexpr float k_pos_close_eps      = 0.1f;
 	constexpr float k_approach_give_up   = 3.f;
-	/* server starts a tick from the last cmd's held keys / move: frame 0 needs keyless cmds before it, like the recording had */
+	/* not on n_approach::k_spot_eps after this long: good enough is fine */
+	constexpr float k_approach_loose     = 2.f;
+	constexpr float k_pos_close_eps      = 0.1f;
+	/* keyless cmds from full rest before a tap / frame 0. the tick that stops you leaves its speed in the friction stash
+	   ( m_bUseFrictionStashedSpeed ), a key right after it gets friction the recording had not: 5 u/s gone at tick 1 */
 	constexpr int k_settle_cmds          = 2;
+	/* a landing weakens the next jump for a while ( m_flLastLandedVelocityZ ) */
+	constexpr int k_landing_cmds         = 48;
+	/* this near the recorded state the recorded cmd goes out as it was sent; further off the features fly it again */
+	constexpr float k_on_route_pos       = 0.03f;
+	constexpr float k_on_route_vel       = 0.5f;
 	constexpr std::size_t k_trace_ticks  = 24;
 	constexpr int k_trace_diff_lines     = 20;
 	constexpr float k_indicator_lerp_k   = 6.f;
@@ -113,6 +122,7 @@ namespace
 
 	/* replay = recorded sent cmd laid after the features; live = features flew the raw input, left alone; user = your own input back */
 	enum e_plan { plan_none, plan_approach, plan_replay, plan_live, plan_user };
+	enum e_tap { tap_none, tap_press, tap_hold, tap_release };
 	struct plan_t {
 		int kind = plan_none;
 		n_approach::act_t act{ };
@@ -120,6 +130,7 @@ namespace
 		bool duck = false, view = false;
 		Vector3D view_angles{ };
 		std::size_t frame = 0;
+		int tap           = tap_none;
 	};
 
 	enum e_req { req_refresh, req_delete, req_save_buffered, req_clear_history, req_apply_editor };
@@ -147,7 +158,16 @@ namespace
 	bool s_playing = false, s_wish = false;
 	std::size_t s_play_idx = 0;
 	int s_approach_ticks   = 0;
-	int s_idle_cmds        = 0; /* approach cmds in a row sent keyless */
+	int s_rest_cmds        = 0; /* approach cmds in a row from full rest, sent keyless */
+	int s_ground_cmds      = 0;
+	struct tap_state_t {
+		int cmd = 0;          /* cmds of the running tap sent, 0 = none */
+		bool rolling = false; /* let go, not at rest yet */
+		float length = 0.f;   /* measured, 0 = not yet */
+		int side     = 1;
+		n_approach::v2_t from{ }, to{ };
+	};
+	tap_state_t s_tap{ };
 	int s_trace_diffs      = 0;
 	float s_step_realtime = 0.f, s_smooth_t0 = 0.f, s_render_start = 0.f;
 	Vector3D s_smooth_from{ }, s_lock_view{ };
@@ -1109,7 +1129,8 @@ namespace
 		selected_clip( )  = static_cast< int >( index );
 		s_wish            = true;
 		s_approach_ticks  = 0;
-		s_idle_cmds       = 0;
+		s_rest_cmds       = 0;
+		s_tap             = { };
 		s_trace_diffs     = 0;
 		s_smooth_t0       = n_practice::now( );
 		s_play_max_drift  = 0.f;
@@ -1153,6 +1174,45 @@ namespace
 			if ( edges[ i ].pressed( GET_VARIABLE( binds[ i ].first, key_bind_t ) ) )
 				out |= binds[ i ].second;
 		return out;
+	}
+
+	bool on_route( const frame_t& f )
+	{
+		/* height is exact or a 1 / 64 step off, and a step off is another lip hold */
+		return f.has_velocity && std::fabs( s_pre.origin.z - f.position.z ) < 0.008f && s_pre.origin.DistanceTo( f.position ) <= k_on_route_pos &&
+		       s_pre.velocity.DistanceTo( f.velocity ) <= k_on_route_vel;
+	}
+
+	/* held weapon of that def, else of that slot; its entity index, 0 = none */
+	int held_weapon( const int def, const int slot )
+	{
+		std::uint32_t handles[ 64 ]{ };
+		const int count = n_chud_impl::weapon_handles( Globals::LocalPlayerPawn, handles, 64 );
+		int same_slot   = 0;
+		for ( int i = 0; i < count; ++i ) {
+			const C_BaseHandle handle( handles[ i ] );
+			C_BaseEntity* const weapon = handle.IsValid( ) ? EntitySystem::GetEntityByHandle( handle ) : nullptr;
+			const int held             = weapon ? n_chud_impl::weapon_def_index( weapon ) : 0;
+			if ( held > 0 && held == def )
+				return handle.GetEntryIndex( );
+			if ( held > 0 && !same_slot && def_slot( held ) == slot )
+				same_slot = handle.GetEntryIndex( );
+		}
+		return same_slot;
+	}
+
+	/* the next frame holds another weapon: the switch goes in this cmd like it did ( a slot command comes 2 ticks late = other max speed ) */
+	void apply_weapon( CUserCmd* cmd )
+	{
+		if ( !GET_VARIABLE( g_variables.m_movement_rec_force_weapon, bool ) || s_plan.frame + 1 >= s_play_frames.size( ) )
+			return;
+		const frame_t &cur = s_play_frames[ s_plan.frame ], &next = s_play_frames[ s_plan.frame + 1 ];
+		if ( next.weapon_slot < 0 || next.weapon_def == cur.weapon_def || active_def( ) == next.weapon_def )
+			return;
+		if ( const int entity = held_weapon( next.weapon_def, next.weapon_slot ) ) {
+			cmd->Base( )->SetBits( BASE_BITS_WEAPONSELECT );
+			cmd->Base( )->WeaponSelect = entity;
+		}
 	}
 
 	/* first pass of a cmd, after the movement features: botox on_create_move up to the frame going out */
@@ -1263,8 +1323,10 @@ namespace
 
 			const bool timed_out = static_cast< float >( ++s_approach_ticks ) > k_approach_give_up * k_tickrate;
 			/* standing on it: a start mid stride replays from the wrong speed */
-			const bool exact    = dist_2d <= k_pos_close_eps && std::fabs( delta.z ) <= 1.f && s_pre.grounded && s_pre.velocity.Length( ) < 1.f && duck_ok;
-			const bool settled  = s_idle_cmds >= k_settle_cmds;
+			const bool loose    = static_cast< float >( s_approach_ticks ) > k_approach_loose * k_tickrate;
+			const bool still    = s_pre.grounded && s_pre.velocity.Length( ) < 0.01f && duck_ok;
+			const bool exact    = still && s_tap.cmd == 0 && dist_2d <= ( loose ? k_pos_close_eps : n_approach::k_spot_eps ) && std::fabs( delta.z ) <= 1.f;
+			const bool settled  = s_rest_cmds >= k_settle_cmds && s_ground_cmds >= k_landing_cmds;
 			const bool at_start = ( exact && settled ) || ( timed_out && dist < 1.f );
 			/* weapon sets max speed: start only once the recorded one is out */
 			const bool weapon_ok = !GET_VARIABLE( g_variables.m_movement_rec_force_weapon, bool ) || select_weapon( first );
@@ -1274,8 +1336,8 @@ namespace
 				s_playing      = true;
 				s_play_idx     = 0;
 				s_render_start = n_practice::now( );
-				log( "start %s dist=%.3f v=%.2f duck=%.2f/%.2f approach=%d idle=%d wpn=%d", exact ? "exact" : "INEXACT", dist, s_pre.velocity.Length( ), s_pre.duck,
-				     first.duck_amount, s_approach_ticks, s_idle_cmds, first.weapon_def );
+				log( "start %s dist=%.3f v=%.2f duck=%.2f/%.2f approach=%d rest=%d wpn=%d", exact ? "exact" : "INEXACT", dist, s_pre.velocity.Length( ), s_pre.duck,
+				     first.duck_amount, s_approach_ticks, s_rest_cmds, first.weapon_def );
 			} else if ( timed_out && !at_start ) {
 				log( "approach gave up dist=%.2f dz=%.2f v=%.2f duck_ok=%d", dist, delta.z, s_pre.velocity.Length( ), duck_ok ? 1 : 0 );
 				movement_add_window( 0, "couldn't reach route start" );
@@ -1294,17 +1356,43 @@ namespace
 					vars.stop_speed = n_practice::convar_float( "sv_stopspeed", 80.f );
 					vars.accelerate = n_practice::convar_float( "sv_accelerate", 5.5f );
 					vars.surface    = s_pre.friction;
-					s_plan.act      = n_approach::plan( vars, { delta.x, delta.y }, { s_pre.velocity.x, s_pre.velocity.y }, duck, s_plan.dir );
-					s_plan.duck     = duck || ( s_plan.act.sign != 0 && s_plan.act.mode == n_approach::mode_duck );
+					vars.weapon     = TrickCore::WeaponMaxSpeed( reinterpret_cast< std::uintptr_t >( Globals::LocalPlayerPawn ), s_pre.max_speed );
+
+					const n_approach::tap_t& tap = duck ? n_approach::k_tap_duck : n_approach::k_tap_stand;
+					const n_approach::v2_t to_go{ delta.x, delta.y };
+					if ( s_tap.length <= 0.f )
+						s_tap.length = tap.move;
+					if ( still && s_tap.rolling ) {
+						s_tap.rolling = false;
+						n_approach::tap_result( tap, s_tap.to, { s_pre.origin.x - s_tap.from.x, s_pre.origin.y - s_tap.from.y }, s_tap.length, s_tap.side );
+					}
+					/* on the spot or rolling out: keyless */
+					if ( s_tap.cmd == 0 && !s_tap.rolling && !exact ) {
+						s_plan.act = n_approach::plan( vars, to_go, { s_pre.velocity.x, s_pre.velocity.y }, duck, s_plan.dir );
+						if ( still && s_plan.act.sign == 0 && s_rest_cmds >= k_settle_cmds ) {
+							s_tap.cmd  = 1;
+							s_tap.from = { s_pre.origin.x, s_pre.origin.y };
+							s_tap.to   = n_approach::tap_dir( to_go, s_tap.length, s_tap.side, n_approach::k_spot_eps * 0.5f );
+							s_plan.tap = tap_press;
+						}
+					} else if ( s_tap.cmd > 0 ) {
+						s_plan.tap = s_tap.cmd++ <= tap.hold ? tap_hold : tap_release;
+						if ( s_plan.tap == tap_release ) {
+							s_tap.cmd     = 0;
+							s_tap.rolling = true;
+						}
+					}
+					if ( s_plan.tap != tap_none ) {
+						s_plan.act = { };
+						s_plan.dir = s_tap.to;
+					}
+				} else {
+					s_tap.cmd     = 0;
+					s_tap.rolling = false;
 				}
-				/* on the spot, not settled: stand keyless so the next tick starts like the recording's frame 0 */
-				if ( exact ) {
-					s_plan.act  = { };
-					s_plan.duck = duck;
-				}
-				s_idle_cmds = s_plan.act.sign == 0 ? s_idle_cmds + 1 : 0;
-				log( "approach t=%d d=%.3f dz=%.2f v=%.2f ground=%d key=%d/%d", s_approach_ticks, dist_2d, delta.z, len2d( s_pre.velocity ), s_pre.grounded ? 1 : 0,
-				     s_plan.act.sign, s_plan.act.mode );
+				s_rest_cmds = still && s_plan.act.sign == 0 && s_plan.tap == tap_none ? s_rest_cmds + 1 : 0;
+				log( "approach t=%d d=%.4f dz=%.2f v=%.2f ground=%d key=%d/%d tap=%d len=%.4f", s_approach_ticks, dist_2d, delta.z, len2d( s_pre.velocity ), s_pre.grounded ? 1 : 0,
+				     s_plan.act.sign, s_plan.act.mode, s_plan.tap, s_tap.length );
 			}
 		}
 
@@ -1315,8 +1403,9 @@ namespace
 			} else {
 				if ( GET_VARIABLE( g_variables.m_movement_rec_force_weapon, bool ) )
 					select_weapon( s_play_frames[ s_play_idx ] );
-				/* live: the features flew the raw input off the real hull ( rec_begin_cmd laid it ), their cmd goes out */
-				const bool live = s_cur == s_play_idx && s_cur_live;
+				/* on the route the same cmds give the same run: the features still fly the raw input ( warm if it slips ) but the
+				   recorded cmd goes out. off it their cmd does, flown off the real hull */
+				const bool live = s_cur == s_play_idx && s_cur_live && !on_route( s_play_frames[ s_play_idx ] );
 				s_plan.kind     = live ? plan_live : plan_replay;
 				s_plan.frame    = s_play_idx;
 				if ( live )
@@ -1328,6 +1417,31 @@ namespace
 		sync_binds( );
 	}
 
+	/* forward key with its subtick moment, the way the game writes a real press / release ( .mr frames ) */
+	void apply_tap( CUserCmd* cmd )
+	{
+		CBaseUserCmdPB* base         = cmd->Base( );
+		const n_approach::tap_t& tap = s_plan.duck ? n_approach::k_tap_duck : n_approach::k_tap_stand;
+		const bool down              = s_plan.tap != tap_release;
+		constexpr std::uint64_t keys = IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT;
+
+		base->SetBits( BASE_BITS_FORWARDMOVE | BASE_BITS_LEFTMOVE );
+		base->ForwardMove             = down ? 1.f : 0.f;
+		base->SideMove = base->UpMove = 0.f;
+		cmd->ButtonState.Value        = ( cmd->ButtonState.Value & ~keys ) | ( down ? IN_FORWARD : 0ull );
+		cmd->ButtonState.ValueChanged = ( cmd->ButtonState.ValueChanged & ~keys ) | ( s_plan.tap != tap_hold ? IN_FORWARD : 0ull );
+		cmd->ButtonState.ValueScroll &= ~keys;
+		cmd->SyncButtonsPB( );
+		if ( s_plan.tap == tap_hold )
+			return;
+		if ( CSubtickMoveStep* const step = acquire_step( base ) ) {
+			step->HasBits = MOVESTEP_BITS_BUTTON | MOVESTEP_BITS_PRESSED | MOVESTEP_BITS_WHEN;
+			step->Buttons = IN_FORWARD;
+			step->Pressed = down;
+			step->When    = down ? tap.press : tap.release;
+		}
+	}
+
 	/* every pass: the game rebuilt the cmd, put the decision back on */
 	void apply( CUserCmd* cmd )
 	{
@@ -1336,10 +1450,10 @@ namespace
 			write_input( cmd, s_user );
 			return;
 		}
-		if ( s_plan.kind == plan_replay && s_plan.frame < s_play_frames.size( ) ) {
+		if ( s_plan.kind == plan_replay && s_plan.frame < s_play_frames.size( ) )
 			write_input( cmd, s_play_frames[ s_plan.frame ].in );
-			return;
-		}
+		if ( s_plan.kind == plan_replay || s_plan.kind == plan_live )
+			apply_weapon( cmd );
 		if ( s_plan.kind != plan_approach )
 			return;
 
@@ -1350,7 +1464,9 @@ namespace
 		Vector3D view       = s_plan.view ? s_plan.view_angles : cur ? *cur : engine_view( );
 		if ( sign != 0 )
 			view.y = std::atan2( s_plan.dir.y, s_plan.dir.x ) * 180.f / 3.14159265358979323846f;
-		if ( s_plan.view || sign != 0 )
+		if ( s_plan.tap != tap_none )
+			view.y = std::atan2( s_plan.dir.y, s_plan.dir.x ) * 180.f / 3.14159265358979323846f;
+		if ( s_plan.view || sign != 0 || s_plan.tap != tap_none )
 			set_view( cmd, view );
 		base->MouseDX = base->MouseDY = 0;
 		base->SubtickMoves.nCurrentSize = 0;
@@ -1361,6 +1477,11 @@ namespace
 			cmd->SetButton( IN_DUCK, true );
 		if ( sign != 0 && s_plan.act.mode == n_approach::mode_walk )
 			cmd->SetButton( IN_SPRINT, true );
+
+		if ( s_plan.tap != tap_none ) {
+			apply_tap( cmd );
+			return;
+		}
 
 		/* ForwardMove alone never moved ( log: v=0 for the whole 3 s ): the tick runs from the tick start move + the analog step
 		   at 0, so key + delta step like every movement feature */
@@ -1425,8 +1546,8 @@ namespace
 				if ( idx < k_trace_ticks || ( !sent_diff.empty( ) && s_trace_diffs < k_trace_diff_lines ) ) {
 					if ( idx >= k_trace_ticks )
 						++s_trace_diffs;
-					log( "trace tick=%d drift=%.4f dv=%.3f v=%.2f rec_v=%.2f live=%d prev cmd%s", static_cast< int >( idx ), drift, dv, s_pre.velocity.Length( ),
-					     s_play_frames[ idx ].velocity.Length( ), s_play_frames[ idx ].live ? 1 : 0, sent_diff.empty( ) ? " same" : sent_diff.c_str( ) );
+					log( "trace tick=%d drift=%.4f dv=%.3f v=%.2f rec_v=%.2f flown=%d prev cmd%s", static_cast< int >( idx ), drift, dv, s_pre.velocity.Length( ),
+					     s_play_frames[ idx ].velocity.Length( ), s_plan.kind == plan_live ? 1 : 0, sent_diff.empty( ) ? " same" : sent_diff.c_str( ) );
 				}
 				s_play_max_drift      = std::max( s_play_max_drift, drift );
 				if ( drift > 1.f && s_play_drift_tick < 0 ) {
@@ -1882,6 +2003,7 @@ void n_practice::rec_begin_cmd( CUserCmd* cmd )
 	if ( fresh ) {
 		s_begin_cmd      = cmd->CommandNumber;
 		s_pre            = capture( Globals::LocalPlayerPawn );
+		s_ground_cmds    = s_pre.grounded ? s_ground_cmds + 1 : 0;
 		s_user_mask_prev = s_user_mask;
 		s_user_mask      = s_user.buttons & k_move_mask;
 		std::fill( std::begin( s_feat_keys ), std::end( s_feat_keys ), 0ull );

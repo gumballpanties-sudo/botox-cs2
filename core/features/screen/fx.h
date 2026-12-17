@@ -173,6 +173,16 @@ namespace n_ambient_occlusion
 	void release( );
 }
 
+/* reflections.cpp: screen space reflections at the hud point */
+namespace n_reflections
+{
+	void preload( );
+	bool wanted( );
+	/* render thread at the hud point. view_proj recorded with this frame, nullptr = live. true = drawn */
+	bool run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ] );
+	void release( );
+}
+
 /* scene_depth.cpp: main scene depth copy for the depth streak */
 namespace n_scene_depth
 {
@@ -189,6 +199,8 @@ namespace n_scene_depth
 	void on_present( UINT width, UINT height );
 	/* render thread at the hud point. false = no copy this frame */
 	bool get( view_t& out );
+	/* slice of the depth buffer the world is drawn into ( viewport min / max depth ) */
+	void range( float& low, float& high );
 	/* our own pass on the immediate context: its binds are not the game's */
 	void own( bool on );
 	/* unload thread, lock NOT held */

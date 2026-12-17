@@ -286,6 +286,7 @@
     <ClCompile Include="core\features\world\map_geo\zstd\decompress\zstd_decompress.c" />
     <ClCompile Include="core\features\world\map_geo\zstd\decompress\zstd_decompress_block.c" />
     <ClCompile Include="core\features\world\precip.cpp" />
+    <ClCompile Include="core\features\screen\reflections.cpp" />
     <ClCompile Include="core\features\world\scene.cpp" />
     <ClCompile Include="core\features\world\sun.cpp" />
     <ClCompile Include="core\features\world\vp_surface.cpp" />
@@ -407,6 +408,7 @@
     <ClInclude Include="core\features\prediction\server_sanitize.h" />
     <ClInclude Include="core\features\world\clipart_vpcf.h" />
     <ClInclude Include="core\features\world\clipart_vtex.h" />
+    <ClInclude Include="core\features\world\csgo_viewmodel.h" />
     <ClInclude Include="core\features\world\vp_grenadefx.h" />
     <ClInclude Include="core\features\world\vp_grenadefx_he.h" />
     <ClInclude Include="core\features\world\vp_grenadefx_inferno.h" />

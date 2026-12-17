@@ -181,6 +181,14 @@ namespace exact_start
 			return Check(command, start, nearest);
 		}
 
+		// the starts of this cmd and later ones were run on a wrong rest
+		void Forget(uint32_t command)
+		{
+			for (Page& page : Pages)
+				if (static_cast<int32_t>(page.Command - command) >= 0)
+					page.Count = 0;
+		}
+
 		void Ended(uint32_t command, const Start& end)
 		{
 			EndCommand = command;
@@ -200,5 +208,109 @@ namespace exact_start
 		Start End;
 		uint32_t EndCommand = 0;
 		bool HaveEnd = false;
+	};
+
+	// z is rounded to 1/64 and what that leaves (m_flAccumulatedJumpError) goes into the next move. It is never sent: after a misprediction the
+	// client keeps its own wrong one, z flips 1/64 off the server's now and then, and a lip holds on one side only (lab 12-17, online twin:
+	// 381 -> 40 of 540 falls caught). The server's z + rest is a fixed amount off ours for a whole air phase, and every height it agreed on
+	// or flipped from says how far that can be: the middle of what is left is the fix
+	class Rests
+	{
+	public:
+		static constexpr float STEP = 1.f / 64.f, HALF = STEP * 0.5f;
+
+		// a cmd's first start, as it runs now (newest version counts)
+		void Ran(uint32_t command, const Start& start, bool air)
+		{
+			Row& row = Rows[command % COMMANDS];
+			row.Command = command;
+			row.Have = true;
+			row.Air = air;
+			row.At = start;
+		}
+
+		// the first cmd of a run from a snapshot. true: start = ours at the server's z, with the rest the server must have
+		bool Correct(uint32_t command, Start& start)
+		{
+			const Row* const ours = Find(command);
+			if (!ours || !ours->Air)
+				return false;
+			const float off = start.Origin[2] - ours->At.Origin[2];
+			const bool speed = std::fabs(start.Velocity[2] - ours->At.Velocity[2]) <= VELOCITY_STEP;
+			// the node's copy of a cell top (z -1/64) is 1/64 off by itself
+			if (speed && (std::fabs(off) <= ORIGIN_STEP || start.Origin[2] == Snap(ours->At.Origin[2])))
+				return false;
+			if (!speed || std::fabs(std::fabs(off) - STEP) > ORIGIN_STEP)
+			{
+				// a real split: our rest says nothing about the server's, nor do the heights before
+				Mark(command, -HALF - ours->At.Rest, HALF - ours->At.Rest);
+				return false;
+			}
+			// the server's z + rest minus ours
+			const float here[2] = { off - HALF - ours->At.Rest, off + HALF - ours->At.Rest };
+			float low = here[0], high = here[1];
+			if (command == Marked)
+			{
+				low = std::fmax(low, MarkLow);
+				high = std::fmin(high, MarkHigh);
+			}
+			const Row* next = ours;
+			for (uint32_t k = 1; k < COMMANDS && command - k + 1 != Marked; ++k)
+			{
+				const Row* const row = Find(command - k);
+				// a jump sets a new rest
+				if (!row || !row->Air || (next->At.Velocity[2] > 0.f && next->At.Velocity[2] > row->At.Velocity[2]))
+					break;
+				const bool marked = row->Command == Marked;
+				low = std::fmax(low, marked ? MarkLow : -HALF - row->At.Rest);
+				high = std::fmin(high, marked ? MarkHigh : HALF - row->At.Rest);
+				next = row;
+			}
+			if (low > high)
+			{
+				low = here[0];
+				high = here[1];
+			}
+			const float fix = (low + high) * 0.5f;
+			const Start was = start;
+			start = ours->At;
+			start.Origin[2] = was.Origin[2];
+			start.Rest = std::fmin(std::fmax(ours->At.Rest + fix - off, -HALF), HALF);
+			for (int k = 0; k < 2; ++k)
+			{
+				if (was.Origin[k] != Snap(ours->At.Origin[k]))
+					start.Origin[k] = was.Origin[k];
+				if (std::fabs(was.Velocity[k] - ours->At.Velocity[k]) > VELOCITY_STEP)
+					start.Velocity[k] = was.Velocity[k];
+			}
+			Mark(command, low - fix, high - fix);
+			return true;
+		}
+
+	private:
+		struct Row
+		{
+			uint32_t Command = 0;
+			bool Have = false, Air = false;
+			Start At;
+		};
+
+		const Row* Find(uint32_t command) const
+		{
+			const Row& row = Rows[command % COMMANDS];
+			return row.Have && row.Command == command ? &row : nullptr;
+		}
+
+		// what the server's z + rest can be off ours from this cmd on
+		void Mark(uint32_t command, float low, float high)
+		{
+			Marked = command;
+			MarkLow = low;
+			MarkHigh = high;
+		}
+
+		Row Rows[COMMANDS];
+		uint32_t Marked = 0;
+		float MarkLow = 0.f, MarkHigh = 0.f;
 	};
 }

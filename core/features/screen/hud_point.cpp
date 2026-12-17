@@ -1,5 +1,6 @@
 #include "draw_hook.h"
 #include "fx.h"
+#include "motion_blur_math.h"
 #include "../world/vp_sky.h"
 #include "../world/vp_rain.h"
 
@@ -72,7 +73,7 @@ namespace
 	int g_registered = 0; /* game thread: 0 not tried, 1 on, -1 failed */
 	void* g_service  = nullptr;
 
-	bool wanted( ) { return n_vp_sky::wanted( ) || n_motion_blur::wanted( ) || view_flip_wanted( ) || n_ambient_occlusion::wanted( ) || n_vp_rain::droplets_wanted( ); }
+	bool wanted( ) { return n_vp_sky::wanted( ) || n_motion_blur::wanted( ) || view_flip_wanted( ) || n_reflections::wanted( ) || n_ambient_occlusion::wanted( ) || n_vp_rain::droplets_wanted( ); }
 
 	/* render thread */
 	bool g_done = false, g_flipped = false;
@@ -168,7 +169,16 @@ namespace
 		if ( n_vp_sky::wanted( ) )
 			n_vp_sky::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
 		n_fx::gpu_mark( "live sky" );
-		/* ao first: part of the scene, blur takes it along */
+		/* everything below rebuilds world points from depth */
+		if ( g_view_proj_ok[ slot ] ) {
+			float low = 0.f, high = 1.f;
+			n_scene_depth::range( low, high );
+			n_motion_blur_math::fold_depth_range( g_view_proj[ slot ], low, high );
+		}
+		/* reflections + ao: part of the scene, blur takes them along */
+		if ( n_reflections::wanted( ) )
+			n_reflections::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
+		n_fx::gpu_mark( "reflections" );
 		if ( n_ambient_occlusion::wanted( ) )
 			n_ambient_occlusion::run( frame, g_view_proj_ok[ slot ] ? g_view_proj[ slot ] : nullptr );
 		n_fx::gpu_mark( "ao" );
@@ -213,7 +223,7 @@ void n_hud_point::on_present( )
 	if ( !wanted( ) || !n_fx::in_game( ) )
 		return;
 
-	if ( ( n_vp_sky::wanted( ) || n_motion_blur::wants_depth( ) || n_ambient_occlusion::wanted( ) ) && n_draw_hook::install( ) && n_scene_depth::install( ) )
+	if ( ( n_vp_sky::wanted( ) || n_motion_blur::wants_depth( ) || n_reflections::wanted( ) || n_ambient_occlusion::wanted( ) ) && n_draw_hook::install( ) && n_scene_depth::install( ) )
 		n_scene_depth::on_present( g_desc.Width, g_desc.Height );
 
 	if ( !g_hook.load( ) ) {

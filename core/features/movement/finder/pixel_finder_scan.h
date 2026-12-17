@@ -1,6 +1,6 @@
 #pragma once
 
-// Pixel finder: the edges of one wall column, each tried with the engines the binds ride with (game traces, no guessing from shape):
+// Pixel finder: the edges of the walls seen under the dragged line, each tried with the engines the binds ride with (game traces, no guessing from shape):
 // texturebug = a fall past it that the leg surf holds, bounce = a rise past it that stops there, headsurf = the hull's top carries.
 
 #include "../leg_surf/leg_surf_internal.h"
@@ -34,16 +34,25 @@ namespace Finder
 		int Sims = 0;
 		double SpentMs = 0.0;
 		int EdgeCount() const { return static_cast<int>(Edges.size()); }
+		int ColumnCount() const { return static_cast<int>(Columns.size()); }
 
 	private:
-		enum { Idle, Rows, Tries, Lengths } Stage = Idle;
+		enum { Idle, Look, Rows, Tries, Lengths } Stage = Idle;
 
+		// one wall the line runs over: a long line meets nearer and farther ones, turned other ways
+		struct Column
+		{
+			Vector3D Point, Normal;
+			float Lowest = 0.f, Highest = 0.f;
+		};
 		// an edge where the column's line meets it: the height, how far out of Point's plane, its slope along the wall
 		struct Edge
 		{
 			float Z = 0.f, Depth = 0.f, Slope = 0.f;
 			bool Exact = false;    // Depth from the mesh, not a trace
 			bool Done[KINDS] = {};
+			bool Dead[KINDS][2] = {};   // nothing held standing: feet line, head line
+			size_t Wall = 0;            // its column
 		};
 		struct Row
 		{
@@ -56,6 +65,8 @@ namespace Finder
 			bool Head = false, Ducked = false;
 		};
 
+		void Use(size_t column);
+		bool LookAlong(double until);
 		Row ReadRow(float z) const;
 		void AddEdge(float z, float depth, float slope, bool exact);
 		void MeshEdges(float z);
@@ -68,6 +79,7 @@ namespace Finder
 		bool Reachable(const Edge& e, float along, const Recipe& r, float* depth = nullptr) const;
 		bool Place(const Edge& e, float along, float originZ, float gap, float into, int way, float vz, bool ducked, LegSurf::Body& out) const;
 		static int TryCount(const Recipe& r);
+		bool GiveUp(const Edge& e, const Recipe& r) const;
 		// a fall goes one tick a call: Running until it is decided
 		bool Try(const Edge& e, float along, const Recipe& r, int index);
 		bool Fall(const Edge& e, float along, const Recipe& r, int index);
@@ -75,6 +87,10 @@ namespace Finder
 		void NextLength();
 
 		LegSurf::World W;
+		std::vector<Column> Columns;   // [0] the aimed wall, over the whole line
+		size_t ColumnAt = 0;
+		float LookZ = 0.f;
+		// the column in use
 		Vector3D Eye, Point, Normal, Along;
 		float Support = 16.f, Lowest = 0.f, Highest = 0.f;
 		float Contact = 0.f;    // the hull's touching corner from its middle, along the wall
@@ -89,7 +105,7 @@ namespace Finder
 		// tries
 		size_t EdgeAt = 0;
 		int RecipeAt = 0, TryAt = -1;
-		bool Running = false;
+		bool Running = false, Rode = false;   // Rode: a fall at this edge stayed on it for a tick
 		LegSurf::Body Faller;
 		int Ticks = 0, Held = 0;
 		// lengths
@@ -103,5 +119,6 @@ namespace Finder
 		size_t HitAt = 0;
 		int Way = 0;
 		float Good = 0.f, Bad = 0.f, Probe = 0.f;
+		bool Blocked = false;   // Bad: the hull does not get there
 	};
 }

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 /* main scene depth for the motion blur depth streak. ID3D11DeviceContextVtbl ( Windows SDK 10.0.22621 d3d11.h ): 33 OMSetRenderTargets,
    34 OMSetRenderTargetsAndUnorderedAccessViews, 53 ClearDepthStencilView, 58 ExecuteCommandList, 110 ClearState, 114 FinishCommandList.
@@ -112,6 +113,68 @@ namespace
 		long long m_main_draws = 0;
 	} g_totals{ };
 	double g_last_log = 0.0;
+
+	/* ---- viewport depth range of main's draws ---- */
+
+	struct range_t {
+		float m_low = 0.f, m_high = 1.f;
+		int m_draws = 0;
+		bool same( const range_t& o ) const { return std::fabs( m_low - o.m_low ) < 1e-4f && std::fabs( m_high - o.m_high ) < 1e-4f; }
+	};
+	range_t g_ranges[ 6 ]{ }; /* g_candidate_lock */
+	range_t g_range{ }, g_range_next{ };
+	int g_range_frames = 0;
+	bool g_range_known = false;
+
+	void note_range( ID3D11DeviceContext* context )
+	{
+		UINT count = 1;
+		D3D11_VIEWPORT viewport{ };
+		context->RSGetViewports( &count, &viewport );
+		if ( !count )
+			return;
+		const range_t now{ viewport.MinDepth, viewport.MaxDepth, 1 };
+		std::lock_guard lock( g_candidate_lock );
+		for ( range_t& range : g_ranges ) {
+			if ( range.m_draws && !range.same( now ) )
+				continue;
+			const int draws = range.m_draws + 1;
+			range           = now;
+			range.m_draws   = draws;
+			return;
+		}
+	}
+
+	/* world = the slice nearest the camera, most draws among those ( 3d skybox has the far one ). a new one has to hold 20 frames */
+	void pick_range( )
+	{
+		range_t list[ std::size( g_ranges ) ];
+		{
+			std::lock_guard lock( g_candidate_lock );
+			std::copy( std::begin( g_ranges ), std::end( g_ranges ), list );
+			std::fill( std::begin( g_ranges ), std::end( g_ranges ), range_t{ } );
+		}
+		const bool reversed = g_clear_value.load( ) >= 0.f && g_clear_value.load( ) < 0.5f;
+		const range_t* best = nullptr;
+		for ( const range_t& range : list ) {
+			if ( range.m_draws < 3 || range.m_low < 0.f || range.m_high > 1.f || range.m_high < range.m_low + 0.01f )
+				continue;
+			const float nearer = !best ? 1.f : reversed ? range.m_high - best->m_high : best->m_low - range.m_low;
+			if ( nearer > 1e-4f || ( nearer > -1e-4f && range.m_draws > best->m_draws ) )
+				best = &range;
+		}
+		if ( !best || ( g_range_known && best->same( g_range ) ) ) {
+			g_range_frames = 0;
+			return;
+		}
+		g_range_frames = best->same( g_range_next ) ? g_range_frames + 1 : 1;
+		g_range_next   = *best;
+		if ( g_range_known && g_range_frames < 20 )
+			return;
+		g_range       = *best;
+		g_range_known = true;
+		MESSAGE_INFO( "[f_screen] depth: world range %.4f .. %.4f ( %d draws )", g_range.m_low, g_range.m_high, g_range.m_draws );
+	}
 
 	void note_draws( ID3D11Resource* resource, const int draws )
 	{
@@ -478,6 +541,8 @@ void n_scene_depth::on_draw( ID3D11DeviceContext* context )
 		return;
 	if ( context_state_t* const state = state_of( context ); state && state->m_bound && !state->m_paused ) {
 		++state->m_draws;
+		if ( state->m_bound == g_main.load( std::memory_order_relaxed ) )
+			note_range( context );
 		++( context == g_immediate ? g_immediate_draws : g_other_draws );
 	}
 }
@@ -524,6 +589,8 @@ void n_scene_depth::on_present( const UINT width, const UINT height )
 		g_main      = best.m_resource;
 		g_main_desc = best.m_desc;
 	}
+
+	pick_range( );
 
 	++g_totals.m_frames;
 	g_totals.m_copies += g_copies.exchange( 0 );
@@ -579,6 +646,12 @@ bool n_scene_depth::get( view_t& out )
 	out.m_height  = g_copy_desc.Height;
 	out.m_samples = g_copy_desc.SampleDesc.Count;
 	return true;
+}
+
+void n_scene_depth::range( float& low, float& high )
+{
+	low  = g_range.m_low;
+	high = g_range.m_high;
 }
 
 void n_scene_depth::own( const bool on )

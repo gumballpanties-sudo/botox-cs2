@@ -831,6 +831,9 @@
     <ClCompile Include="core\features\world\precip.cpp">
       <Filter>core\features\world</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\screen\reflections.cpp">
+      <Filter>core\features\screen</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\world\scene.cpp">
       <Filter>core\features\world</Filter>
     </ClCompile>
@@ -1069,6 +1072,9 @@
       <Filter>core\features\world</Filter>
     </ClInclude>
     <ClInclude Include="core\features\world\clipart_vtex.h">
+      <Filter>core\features\world</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\world\csgo_viewmodel.h">
       <Filter>core\features\world</Filter>
     </ClInclude>
     <ClInclude Include="core\features\world\vp_grenadefx.h">

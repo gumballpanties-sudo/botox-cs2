@@ -165,6 +165,23 @@ void n_menu::impl_t::tab_visuals( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
+			ImGui::Checkbox( "reflections", &GET_VARIABLE( g_variables.m_reflections, bool ) );
+			if ( GET_VARIABLE( g_variables.m_reflections, bool ) ) {
+				ImGui::OptionPopup(
+					"reflections settings",
+					[ & ]( ) {
+						ImGui::SliderFloat( "intensity##reflections", &GET_VARIABLE( g_variables.m_reflections_intensity, float ), 0.f, 1.f, "%.2f" );
+						ImGui::SliderFloat( "distance##reflections", &GET_VARIABLE( g_variables.m_reflections_distance, float ), 200.f, 10000.f, "%.0f u" );
+						ImGui::SliderFloat( "blur##reflections", &GET_VARIABLE( g_variables.m_reflections_blur, float ), 0.f, 5.f, "%.1f" );
+						ImGui::SliderFloat( "angle falloff##reflections", &GET_VARIABLE( g_variables.m_reflections_falloff, float ), 0.f, 1.f, "%.2f" );
+						ImGui::Combo( "ray quality##reflections", &GET_VARIABLE( g_variables.m_reflections_quality, int ), "low\0medium\0high\0" );
+						ImGui::Checkbox( "smooth normals##reflections", &GET_VARIABLE( g_variables.m_reflections_smooth_normals, bool ) );
+						ImGui::Checkbox( "include viewmodel##reflections", &GET_VARIABLE( g_variables.m_reflections_viewmodel, bool ) );
+						ImGui::Checkbox( "show reflections only##reflections", &GET_VARIABLE( g_variables.m_reflections_debug, bool ) );
+					},
+					ImVec2( 220.f, -1.f ) );
+			}
+
 			ImGui::Checkbox( "ambient occlusion", &GET_VARIABLE( g_variables.m_ambient_occlusion, bool ) );
 			if ( GET_VARIABLE( g_variables.m_ambient_occlusion, bool ) ) {
 				ImGui::OptionPopup(
@@ -446,6 +463,8 @@ void n_menu::impl_t::tab_visuals( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
+			ImGui::Checkbox( "csgo sway", &GET_VARIABLE( g_variables.m_viewmodel_csgo, bool ) );
+
 			ImGui::Checkbox( "weapon sheen", &GET_VARIABLE( g_variables.m_weapon_sheen, bool ) );
 			if ( GET_VARIABLE( g_variables.m_weapon_sheen, bool ) ) {
 				ImGui::OptionPopup(
@@ -477,6 +496,7 @@ void n_menu::impl_t::tab_visuals( )
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
+
 			menu_vp_removals_viewmodel( );
 		}
 		menu_group_end( );

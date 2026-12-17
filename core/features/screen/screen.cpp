@@ -14,6 +14,7 @@ void f_screen::setup( )
 {
 	/* heavy shaders compile off thread now, never on the frame a pass turns on */
 	n_motion_blur::preload( );
+	n_reflections::preload( );
 	n_ambient_occlusion::preload( );
 	n_vp_sky::preload( );
 	n_bloom::preload( );
@@ -33,6 +34,7 @@ void f_screen::shutdown( )
 	n_fx::g_dead = true;
 
 	n_motion_blur::release( );
+	n_reflections::release( );
 	n_ambient_occlusion::release( );
 	n_vp_sky::release( );
 	n_vp_rain::droplets_release( );

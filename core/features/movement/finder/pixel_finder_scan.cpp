@@ -8,7 +8,13 @@ namespace
 	constexpr float CHUNK = 64.f;       // of the column, one read of the mesh
 	constexpr float ACROSS = 24.f;      // edges this far in front of / behind the aimed plane
 	constexpr float REACH = 512.f;      // lengths: each way
-	constexpr float STRIDE = 32.f;
+	constexpr float STRIDE = 64.f;      // between two spots tried
+	constexpr float STEP = 4.f;         // between two spots the hull has to get to, and how exact an end is
+	constexpr float LOOK = 4.f;         // of the drawn line, one look at what is behind it
+	constexpr float FAR_AWAY = 6000.f;
+	constexpr float SAME_WALL = 2.f;    // nearer / farther than this = a column of its own
+	constexpr float SAME_EDGE = 32.f;   // two columns meet one edge this close: one spot
+	constexpr size_t MAX_COLUMNS = 32;
 	constexpr float SPEED = 200.f;      // along the wall
 	constexpr int HELD = 3;             // ticks on the edge that make a texturebug
 	constexpr float STAND = 72.f, DUCK = 54.f;
@@ -23,7 +29,7 @@ namespace
 		int Way;
 	};
 	constexpr FallTry FALLS[] = { { -150.f, 0.5f, 0.03125f, 1 }, { -200.f, 0.4f, 0.0259f, -1 }, { -260.f, 0.3f, 0.03125f, -1 }, { -120.f, 0.7f, 0.0259f, 1 }, { -60.f, 0.7f, 0.03125f, 1 },
-		{ -280.f, 0.6f, 0.0265f, -1 }, { -100.f, 0.25f, 0.03125f, -1 }, { -230.f, 0.8f, 0.0253f, 1 }, { -330.f, 0.5f, 0.03125f, 1 }, { -60.f, 0.4f, 0.0262f, -1 } };
+		{ -280.f, 0.6f, 0.0265f, -1 }, { -100.f, 0.25f, 0.03125f, -1 }, { -230.f, 0.8f, 0.0253f, 1 }, { -60.f, 0.4f, 0.0262f, -1 } };
 
 	// the rise's crossing tick: vz, where in it the line is met, the wall gap and the speed into the wall (bounce.cpp JOBS)
 	struct RiseTry
@@ -31,18 +37,28 @@ namespace
 		float Vz, Part, Gap, Into;
 		int Way;
 	};
-	constexpr RiseTry RISES[] = { { 200.f, 0.5f, 0.02734375f, 0.f, 1 }, { 200.f, 0.8f, 0.031f, 3.f, -1 }, { 120.f, 0.4f, 0.02734375f, 9.f, 1 }, { 120.f, 0.7f, 0.02734375f, 0.f, -1 },
-		{ 260.f, 0.6f, 0.0625f, 6.f, 1 }, { 260.f, 0.3f, 0.02734375f, 16.f, -1 }, { 160.f, 0.9f, 0.031f, 3.f, 1 }, { 160.f, 0.2f, 0.051f, 20.f, -1 }, { 80.f, 0.6f, 0.02734375f, 0.f, 1 },
-		{ 230.f, 0.4f, 0.031f, 25.f, -1 }, { 230.f, 0.7f, 0.02734375f, 0.f, 1 }, { 90.f, 0.8f, 0.0625f, 6.f, -1 } };
+	constexpr RiseTry RISES[] = { { 200.f, 0.5f, 0.02734375f, 0.f, 1 }, { 200.f, 0.8f, 0.031f, 3.f, -1 }, { 120.f, 0.7f, 0.02734375f, 0.f, -1 }, { 260.f, 0.6f, 0.0625f, 6.f, 1 },
+		{ 160.f, 0.9f, 0.031f, 3.f, 1 }, { 80.f, 0.6f, 0.02734375f, 0.f, 1 }, { 230.f, 0.7f, 0.02734375f, 0.f, 1 }, { 90.f, 0.8f, 0.0625f, 6.f, -1 } };
 
+	// which falls / rises, the ones that hold most edges first (tools\leg_surf_lab\LAB.md "Pixel finder 12-17")
 	struct RecipeRow
 	{
 		Finder::Kind Type;
 		bool Head, Ducked;
+		int Tries;
+		int Order[6];
 	};
-	constexpr RecipeRow RECIPES[] = { { Finder::Texturebug, false, false }, { Finder::Headsurf, true, false }, { Finder::Bounce, false, false }, { Finder::Bounce, true, false },
-		{ Finder::Texturebug, false, true }, { Finder::Headsurf, true, true }, { Finder::Bounce, false, true }, { Finder::Bounce, true, true } };
+	constexpr RecipeRow RECIPES[] = { { Finder::Texturebug, false, false, 6, { 8, 3, 4, 1, 6, 7 } }, { Finder::Headsurf, true, false, 1, {} }, { Finder::Bounce, false, false, 5, { 0, 5, 7, 6, 3 } },
+		{ Finder::Bounce, true, false, 6, { 0, 2, 5, 6, 4, 1 } }, { Finder::Texturebug, false, true, 6, { 8, 3, 0, 2, 5, 4 } }, { Finder::Headsurf, true, true, 1, {} },
+		{ Finder::Bounce, false, true, 6, { 0, 5, 3, 7, 6, 1 } }, { Finder::Bounce, true, true, 5, { 0, 5, 2, 4, 1 } } };
 	constexpr int RECIPE_COUNT = static_cast<int>(sizeof(RECIPES) / sizeof(RECIPES[0]));
+	constexpr int FELL_THROUGH = 4;     // falls without one tick on the edge: it has nothing to hold
+	constexpr int SECOND_STANCE = 3;    // tries left for the ducked hull where the standing one found nothing
+
+	const RecipeRow& RowOf(Finder::Kind type, bool head, bool ducked)
+	{
+		return *std::find_if(std::begin(RECIPES), std::end(RECIPES), [&](const RecipeRow& r) { return r.Type == type && r.Head == head && r.Ducked == ducked; });
+	}
 
 	// what a live ride keeps between cmds in the engine: back as it was after a scan's step
 	struct EngineKeep
@@ -81,19 +97,67 @@ namespace Finder
 	{
 		*this = Scan{};
 		Eye = eye;
-		Point = point;
-		Normal = normal;
-		Along = Vector3D(-normal.y, normal.x, 0.f);
-		Support = 16.f * (std::fabs(normal.x) + std::fabs(normal.y));
-		// as head_lips.cpp ContactAlong
-		Flat = std::fabs(normal.x) < 0.001f || std::fabs(normal.y) < 0.001f;
-		Contact = Flat ? 0.f : (normal.x > 0.f ? -16.f : 16.f) * Along.x + (normal.y > 0.f ? -16.f : 16.f) * Along.y;
-		Lowest = lowest;
-		Highest = highest;
-		MeshZ = lowest;
+		LookZ = lowest;
+		Columns.push_back({ point, normal, lowest, highest });
+		Use(0);
 		std::copy(kinds, kinds + KINDS, Wanted);
 		WantLengths = lengths;
-		Stage = Rows;
+		Stage = Look;
+	}
+
+	void Scan::Use(size_t column)
+	{
+		const Column& c = Columns[column];
+		ColumnAt = column;
+		Point = c.Point;
+		Normal = c.Normal;
+		Along = Vector3D(-Normal.y, Normal.x, 0.f);
+		Support = 16.f * (std::fabs(Normal.x) + std::fabs(Normal.y));
+		// as head_lips.cpp ContactAlong
+		Flat = std::fabs(Normal.x) < 0.001f || std::fabs(Normal.y) < 0.001f;
+		Contact = Flat ? 0.f : (Normal.x > 0.f ? -16.f : 16.f) * Along.x + (Normal.y > 0.f ? -16.f : 16.f) * Along.y;
+		Lowest = c.Lowest;
+		Highest = c.Highest;
+	}
+
+	// what is seen under the drawn line, from its one end to the other
+	bool Scan::LookAlong(double until)
+	{
+		for (; LookZ <= Highest; LookZ += LOOK)
+		{
+			if (AirModel::Clock() > until)
+				return false;
+			Vector3D way = Point - Eye;
+			way.z = LookZ - Eye.z;
+			const float drawn = way.Length();
+			if (drawn < 1.f)
+				continue;
+			const Vector3D to = Eye + way * (FAR_AWAY / drawn);
+			CGameTrace tr{};
+			if (!TraceHull(W, Eye, to, Vector3D(0.f, 0.f, 0.f), Vector3D(0.f, 0.f, 0.f), tr) || TrickCore::StartSolid(tr) || !(tr.Fraction < 1.f))
+				continue;
+			const float level = std::hypot(tr.Normal.x, tr.Normal.y);
+			if (level < 0.7f)
+				continue;
+			float nx = tr.Normal.x / level, ny = tr.Normal.y / level;
+			TrickCore::SnapAxis(nx, ny);
+			const Vector3D at = Eye + (to - Eye) * tr.Fraction;
+			const float pad = 1.f + LOOK * FAR_AWAY * tr.Fraction / drawn;   // the looks are that far apart there
+			const auto same = std::find_if(Columns.begin(), Columns.end(), [&](const Column& c) { return c.Normal.x * nx + c.Normal.y * ny > 0.999f &&
+				std::fabs((at.x - c.Point.x) * c.Normal.x + (at.y - c.Point.y) * c.Normal.y) < SAME_WALL; });
+			if (same != Columns.end())
+			{
+				// [0] keeps the line's own ends
+				if (same != Columns.begin())
+				{
+					same->Lowest = (std::min)(same->Lowest, at.z - pad);
+					same->Highest = (std::max)(same->Highest, at.z + pad);
+				}
+			}
+			else if (Columns.size() < MAX_COLUMNS)
+				Columns.push_back({ at, Vector3D(nx, ny, 0.f), at.z - pad, at.z + pad });
+		}
+		return true;
 	}
 
 	float Scan::Progress() const
@@ -121,14 +185,25 @@ namespace Finder
 	{
 		if (z < Lowest || z > Highest)
 			return;
-		for (const Edge& e : Edges)
-			if (std::fabs(e.Z - z) < 0.03f && std::fabs(e.Depth - depth) < 0.1f)
-				return;
 		Edge e;
 		e.Z = z;
 		e.Depth = depth;
 		e.Slope = slope;
 		e.Exact = exact;
+		e.Wall = ColumnAt;
+		for (Edge& old : Edges)
+		{
+			if (std::fabs(old.Z - z) >= 0.03f)
+				continue;
+			const Column& c = Columns[old.Wall];
+			const Vector3D off = Point + Normal * depth - c.Point - c.Normal * old.Depth;
+			if (c.Normal.x * Normal.x + c.Normal.y * Normal.y < 0.999f || std::fabs(off.x * Normal.x + off.y * Normal.y) >= 0.1f || std::fabs(off.x * Along.x + off.y * Along.y) > SAME_EDGE)
+				continue;
+			// two columns read it: the one whose face is seen there
+			if (old.Wall != ColumnAt && std::fabs(depth) < std::fabs(old.Depth))
+				old = e;
+			return;
+		}
 		Edges.push_back(e);
 	}
 
@@ -266,12 +341,18 @@ namespace Finder
 
 	int Scan::TryCount(const Recipe& r)
 	{
-		return r.Type == Headsurf ? 1 : static_cast<int>(r.Type == Bounce ? std::size(RISES) : std::size(FALLS));
+		return RowOf(r.Type, r.Head, r.Ducked).Tries;
+	}
+
+	// TryAt tries found nothing: the rest would not either
+	bool Scan::GiveUp(const Edge& e, const Recipe& r) const
+	{
+		return TryAt >= TryCount(r) || (r.Type == Texturebug && TryAt >= FELL_THROUGH && !Rode) || (r.Ducked && e.Dead[r.Type][r.Head] && TryAt >= SECOND_STANCE);
 	}
 
 	bool Scan::Fall(const Edge& e, float along, const Recipe& r, int index)
 	{
-		const FallTry& f = FALLS[index];
+		const FallTry& f = FALLS[RowOf(r.Type, r.Head, r.Ducked).Order[index]];
 		Body& b = Faller;
 		if (!Running)
 		{
@@ -310,12 +391,13 @@ namespace Finder
 		end.ViewYaw = b.ViewYaw;
 		b = end;
 		Running = ++Ticks < 3 + HELD;
+		Rode |= Ticks > 1;
 		return false;
 	}
 
 	bool Scan::Rise(const Edge& e, float along, const Recipe& r, int index)
 	{
-		const RiseTry& f = RISES[index];
+		const RiseTry& f = RISES[RowOf(r.Type, r.Head, r.Ducked).Order[index]];
 		const float up = (f.Vz - 0.5f * W.Rules.Gravity * TICK) * TICK, top = r.Head ? (r.Ducked ? DUCK : STAND) : 0.f, line = LineAt(e, along, r.Head);
 		Body b;
 		if (!Place(e, along, line - top - up * f.Part, f.Gap, f.Into, f.Way, f.Vz, r.Ducked, b))
@@ -353,11 +435,11 @@ namespace Finder
 		return std::fabs(e.Slope) < 0.0025f && HeadLips::Holds(lip, 0, r.Ducked);
 	}
 
-	// the next offset of the dot's way to try: strides out, then the last one halved down to 4 u
+	// the next offset of the dot's way to try: strides out, then the last spot before what blocks the hull, else the stride halved
 	void Scan::NextLength()
 	{
-		if (Bad - Good > 4.f && Bad <= REACH)
-			Probe = Bad - Good > STRIDE ? Good + STRIDE : 0.5f * (Good + Bad);
+		if (Bad - Good > STEP && Bad <= REACH)
+			Probe = Blocked ? Bad - STEP : 0.5f * (Good + Bad);
 		else if (Bad > REACH && Good + STRIDE <= REACH)
 			Probe = Good + STRIDE;
 		else
@@ -397,7 +479,14 @@ namespace Finder
 		const double from = AirModel::Clock(), until = from + ms;
 		while (Stage != Idle && AirModel::Clock() < until)
 		{
-			if (Stage == Rows)
+			if (Stage == Look)
+			{
+				if (!LookAlong(until))
+					break;
+				MeshZ = Lowest;
+				Stage = Rows;
+			}
+			else if (Stage == Rows)
 			{
 				if (MeshZ < Highest)
 				{
@@ -407,6 +496,15 @@ namespace Finder
 				}
 				if (!RowEdges(until))
 					break;
+				if (ColumnAt + 1 < Columns.size())
+				{
+					Use(ColumnAt + 1);
+					MeshZ = Lowest;
+					RowAt = 0;
+					LastRow = Row{};
+					LastStep = 0.f;
+					continue;
+				}
 				std::sort(Edges.begin(), Edges.end(), [](const Edge& a, const Edge& b) { return a.Z > b.Z; });
 				Stage = Tries;
 			}
@@ -427,10 +525,16 @@ namespace Finder
 					continue;
 				}
 				Edge& e = Edges[EdgeAt];
+				if (e.Wall != ColumnAt)
+					Use(e.Wall);
 				const Recipe r{ RECIPES[RecipeAt].Type, RECIPES[RecipeAt].Head, RECIPES[RecipeAt].Ducked };
 				const bool skip = !Running && (!Wanted[r.Type] || e.Done[r.Type] || (TryAt < 0 && (!Reachable(e, 0.f, r, e.Exact ? nullptr : &e.Depth) || !InSight(Eye, e, 0.f, r))));
-				if (skip || (!Running && ++TryAt >= TryCount(r)))
+				if (!skip && TryAt < 0)
+					Rode = false;
+				if (skip || (!Running && (++TryAt, GiveUp(e, r))))
 				{
+					if (!skip && !r.Ducked)
+						e.Dead[r.Type][r.Head] = true;
 					++RecipeAt;
 					TryAt = -1;
 					continue;
@@ -456,13 +560,33 @@ namespace Finder
 				}
 				const Hit& hit = Hits[HitAt];
 				const Edge& e = Edges[hit.At];
+				if (e.Wall != ColumnAt)
+					Use(e.Wall);
 				const float along = Way ? -Probe : Probe;
 				// the way in that held at the dot first
+				if (TryAt < 0)
+					Rode = false;
 				TryAt += !Running;
 				const int index = TryAt == 0 ? hit.Index : TryAt <= hit.Index ? TryAt - 1 : TryAt;
-				const bool out = !Running && (TryAt >= TryCount(hit.R) || (TryAt == 0 && (!Reachable(e, along, hit.R) ||
-					!InSight(HullAt(e, Way ? -Good : Good, hit.R, 0.5f) + Vector3D(0.f, 0.f, 0.5f * (hit.R.Ducked ? DUCK : STAND)), e, along, hit.R))));
-				if (out)
+				if (TryAt == 0 && !Running)
+				{
+					const Vector3D from = HullAt(e, Way ? -Good : Good, hit.R, 0.5f) + Vector3D(0.f, 0.f, 0.5f * (hit.R.Ducked ? DUCK : STAND));
+					float at = Good;
+					Blocked = false;
+					while (!Blocked && at < Probe)
+					{
+						at = (std::min)(at + STEP, Probe);
+						const float x = Way ? -at : at;
+						Blocked = !Reachable(e, x, hit.R) || !InSight(from, e, x, hit.R);
+					}
+					if (Blocked)
+					{
+						Bad = at;
+						NextLength();
+						continue;
+					}
+				}
+				if (!Running && GiveUp(e, hit.R))
 					Bad = Probe;
 				else if (Try(e, along, hit.R, index))
 					Good = Probe;
