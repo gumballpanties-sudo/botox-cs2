@@ -12,7 +12,6 @@
 #include <functional>
 #include <memory>
 #include <random>
-#include <unordered_map>
 
 #include "migoo.h"
 #include "shot_stamina_core.h"
@@ -21,6 +20,12 @@
 #include "../../../valve/structs/c_user_cmd.h"
 
 using n_indicators::snapshot_t;
+
+/* practice.cpp: the toggle state the features run on */
+namespace n_practice
+{
+	bool bind_active( const key_bind_t& bind );
+}
 
 namespace
 {
@@ -31,32 +36,6 @@ namespace
 	float deg2rad( const float d ) { return d * 0.017453292f; }
 
 	float real_time( ) { return n_indicators::real_now( ); }
-
-	/* botox check_input: 0 always ( off while the menu is open ), 1 hold, 2 toggle on release */
-	bool check_input( const key_bind_t& bind )
-	{
-		DWORD process = 0;
-		GetWindowThreadProcessId( GetForegroundWindow( ), &process );
-		const bool focused = process == GetCurrentProcessId( );
-		const bool blocked = g_menu.m_opened || !focused;
-		const auto down    = [ & ]( const int key ) { return key > 0 && key < 256 && focused && ( GetAsyncKeyState( key ) & 0x8000 ) != 0; };
-
-		switch ( bind.m_key_style ) {
-		case 0: return !g_menu.m_opened;
-		case 1: return down( bind.m_key ) && !blocked;
-		case 2: {
-			/* ponytail: polled edge, a press + release between two frames is missed */
-			static std::unordered_map< const key_bind_t*, std::pair< bool, bool > > s_state;
-			auto& [ was_down, on ] = s_state[ &bind ];
-			const bool is_down     = down( bind.m_key );
-			if ( was_down && !is_down && !blocked )
-				on = !on;
-			was_down = is_down;
-			return on;
-		}
-		default: return false;
-		}
-	}
 
 	ImFont* indicator_font( const float scale, float& font_size )
 	{
@@ -1822,7 +1801,7 @@ static void keybind_indicators( const snapshot_t& snap )
 
 	static bool s_lit_predicted[ label_max ]{ };
 
-	const auto key  = [ & ]( const std::uint32_t bind ) { return check_input( GET_VARIABLE( bind, key_bind_t ) ); };
+	const auto key  = [ & ]( const std::uint32_t bind ) { return n_practice::bind_active( GET_VARIABLE( bind, key_bind_t ) ); };
 	const auto lit  = [ & ]( const e_keybind_labels id ) { return snap.m_success[ id ]; };
 	const auto add  = [ & ]( const e_keybind_labels id, const bool active ) { push( id, false, false, active, false ); };
 	const auto add_hit = [ & ]( const e_keybind_labels id, const bool success, const bool active, const bool predicted = false ) {

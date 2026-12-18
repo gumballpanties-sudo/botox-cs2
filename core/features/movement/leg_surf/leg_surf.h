@@ -8,6 +8,9 @@ namespace MovementInternal
 	void LegSurfRun(CUserCmd* pCommand, const PreState& pre, const LegSurf::Switches& sw, bool& owns);
 	// this cmd of another ride on the wall (normal, the box's gap): LegSurfRun tries the thin line keeper on it and nothing else
 	void LegSurfTakeOver(uint32_t command, float nx, float ny, float gap, const Vector3D& origin);
+	// after a ps / tb ride wrote its cmd: true = that cmd (or the next ones) stops the box at a seam another move gets past, that move is in the cmd
+	// owned = a ride has the cmd; else only a step out begun last cmd goes on
+	bool LegSurfSeamGuard(CUserCmd* pCommand, const PreState& pre, bool owned);
 	// RunLast / later passes: the kept plan written again. True: this cmd is the leg surf's
 	bool LegSurfWrite(CUserCmd* pCommand);
 

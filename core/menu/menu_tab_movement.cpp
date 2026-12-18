@@ -103,6 +103,7 @@ void n_menu::impl_t::tab_movement( )
 						ImGui::Keybind( "crouch bug key", &GET_VARIABLE( g_variables.m_mv_crouch_bug_key, key_bind_t ) );
 						ImGui::Checkbox( "standing##mvcbstand", &GET_VARIABLE( g_variables.m_mv_crouch_bug_standing, bool ) );
 						ImGui::Checkbox( "crouching##mvcbcrouch", &GET_VARIABLE( g_variables.m_mv_crouch_bug_crouching, bool ) );
+						ImGui::Checkbox( "only vs fall damage##mvcbfall", &GET_VARIABLE( g_variables.m_mv_crouch_bug_fall_damage, bool ) );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}

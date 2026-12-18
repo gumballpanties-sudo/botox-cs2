@@ -1,6 +1,8 @@
 #include "materials.h"
 #include "chams_order.h"
+#include "shot_ghost.h"
 #include "../esp/inner_glow.h"
+#include "../esp/sound_esp.h"
 #include "../../config/variables.h"
 #include "../world/vp_sky.h"
 
@@ -103,6 +105,9 @@ namespace
 		std::atomic< bool > m_local_enable{ false };
 		group_t m_enemy_vis;
 		group_t m_enemy_invis;
+		group_t m_sound;
+		group_t m_shot;
+		std::atomic< bool > m_shot_xqz{ true };
 		group_t m_arms;
 		group_t m_sleeve;
 		group_t m_weapon;
@@ -115,8 +120,9 @@ namespace
 		std::atomic< void** > m_core[ 2 ]{ }; // inner glow: [ visible ] = depth tested, [ 0 ] = xqz
 		std::atomic< void** > m_mark[ 2 ]{ }; // inner glow marker ( n_inner_glow mask ), same index
 
+		/* entity index + 1 | esp "only on sound" alpha << 16 | sound material alpha << 24, 0 = empty slot */
+		std::atomic< std::uint32_t > m_enemies[ 64 ]{ };
 		/* entity index + 1, 0 = empty slot */
-		std::atomic< int > m_enemies[ 64 ]{ };
 		std::atomic< int > m_arms_index[ k_max_arms ]{ };
 		std::atomic< int > m_weapon_index[ k_max_weapons ]{ };
 
@@ -1226,13 +1232,24 @@ namespace
 		return false;
 	}
 
+	/* packed m_enemies slot, 0 = no enemy */
+	std::uint32_t enemy_state( const int owner )
+	{
+		for ( const auto& slot : g_chams.m_enemies ) {
+			const std::uint32_t state = slot.load( std::memory_order_relaxed );
+			if ( static_cast< int >( state & 0xffff ) == owner + 1 )
+				return state;
+		}
+		return 0;
+	}
+
 	int kind_of( const int owner )
 	{
 		const int key = owner + 1;
 		if ( owner >= 0 && owner == n_vp_sky::dome_owner( ) )
 			return kind_sky;
 		if ( g_chams.m_enemy_enable.load( std::memory_order_relaxed ) ) {
-			if ( holds( g_chams.m_enemies, 64, key ) )
+			if ( owner >= 0 && enemy_state( owner ) )
 				return kind_enemy;
 		}
 		if ( g_chams.m_local_enable.load( std::memory_order_relaxed ) ) {
@@ -1253,7 +1270,8 @@ namespace
 		bool m_keep;
 	};
 
-	pick_t pick_layer( const group_t& grp, const int layer, const bool occluded )
+	/* scale = fade on top of the layer's own alpha */
+	pick_t pick_layer( const group_t& grp, const int layer, const bool occluded, const float scale = 1.f )
 	{
 		const pick_t keep{ nullptr, 0, true };
 		void* const none = n_materials::handle_material( g_chams.m_none.load( std::memory_order_relaxed ) );
@@ -1263,8 +1281,9 @@ namespace
 		if ( layer >= count )
 			return count == 0 && layer == 0 ? keep : hide;
 
-		const int style          = grp.m_layers[ layer ].m_style.load( std::memory_order_relaxed );
-		const std::uint32_t rgba = grp.m_layers[ layer ].m_rgba.load( std::memory_order_relaxed );
+		const int style    = grp.m_layers[ layer ].m_style.load( std::memory_order_relaxed );
+		std::uint32_t rgba = grp.m_layers[ layer ].m_rgba.load( std::memory_order_relaxed );
+		rgba               = ( rgba & 0xffffffu ) | ( static_cast< std::uint32_t >( static_cast< float >( rgba >> 24 ) * scale + 0.5f ) << 24 );
 		if ( style <= 0 )
 			return { nullptr, rgba, false };
 
@@ -1324,10 +1343,10 @@ namespace
 	}
 
 	void* run_pass( n_materials::fn_generate_t original, void* desc, void* object, void* view, n_materials::output_buffer_t* buffer,
-	                const group_t& main, const group_t* alt, const int layer, const bool occluded )
+	                const group_t& main, const group_t* alt, const int layer, const bool occluded, const float scale = 1.f )
 	{
-		const pick_t a = pick_layer( main, layer, occluded );
-		return paint_pass( original, desc, object, view, buffer, a, alt ? pick_layer( *alt, layer, occluded ) : a, alt != nullptr );
+		const pick_t a = pick_layer( main, layer, occluded, scale );
+		return paint_pass( original, desc, object, view, buffer, a, alt ? pick_layer( *alt, layer, occluded, scale ) : a, alt != nullptr );
 	}
 
 	/* internal glow = core mat on the model itself: lit from within, fading out to the silhouette. visible = depth tested, occluded = xqz.
@@ -1425,7 +1444,7 @@ namespace
 				if ( !entity )
 					continue;
 				const std::uint32_t owner = *reinterpret_cast< const std::uint32_t* >( entity + owner_offset );
-				if ( owner != 0xffffffffu && holds( g_chams.m_enemies, 64, static_cast< int >( owner & 0x7fff ) + 1 ) )
+				if ( owner != 0xffffffffu && enemy_state( static_cast< int >( owner & 0x7fff ) ) )
 					bits[ index >> 5 ] |= 1u << ( index & 31 );
 			}
 		}
@@ -1435,11 +1454,12 @@ namespace
 
 	/* game thread: enemy pawns ( csgo is_valid_enemy: other team, not local ), dead ones with ragdoll chams: the cs2 ragdoll is the dead pawn itself.
 	   m_hPlayerPawn: m_hPawn turns into the observer pawn on death */
-	int update_enemies( )
+	int update_enemies( int ( &live )[ 64 ], int& live_count )
 	{
 		static const std::uint32_t pawn_offset = SchemaManager::GetOffset( "CCSPlayerController", "m_hPlayerPawn" );
 		const bool ragdolls   = GET_VARIABLE( g_variables.m_chams_ragdolls, bool ) && !GET_VARIABLE( g_variables.m_remove_ragdolls, bool );
 		int found             = 0;
+		live_count            = 0;
 		C_CSPlayerPawn* local = n_materials::local_pawn( );
 		if ( local && EntitySystem::pEntitySystem && g_chams.m_enemy_enable.load( std::memory_order_relaxed ) ) {
 			const int local_team = local->GetTeamNum( );
@@ -1451,7 +1471,15 @@ namespace
 				C_BaseEntity* pawn = EntitySystem::GetEntityByHandle( handle );
 				if ( !pawn || pawn == local || !pawn->IsEntityPlayer( ) || pawn->GetTeamNum( ) == local_team || ( pawn->GetHealth( ) <= 0 && !ragdolls ) )
 					continue;
-				g_chams.m_enemies[ found++ ].store( EntitySystem::GetEntityIndex( pawn ) + 1, std::memory_order_relaxed );
+				const int pawn_index = EntitySystem::GetEntityIndex( pawn );
+				const bool alive     = pawn->GetHealth( ) > 0;
+				const auto byte      = []( const float a ) { return static_cast< std::uint32_t >( std::clamp( a, 0.f, 1.f ) * 255.f + 0.5f ); };
+				const std::uint32_t gate  = alive ? byte( n_sound_esp::player_gate( pawn_index ) ) : 255u;
+				const std::uint32_t sound = alive ? byte( n_sound_esp::alpha( pawn_index, GET_VARIABLE( g_variables.m_chams_sound_duration, float ),
+				                                                              GET_VARIABLE( g_variables.m_chams_sound_fade, bool ) ) ) : 0u;
+				if ( alive )
+					live[ live_count++ ] = pawn_index;
+				g_chams.m_enemies[ found++ ].store( static_cast< std::uint32_t >( pawn_index + 1 ) | gate << 16 | sound << 24, std::memory_order_relaxed );
 			}
 		}
 		for ( int i = found; i < 64; i++ )
@@ -1489,6 +1517,7 @@ void n_materials::chams_frame( const bool restore )
 		g_chams.m_enemy_enable.store( false, std::memory_order_relaxed );
 		g_chams.m_local_enable.store( false, std::memory_order_relaxed );
 		g_chams.m_inner_on.store( false, std::memory_order_relaxed );
+		n_shot_ghost::reset( );
 		return;
 	}
 
@@ -1529,13 +1558,21 @@ void n_materials::chams_frame( const bool restore )
 	            GET_VARIABLE( g_variables.m_chams_visible_colors, std::vector< c_color > ) );
 	sync_group( g_chams.m_enemy_invis, GET_VARIABLE( g_variables.m_chams_occluded_layers, std::vector< int > ),
 	            GET_VARIABLE( g_variables.m_chams_occluded_colors, std::vector< c_color > ) );
+	sync_group( g_chams.m_sound, GET_VARIABLE( g_variables.m_chams_sound_layers, std::vector< int > ),
+	            GET_VARIABLE( g_variables.m_chams_sound_colors, std::vector< c_color > ) );
+	sync_group( g_chams.m_shot, GET_VARIABLE( g_variables.m_chams_shot_layers, std::vector< int > ),
+	            GET_VARIABLE( g_variables.m_chams_shot_colors, std::vector< c_color > ) );
+	g_chams.m_shot_xqz.store( GET_VARIABLE( g_variables.m_chams_shot_xqz, bool ), std::memory_order_relaxed );
 	sync_group( g_chams.m_arms, GET_VARIABLE( g_variables.m_chams_arms_layers, std::vector< int > ),
 	            GET_VARIABLE( g_variables.m_chams_arms_colors, std::vector< c_color > ) );
 	sync_group( g_chams.m_sleeve, GET_VARIABLE( g_variables.m_chams_sleeve_layers, std::vector< int > ),
 	            GET_VARIABLE( g_variables.m_chams_sleeve_colors, std::vector< c_color > ) );
 	sync_group( g_chams.m_weapon, GET_VARIABLE( g_variables.m_chams_weapon_layers, std::vector< int > ),
 	            GET_VARIABLE( g_variables.m_chams_weapon_colors, std::vector< c_color > ) );
-	bool has_xqz = g_chams.m_enemy_enable.load( std::memory_order_relaxed ) && g_chams.m_enemy_invis.m_count.load( std::memory_order_relaxed ) > 0;
+	const bool shot_on = g_chams.m_enemy_enable.load( std::memory_order_relaxed ) && g_chams.m_shot.m_count.load( std::memory_order_relaxed ) > 0;
+	bool has_xqz       = g_chams.m_enemy_enable.load( std::memory_order_relaxed ) &&
+	               ( g_chams.m_enemy_invis.m_count.load( std::memory_order_relaxed ) > 0 || g_chams.m_sound.m_count.load( std::memory_order_relaxed ) > 0 ||
+	                 ( shot_on && g_chams.m_shot_xqz.load( std::memory_order_relaxed ) ) );
 	for ( int g = 0; g < 6; ++g ) {
 		sync_group( g_chams.m_item_vis[ g ], n_vp_items::chams_layers( g, false ), n_vp_items::chams_colors( g, false ) );
 		sync_group( g_chams.m_item_invis[ g ], n_vp_items::chams_layers( g, true ), n_vp_items::chams_colors( g, true ) );
@@ -1551,7 +1588,9 @@ void n_materials::chams_frame( const bool restore )
 		sync_group( g_chams.m_sky, s_sky_layer, s_sky_color );
 	}
 
-	const int enemies = update_enemies( );
+	int live[ 64 ]{ }, live_count = 0;
+	const int enemies = update_enemies( live, live_count );
+	n_shot_ghost::frame( shot_on, GET_VARIABLE( g_variables.m_chams_shot_duration, float ), live, live_count );
 
 	/* weapons get picked up / dropped: rescan twice a second */
 	static int s_frame = 0, s_arms = -1, s_weapons = -1, s_enemies = -1, s_drawn_seen = 0;
@@ -1636,7 +1675,11 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 	const group_t* vis   = &g_chams.m_weapon;
 	const group_t* invis = nullptr;
 	const group_t* alt   = nullptr;
+	float esp_alpha = 1.f, sound_alpha = 0.f;
 	if ( kind == kind_enemy ) {
+		const std::uint32_t state = enemy_state( owner );
+		esp_alpha                 = static_cast< float >( state >> 16 & 255 ) / 255.f;
+		sound_alpha               = static_cast< float >( state >> 24 ) / 255.f;
 		vis   = &g_chams.m_enemy_vis;
 		invis = &g_chams.m_enemy_invis;
 	} else if ( kind == kind_arms ) {
@@ -1656,17 +1699,22 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 		vis = &g_chams.m_sky;
 	}
 
-	const int invis_count = invis && !seh_translucent_pass( view ) ? invis->m_count.load( std::memory_order_relaxed ) : 0;
-	const int vis_count   = ( std::max )( vis->m_count.load( std::memory_order_relaxed ), alt ? alt->m_count.load( std::memory_order_relaxed ) : 0 );
-	if ( !invis_count && !vis_count && !inner )
+	const bool xqz_pass   = invis && !seh_translucent_pass( view );
+	const int sound_count = xqz_pass && sound_alpha > 0.f ? g_chams.m_sound.m_count.load( std::memory_order_relaxed ) : 0;
+	const int invis_count = xqz_pass && esp_alpha > 0.f ? invis->m_count.load( std::memory_order_relaxed ) : 0;
+	const int vis_count   = esp_alpha <= 0.f ? 0 : ( std::max )( vis->m_count.load( std::memory_order_relaxed ), alt ? alt->m_count.load( std::memory_order_relaxed ) : 0 );
+	if ( !sound_count && !invis_count && !vis_count && !inner )
 		return false;
 
+	/* botox csgo draw_player order: sound, occluded, then the visible layers or the live model over both */
+	for ( int layer = 0; layer < sound_count; ++layer )
+		result = run_pass( original, desc, object, view, buffer, g_chams.m_sound, nullptr, layer, true, sound_alpha );
 	for ( int layer = 0; layer < invis_count; ++layer )
-		result = run_pass( original, desc, object, view, buffer, *invis, nullptr, layer, true );
+		result = run_pass( original, desc, object, view, buffer, *invis, nullptr, layer, true, esp_alpha );
 
 	if ( vis_count ) {
 		/* visible layers can be see-through: the live model first wipes the occluded pass where the enemy is in sight ( order = hk_sort ) */
-		if ( invis_count )
+		if ( invis_count || sound_count )
 			original( desc, object, view, buffer );
 		for ( int layer = 0; layer < vis_count; ++layer )
 			result = run_pass( original, desc, object, view, buffer, *vis, alt, layer, false );
@@ -1676,5 +1724,23 @@ bool n_materials::chams_generate( const fn_generate_t original, void* desc, void
 		result = inner_passes( original, desc, object, view, buffer, glow, glow_total, result );
 
 	g_chams.m_drawn[ kind ].fetch_add( 1, std::memory_order_relaxed );
+	return true;
+}
+
+bool n_materials::chams_ghost( const fn_generate_t original, void* desc, void* object, void* view, output_buffer_t* buffer, void*& result )
+{
+	float alpha = 0.f;
+	if ( !n_shot_ghost::find( object, alpha ) )
+		return false;
+	if ( alpha <= 0.f || g_ctx.m_unloading )
+		return true;
+	const bool occluded = g_chams.m_shot_xqz.load( std::memory_order_relaxed );
+	const int count     = g_chams.m_shot.m_count.load( std::memory_order_relaxed );
+	for ( int layer = 0; layer < count; ++layer ) {
+		const pick_t pick = pick_layer( g_chams.m_shot, layer, occluded, alpha );
+		/* keep = material missing: would be a plain second player */
+		if ( !pick.m_keep )
+			result = paint_pass( original, desc, object, view, buffer, pick, pick, false );
+	}
 	return true;
 }

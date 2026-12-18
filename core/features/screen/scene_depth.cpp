@@ -125,6 +125,9 @@ namespace
 	range_t g_range{ }, g_range_next{ };
 	int g_range_frames = 0;
 	bool g_range_known = false;
+	float g_gun_slice  = 0.f; /* viewmodel viewport 0 .. 0.1, kept while no gun is drawn */
+	float g_gun_next   = 0.f;
+	int g_gun_frames   = 0;
 
 	void note_range( ID3D11DeviceContext* context )
 	{
@@ -156,6 +159,19 @@ namespace
 		}
 		const bool reversed = g_clear_value.load( ) >= 0.f && g_clear_value.load( ) < 0.5f;
 		const range_t* best = nullptr;
+		/* viewmodel = most draws among the thin near slices, has to hold 20 frames it is drawn in */
+		const range_t* gun = nullptr;
+		for ( const range_t& range : list )
+			if ( !reversed && range.m_draws && std::fabs( range.m_low ) < 1e-4f && range.m_high > 0.01f && range.m_high < 0.5f && ( !gun || range.m_draws > gun->m_draws ) )
+				gun = &range;
+		if ( gun ) {
+			g_gun_frames = std::fabs( gun->m_high - g_gun_next ) < 1e-4f ? g_gun_frames + 1 : 1;
+			g_gun_next   = gun->m_high;
+			if ( g_gun_frames >= 20 && std::fabs( g_gun_next - g_gun_slice ) > 1e-4f ) {
+				g_gun_slice = g_gun_next;
+				MESSAGE_INFO( "[f_screen] depth: viewmodel slice 0 .. %.4f ( %d draws )", g_gun_slice, gun->m_draws );
+			}
+		}
 		for ( const range_t& range : list ) {
 			if ( range.m_draws < 3 || range.m_low < 0.f || range.m_high > 1.f || range.m_high < range.m_low + 0.01f )
 				continue;
@@ -652,6 +668,11 @@ void n_scene_depth::range( float& low, float& high )
 {
 	low  = g_range.m_low;
 	high = g_range.m_high;
+}
+
+float n_scene_depth::gun_slice( )
+{
+	return g_gun_slice;
 }
 
 void n_scene_depth::own( const bool on )

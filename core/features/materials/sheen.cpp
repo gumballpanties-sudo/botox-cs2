@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <cstring>
 
-namespace n_ambient_occlusion { float proxy_scale( ); } // screen/ambient_occlusion.cpp
 
 /* weapon sheen ( tf2 killstreak sheen, botox weapon_sheen.cpp ) on the own first person weapon only: the weapon's primitives are
    generated a second time with an additive material. sheen_draw.cpp swaps that material's shaders for model space ones ( band along
@@ -215,6 +214,10 @@ namespace
 	/* CAnimatableSceneObjectDesc vtable[4] GeneratePrimitives ( scenesystem 0x18007d7c0, returns void, only appends to buffer ), render workers */
 	void* __fastcall hk_generate( void* desc, void* object, void* view, output_buffer_t* buffer )
 	{
+		void* ghost = nullptr;
+		if ( object && buffer && n_materials::chams_ghost( o_generate, desc, object, view, buffer, ghost ) )
+			return ghost;
+
 		/* first person legs = own pawn model + carried weapon world models: never generated, so no primitive in either array ( takes
 		   their shadows too ) */
 		const int owner  = object && !g_ctx.m_unloading ? seh_owner_index( object ) : -1;
@@ -266,40 +269,11 @@ namespace
 
 	/* CAmbientOcclusionProxySceneObjectDesc vtable[4] ( scenesystem 0x1800511f0 ): one prim per ao object, prim alpha = ao strength read
 	   by DrawArray vt[1]. no prim = no ao blob. object only compared, never followed */
-	/* prim alpha = proxy strength ( RE 12-14 ) */
-	void seh_scale_alpha( output_buffer_t* buffer, const int from, const int to, prim_vector_t* dispatch, const int dispatch_from, const float scale )
-	{
-		const auto scaled = [ scale ]( std::uint8_t& alpha ) {
-			const std::uint8_t before = alpha;
-			alpha                     = static_cast< std::uint8_t >( std::clamp( before * scale + 0.5f, 0.f, 255.f ) );
-			static std::atomic< bool > s_logged{ false };
-			if ( !s_logged.exchange( true ) )
-				MESSAGE_INFO( "[f_world] ao: proxy prim alpha %u -> %u", before, alpha );
-		};
-		__try {
-			for ( int i = from; i < to; i++ )
-				scaled( buffer->at( i )->m_rgba[ 3 ] );
-			for ( int i = dispatch_from; dispatch && i < dispatch->m_size; i++ )
-				scaled( dispatch->m_memory[ i ].m_rgba[ 3 ] );
-		} __except ( EXCEPTION_EXECUTE_HANDLER ) {
-		}
-	}
-
 	void* __fastcall hk_ao_generate( void* desc, void* object, void* view, output_buffer_t* buffer )
 	{
 		if ( object && !g_ctx.m_unloading && object == g_shared.m_hidden_ao.load( std::memory_order_relaxed ) )
 			return nullptr;
-		const float scale = n_ambient_occlusion::proxy_scale( );
-		const int before  = scale != 1.f && buffer && !g_ctx.m_unloading ? n_materials::buffer_count( buffer ) : -1;
-		if ( before < 0 )
-			return o_ao_generate( desc, object, view, buffer );
-
-		prim_vector_t* const dispatch = n_materials::dispatch_prims( buffer );
-		const int dispatch_before     = dispatch ? dispatch->m_size : 0;
-		void* const result            = o_ao_generate( desc, object, view, buffer );
-		const int after               = n_materials::buffer_count( buffer );
-		seh_scale_alpha( buffer, before, after, dispatch, dispatch_before, scale );
-		return result;
+		return o_ao_generate( desc, object, view, buffer );
 	}
 
 	void* seh_ao_object( void* entity )

@@ -188,9 +188,21 @@ void n_menu::impl_t::tab_visuals( )
 					"ambient occlusion settings",
 					[ & ]( ) {
 						ImGui::ColorEdit4( "color##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_color, c_color ), color_picker_alpha_flags );
-						ImGui::SliderFloat( "strength##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_strength, float ), 0.f, 4.f, "%.2fx" );
-						ImGui::SliderFloat( "radius##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_radius, float ), 4.f, 128.f, "%.0f u" );
-						ImGui::Checkbox( "show ao only##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_debug, bool ) );
+						ImGui::SliderFloat( "radius##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_radius, float ), 4.f, 300.f, "%.0f u", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "strength##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_intensity, float ), 0.f, 4.f, "%.2f", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "bias##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_bias, float ), 0.f, 0.8f, "%.2f", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "blur##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_blur, float ), 0.f, 3.f, "%.2f", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::Label( "range" );
+						ImGui::SliderFloat( "fade from##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_fade_start, float ), 0.f, 8000.f, "%.0f u", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "fade to##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_fade_end, float ), 0.f, 16000.f, "%.0f u", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::Checkbox( "fade under fog##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_fog_fade, bool ) );
+						ImGui::Checkbox( "fade under smoke##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_smoke_fade, bool ) );
+						ImGui::Checkbox( "skip viewmodel##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_viewmodel, bool ) );
+						ImGui::Label( "performance" );
+						ImGui::SliderInt( "samples##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_samples, int ), 4, 64, "%d", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::SliderFloat( "render size##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_scale, float ), 0.25f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp );
+						ImGui::Label( "debug" );
+						ImGui::Checkbox( "show occlusion##ao", &GET_VARIABLE( g_variables.m_ambient_occlusion_debug, bool ) );
 					},
 					ImVec2( 220.f, -1.f ) );
 			}
@@ -918,27 +930,6 @@ void n_menu::impl_t::tab_visuals( )
 					ImVec2( 220.f, -1.f ) );
 			}
 
-			ImGui::Checkbox( "motion blur", &GET_VARIABLE( g_variables.m_motion_blur, bool ) );
-			if ( GET_VARIABLE( g_variables.m_motion_blur, bool ) ) {
-				ImGui::OptionPopup(
-					"motion blur settings",
-					[ & ]( ) {
-						ImGui::Checkbox( "blur forward motion", &GET_VARIABLE( g_variables.m_motion_blur_forward, bool ) );
-
-						ImGui::SliderFloat( "blur strength", &GET_VARIABLE( g_variables.m_motion_blur_strength, float ), 0.f, 10.f, "%.2f" );
-						ImGui::SliderFloat( "rotation intensity", &GET_VARIABLE( g_variables.m_motion_blur_rotation_intensity, float ), 0.f, 8.f, "%.2f" );
-						ImGui::SliderFloat( "falling intensity", &GET_VARIABLE( g_variables.m_motion_blur_falling_intensity, float ), 0.f, 8.f, "%.2f" );
-						ImGui::SliderFloat( "roll intensity", &GET_VARIABLE( g_variables.m_motion_blur_roll_intensity, float ), 0.f, 8.f, "%.2f" );
-
-						ImGui::SliderFloat( "falling min", &GET_VARIABLE( g_variables.m_motion_blur_falling_min, float ), 0.f, 50.f, "%.2f" );
-						ImGui::SliderFloat( "falling max", &GET_VARIABLE( g_variables.m_motion_blur_falling_max, float ), 0.f, 50.f, "%.2f" );
-
-						/* red world + clean hud = the pass sits in the right spot */
-						ImGui::Checkbox( "show blurred area##motion blur", &GET_VARIABLE( g_variables.m_motion_blur_test, bool ) );
-					},
-					ImVec2( 220.f, -1.f ) );
-			}
-
 			ImGui::Checkbox( "true motion blur", &GET_VARIABLE( g_variables.m_true_motion_blur, bool ) );
 			if ( GET_VARIABLE( g_variables.m_true_motion_blur, bool ) ) {
 				ImGui::OptionPopup(
@@ -961,20 +952,22 @@ void n_menu::impl_t::tab_visuals( )
 
 						ImGui::Checkbox( "separate viewmodel##true motion blur", &GET_VARIABLE( g_variables.m_true_motion_blur_vm, bool ) );
 						if ( GET_VARIABLE( g_variables.m_true_motion_blur_vm, bool ) ) {
-							ImGui::SliderFloat( "viewmodel trail##true motion blur", &GET_VARIABLE( g_variables.m_true_motion_blur_vm_trail, float ), 0.f, 100.f,
-							                    "%.1f ms", ImGuiSliderFlags_AlwaysClamp );
-							/* gun smear on camera turn, 1 = same as the world */
-							if ( GET_VARIABLE( g_variables.m_true_motion_blur_depth, bool ) )
+							if ( GET_VARIABLE( g_variables.m_true_motion_blur_depth, bool ) ) {
+								/* shutter of the gun's streak, 0 = sharp gun */
+								ImGui::SliderFloat( "viewmodel trail##true motion blur", &GET_VARIABLE( g_variables.m_true_motion_blur_vm_trail, float ), 0.f, 100.f,
+								                    "%.1f ms", ImGuiSliderFlags_AlwaysClamp );
+								/* gun's own animation from its bones ( draw, inspect, kick, reload; no bob / sway ), 1 = true streak */
+								ImGui::SliderFloat( "viewmodel amount##true motion blur", &GET_VARIABLE( g_variables.m_true_motion_blur_vm_amount, float ), 0.f, 8.f,
+								                    "%.2f", ImGuiSliderFlags_AlwaysClamp );
+								/* gun smear on camera turn, 1 = same as the world */
 								ImGui::SliderFloat( "viewmodel streak##true motion blur", &GET_VARIABLE( g_variables.m_true_motion_blur_vm_streak, float ), 0.f, 2.f,
 								                    "%.2f", ImGuiSliderFlags_AlwaysClamp );
+							}
 						}
-						if ( GET_VARIABLE( g_variables.m_true_motion_blur_depth, bool ) || GET_VARIABLE( g_variables.m_true_motion_blur_vm, bool ) )
-							/* closer than this = viewmodel */
-							ImGui::SliderFloat( "viewmodel range##true motion blur", &GET_VARIABLE( g_variables.m_true_motion_blur_gun, float ), 0.f, 100.f,
-							                    "%.0f u", ImGuiSliderFlags_AlwaysClamp );
 						/* 1 = plain frame blend, 2.2 = linear light, higher = brights win */
 						ImGui::SliderFloat( "blur gamma##true motion blur", &GET_VARIABLE( g_variables.m_true_motion_blur_gamma, float ), 1.f, 10.f, "%.2f",
 						                    ImGuiSliderFlags_AlwaysClamp );
+						/* red world + clean hud = the pass sits in the right spot */
 						ImGui::Checkbox( "show blurred area##true motion blur", &GET_VARIABLE( g_variables.m_motion_blur_test, bool ) );
 					},
 					ImVec2( 220.f, -1.f ) );

@@ -154,7 +154,7 @@ namespace MovementInternal
 
 	// hybrid: the ledge ride first (it holds the edge), the leg surf engine on cmds the ride does not steer
 	// (tb bind alone: the engine runs at the tb slot, after edgebug)
-	void PixelSurfRide(CUserCmd* pCommand, const PreState& pre)
+	static void PixelSurfOwn(CUserCmd* pCommand, const PreState& pre)
 	{
 		if (!pCommand)
 			return;
@@ -210,6 +210,20 @@ namespace MovementInternal
 		{
 			PixelSurfActive = PixelRecodeActive = true;
 			OwnedCommand = command;
+		}
+	}
+
+	void PixelSurfRide(CUserCmd* pCommand, const PreState& pre)
+	{
+		PixelSurfOwn(pCommand, pre);
+		// the guard's cmd is written by the engine's LegSurfWrite
+		if (pCommand && ClassicBindHeld() && LegSurfSeamGuard(pCommand, pre, PixelRecodeActive && OwnedCommand == pCommand->CommandNumber))
+		{
+			PixelSurfActive = PixelRecodeActive = true;
+			OwnedCommand = pCommand->CommandNumber;
+			ClassicCommand = 0;
+			// the tb / hs slot would take the guard's plan for its own ride
+			LegSurfRanCommand = pCommand->CommandNumber;
 		}
 	}
 

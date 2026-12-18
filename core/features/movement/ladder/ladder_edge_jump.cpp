@@ -14,8 +14,8 @@ namespace
 	constexpr int SOON_TICKS = 8;
 	// a slow exit that fell back on the ladder: climb as you do for this long
 	constexpr uint32_t RETRY_CMDS = 64;
-	// a floor lower than this under your feet is no top
-	constexpr float TOP_DROP = 4.f;
+	// a floor lower than this under your feet is no top. Ladders stick up over their platform: 4 missed every one that does
+	constexpr float TOP_DROP = 32.f;
 
 	// one cmd's climb: neither = your keys as they are
 	struct Climb
@@ -269,6 +269,9 @@ namespace MovementInternal
 		{
 			TrialPlayer start, after;
 			const bool tried = TrialTick(pCommand, start, after);
+			static ULONGLONG lastQuiet = 0;
+			if ((!tried || jumps) && LogEvery(lastQuiet, 1000))
+				MESSAGE_INFO("[ladder] edge jump: cmd %u on the ladder, kept out: %s", command, tried ? "jump is held / pressed" : "the trial could not run");
 			const bool leaves = tried && after.MoveType != MOVETYPE_LADDER;
 			// a top that lands inside this tick ends at vz 0
 			if (tried && (start.Velocity.z > 0.f || after.Velocity.z > 0.f))

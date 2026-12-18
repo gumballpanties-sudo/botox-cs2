@@ -506,7 +506,7 @@ namespace MovementInternal
 
 		static ULONGLONG statusLog = 0;
 		if (TrickCore::Every(statusLog, 1000))
-			MESSAGE_INFO("[corner stuck] %s: %scorner %.2f %.2f (%.2f u to the hull's edge now, steer reach %.1f), window %d, commit %d ticks to %.3f u (%d holds after), yaw %.1f, speed %.0f, game held %d, live - predicted d %.4f %.4f %.4f, %d sims, %d corners of %d wall edges%s, %.2f ms%s",
+			MESSAGE_INFO("[corner stuck] %s: %scorner %.2f %.2f (%.2f u to the hull's edge now, steer reach %.1f), window %d, commit %d ticks to %.3f u (look %d: 1 = holds after, 2 = and lasts), yaw %.1f, speed %.0f, game held %d, live - predicted d %.4f %.4f %.4f, %d sims, %d corners of %d wall edges%s, %.2f ms%s",
 				hold ? "hold" : f.Type == CornerStuck::Kind::Snap ? (!steer ? "magnet" : corner.Dist < snapRange ? "steer" : body.P.Velocity.z > 0.f && corner.Dist < (std::max)(snapRange, CornerStuck::RISE_RANGE) ? "rise steer" : "speed steer") : "commit",
 				corner.Inner ? "inside " : "", corner.P.x, corner.P.y, corner.Dist, f.Range, f.Window, f.Ahead, f.Dist, f.Look, f.P.Yaw0, TrickCore::Length2D(body.P.Velocity), gameHeld ? 1 : 0,
 				a.Origin.x - f.Pred.Origin.x, a.Origin.y - f.Pred.Origin.y, a.Origin.z - f.Pred.Origin.z, sims, static_cast<int>(corners.size()), edges, edgeMap ? "" : " (map file not read: probes)", ms, f.OutOfTime ? ", out of time" : "");

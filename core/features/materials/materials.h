@@ -117,6 +117,9 @@ namespace n_materials
 	/* render workers: owner = scene object owner entity index. true = drew the object's layers ( caller skips its own generate ) */
 	bool chams_generate( fn_generate_t original, void* desc, void* object, void* view, output_buffer_t* buffer, int owner, void*& result );
 
+	/* render workers: object = a frozen shot pose ( shot_ghost.h ), drawn with the shot layers. true = ours, caller skips its own generate */
+	bool chams_ghost( fn_generate_t original, void* desc, void* object, void* view, output_buffer_t* buffer, void*& result );
+
 	/* render workers, before the game sorts a layer's prims: occluded chams passes + what paints over them go to the end in order.
 	   returns how many, the game sorts the rest */
 	int chams_order( draw_primitive_t* prims, int count );

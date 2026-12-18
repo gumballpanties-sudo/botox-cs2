@@ -9,6 +9,8 @@
 #include <mutex>
 #include <string>
 
+#include "gun_sample.h"
+
 /* d3d11 screen pass plumbing. every call below: render thread, under n_fx::g_lock, n_fx::g_dead false */
 namespace n_fx
 {
@@ -140,7 +142,7 @@ namespace n_bloom
 	void release( );
 }
 
-/* motion_blur.cpp: csgo motion blur + true motion blur, drawn at the hud point only = never on the hud */
+/* motion_blur.cpp: true motion blur, drawn at the hud point only = never on the hud */
 namespace n_motion_blur
 {
 	void preload( );
@@ -148,7 +150,15 @@ namespace n_motion_blur
 	/* true motion blur with the depth streak on */
 	bool wants_depth( );
 	/* game thread, after the original OverrideView */
-	void on_override_view( const float origin[ 3 ], const float angles[ 3 ], float fov );
+	void on_override_view( const float origin[ 3 ], const float angles[ 3 ] );
+	/* game thread, arms motion hook ( camera.cpp ): viewmodel bones for the gun streak, only read when this says so */
+	bool wants_bones( );
+	/* stamps sample.m_time with the blur clock */
+	void on_arms( n_motion_blur_math::gun_sample_t& sample );
+	/* same bone build seen again in one frame: counted for the log */
+	void on_arms_repeat( );
+	/* game thread: the fov the game draws the viewmodel with ( GetViewModelOffsets out ) */
+	void on_viewmodel_fov( float fov );
 	/* render thread at the hud point, before run: view proj recorded with this frame, nullptr = read it live */
 	void set_view_proj( const float ( *view_proj )[ 4 ] );
 	/* true = something drawn */
@@ -158,16 +168,13 @@ namespace n_motion_blur
 	void release( );
 }
 
-/* ambient_occlusion.cpp: engine ssao strength + own colored ao layer at the hud point */
+/* ambient_occlusion.cpp: botox csgo ao at the hud point */
 namespace n_ambient_occlusion
 {
 	void preload( );
-	/* own color layer on ( needs the hud point + depth ) */
 	bool wanted( );
-	/* game thread: r_ssao / r_ssao_strength, restore_only = put the game's values back */
+	/* game thread: engine ssao off while ours draws + fog / smoke snapshot, restore_only = put the game's value back */
 	void update( bool restore_only );
-	/* render workers: ao proxy prim alpha x this */
-	float proxy_scale( );
 	/* render thread at the hud point. view_proj recorded with this frame, nullptr = live. true = drawn */
 	bool run( n_fx::frame_t& frame, const float ( *view_proj )[ 4 ] );
 	void release( );
@@ -201,6 +208,8 @@ namespace n_scene_depth
 	bool get( view_t& out );
 	/* slice of the depth buffer the world is drawn into ( viewport min / max depth ) */
 	void range( float& low, float& high );
+	/* the viewmodel's own slice: gun pixels sit in 0 .. this. 0 = not seen yet */
+	float gun_slice( );
 	/* our own pass on the immediate context: its binds are not the game's */
 	void own( bool on );
 	/* unload thread, lock NOT held */

@@ -126,6 +126,7 @@ namespace
 		const float size = (std::max)(1.f, Length(v));
 		const bool airborne = !player.OnGround;
 		player.Touched = false;
+		const float startZ = o.z;
 
 		for (int bump = 0; bump < 4; ++bump)
 		{
@@ -154,6 +155,8 @@ namespace
 				original = v;
 				o = fraction >= 1.f ? end : Vector3D(o.x + (end.x - o.x) * fraction, o.y + (end.y - o.y) * fraction, o.z + (end.z - o.z) * fraction);
 				count = 0;
+				if (world.HoldOnly && o.z != startZ)
+					return false;
 			}
 
 			all += counted;
@@ -286,6 +289,7 @@ namespace AirModel
 
 	void Tick(Rules& world, Player& player, float wishX, float wishY, float strength, float time, bool land)
 	{
+		const float startZ = player.Origin.z;
 		// AirMove 0x1808e5bab: the jump's apex flag is read (and cleared) once vz is no longer rising
 		bool apex = false;
 		if (player.ApexPending && !(0.f < player.Velocity.z))
@@ -321,7 +325,7 @@ namespace AirModel
 			player.Velocity.y += late.y;
 			player.Velocity.z -= half;
 		}
-		if (land)
+		if (land && !(world.HoldOnly && player.Origin.z != startZ))
 			Categorize(world, player);
 	}
 

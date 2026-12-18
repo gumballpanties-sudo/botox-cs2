@@ -57,7 +57,7 @@ void f_screen::on_override_view( CViewSetup* setup )
 
 	const float origin[ 3 ] = { setup->Origin.x, setup->Origin.y, setup->Origin.z };
 	const float angles[ 3 ] = { setup->Angles.x, setup->Angles.y, setup->Angles.z };
-	n_motion_blur::on_override_view( origin, angles, setup->Fov );
+	n_motion_blur::on_override_view( origin, angles );
 	n_hud_point::on_override_view( );
 }
 

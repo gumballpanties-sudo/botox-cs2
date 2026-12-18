@@ -4,6 +4,7 @@
 #include "vp_items.h"
 #include "vp_grenade.h"
 #include "inner_glow.h"
+#include "sound_esp.h"
 #include "../hud/hud.h"
 #include "../materials/materials.h"
 #include "../view/view.h"
@@ -748,6 +749,7 @@ namespace
 			float alpha = 1.f;
 			if ( max_dist > 0.f && dist_fade )
 				alpha = std::clamp( 1.f - ( dist / max_dist - 0.7f ) / 0.3f, 0.f, 1.f );
+			alpha *= n_sound_esp::player_gate( EntitySystem::GetEntityIndex( pawn ) );
 			if ( alpha <= 0.01f ) {
 				apply_glow( pawn, false, { } );
 				continue;
@@ -1074,7 +1076,7 @@ namespace
 	}
 }
 
-void f_esp::setup( ) { }
+void f_esp::setup( ) { n_sound_esp::setup( ); }
 
 void n_esp::set_glow( C_BaseEntity* entity, const bool enable, const c_color& color ) { apply_glow( entity, enable, color ); }
 
@@ -1177,7 +1179,12 @@ void f_esp::shutdown( )
 	g_player_anim.clear( );
 }
 
-void f_esp::on_frame_stage( int ) { }
+/* once a frame, before f_materials reads it for the chams */
+void f_esp::on_frame_stage( const int stage )
+{
+	if ( stage == 7 && !g_ctx.m_unloading )
+		n_sound_esp::frame( );
+}
 void f_esp::on_override_view( CViewSetup* ) { }
 
 
@@ -1445,6 +1452,7 @@ void f_esp::on_level_init( const char* )
 }
 void f_esp::on_level_shutdown( )
 {
+	n_sound_esp::reset( );
 	n_esp::reset_grenades( );
 	g_hit_snapshots.clear( );
 	clear_glow( );

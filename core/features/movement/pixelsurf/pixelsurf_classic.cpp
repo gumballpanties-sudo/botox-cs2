@@ -2844,10 +2844,12 @@ namespace MovementInternal
 				MESSAGE_INFO("[ps] not steered: %s (gap %.4f, %.2f over it, vz %.0f, at %.1f %.1f, wall %.3f %.3f)", SteerWhy, search.Gap, search.Origin.z - search.LedgeZ, search.Velocity.z,
 					search.Origin.x, search.Origin.y, search.NormalX, search.NormalY);
 			}
-			if (State.Held == 0 && std::strcmp(SteerWhy, "under it") == 0)
+			// too far out or too late for a press straight in (30 u/s at most): the engine's assist turns in faster (lab 12-18: far falls caught +7 %)
+			const bool onEdge = State.Held > 0 || (search.Velocity.z > ON_EDGE_SPEED && search.Velocity.z < 0.f && std::fabs(search.Origin.z - search.LedgeZ) < 0.2f);
+			if (State.Held == 0 && (std::strcmp(SteerWhy, "under it") == 0 ||
+				(!onEdge && !HaveCrossCatch && (std::strcmp(SteerWhy, "cannot be next to it in time") == 0 || std::strcmp(SteerWhy, "not next to it") == 0))))
 				ClassicUnderCommand = pCommand->CommandNumber;
 			way = FindWay(search, same);
-			const bool onEdge = State.Held > 0 || (search.Velocity.z > ON_EDGE_SPEED && search.Velocity.z < 0.f && std::fabs(search.Origin.z - search.LedgeZ) < 0.2f);
 			if (onEdge && !State.Hold && !HeldAbove && !HaveCrossCatch)
 			{
 				// 1 u inside the face, down on the top: a prop's hull keeps the wall search (its holds show in no model)

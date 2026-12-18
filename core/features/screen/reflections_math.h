@@ -7,7 +7,7 @@
    off screen: fades over the last 1/6 to the border into the average color of the visible sky ( own 1x1 pass, upward rays only ). edge pixels as
    stand-in smeared over floors
    c0..c3 inverse view proj, c4..c7 view proj, c8 = { target w, h, depth w, h }, c9 = { intensity, angle falloff, gun range, max distance },
-   c10 eye, c11 = { steps, unused, blur px, only reflections }, c12.xy = pass axis, uv per px */
+   c10 eye, c11 = { steps ( multiple of 4 ), unused, blur px, only reflections }, c12.xy = pass axis, uv per px */
 namespace n_reflections_math
 {
 #define SSR_COMMON \
@@ -42,16 +42,27 @@ namespace n_reflections_math
 		"ns+=b.xyz*g*saturate(1.0-abs(b.w-c.w)/(c.w*0.03))*saturate(dot(b.xyz,c.xyz)*4.0-2.8);}\n"
 		"return float4(normalize(ns),c.w);}\n";
 
-	/* s0 = frame. rgb = mean sky color, a = enough sky in view. sky = depth at its clear value or 3d skybox */
+	/* s0 = frame, a whole row of taps at once ( one by one = 0.2 ms of waiting ). rgb = mean sky color, a = enough sky in view. sky = depth at its clear value or 3d skybox */
 	inline constexpr char k_sky_shader[] = SSR_COMMON
 		"float4 main(float2 uv:TEXCOORD0):COLOR0{\n"
 		"float4 s=0.0;\n"
-		"[loop]for(int i=0;i<576;i++){\n"
-		"float2 t=(float2(i%32,i/32)+0.5)/float2(32.0,18.0);float d=depth_at(t);\n"
-		"if(d<=0.0||d>=1.0||view_z(t)>1e6)s+=float4(tex2Dlod(s0,float4(t,0,0)).rgb,1.0);}\n"
+		"[loop]for(int y=0;y<18;y++){[unroll]for(int x=0;x<32;x++){\n"
+		"float2 t=(float2(x,y)+0.5)/float2(32.0,18.0);float d=depth_at(t);\n"
+		"if(d<=0.0||d>=1.0||view_z(t)>1e6)s+=float4(tex2Dlod(s0,float4(t,0,0)).rgb,1.0);}}\n"
 		"return float4(s.rgb/max(s.a,1.0),saturate(s.a/40.0));}\n";
 
+	/* speed, same picture ( lab\reflect\run.bat compares ):
+	   - 1 / scene z = c3.z * depth + a part linear along the ray, so "scene in front of the ray" is just Q(s) > LIM(s)
+	   - 4 steps read at once; 7 halvings = 3 x ( 3 reads at once, 2 halvings ) + 1
+	   - was + still far behind the scene = nothing entered in between, no refine */
 	inline constexpr char k_trace_shader[] = SSR_COMMON
+		"#ifdef MS\n"
+		"#define PX(x,y) scene_depth.Load(int2(x,y),0)\n"
+		"#else\n"
+		"#define PX(x,y) scene_depth.Load(int3(x,y,0))\n"
+		"#endif\n"
+		"#define Q(s) (c3.z*PX(min(p0.x+p1.x*(s),c8.z-1.0),min(p0.y+p1.y*(s),c8.w-1.0)))\n"
+		"#define LIM(s) (t0+t1*(s))\n"
 		"float4 main(float2 uv:TEXCOORD0):COLOR0{\n"
 		"float4 nd=tex2Dpt(s0,uv);\n"
 		"if(nd.w<0.0)return 0.0;\n"
@@ -66,20 +77,29 @@ namespace n_reflections_math
 		"float ia=1.0/a4.w,di=1.0/b4.w-ia;\n"
 		"float2 room=(step(0.0,du)-ua)/(abs(du)<1e-6?float2(1e-6,1e-6):du);\n"
 		"float stop=min(1.0,min(du.x==0.0?1.0:abs(room.x),du.y==0.0?1.0:abs(room.y)));\n"
-		"int steps=(int)c11.x;\n"
-		"float s0n=0.0;float2 at=uv;float cover=0.0;bool hidden=false;\n"
-		"[loop]for(int i=1;i<=steps;i++){\n"
-		"float f=(float)i/(float)steps;float s1n=stop*f*lerp(f,1.0,0.5);\n"
-		"float2 s=ua+du*s1n;float w=1.0/(ia+di*s1n);\n"
-		"hidden=w>view_z(s);\n"
-		"if(hidden&&!gun_at(world_at(s))){\n"
-		"float lo=s0n,hi=s1n;\n"
-		"[unroll]for(int k=0;k<7;k++){\n"
-		"float m=(lo+hi)*0.5;\n"
-		"if(1.0/(ia+di*m)>view_z(ua+du*m))hi=m;else lo=m;}\n"
+		"float facing=saturate((dot(e,d)+0.6)*1.25);\n"
+		"if(facing<=0.0)return 0.0;\n"
+		"float2 n0=float2(ua.x*2.0-1.0,1.0-ua.y*2.0),n1=float2(du.x,-du.y)*2.0,p0=ua*c8.zw,p1=du*c8.zw;\n"
+		"float t0=ia-dot(c3.xyw,float3(n0,1.0)),t1=di-dot(c3.xy,n1);\n"
+		"float s0n=0.0;float2 at=uv;float cover=0.0;bool hidden=false,was=false;\n"
+		"[loop]for(float i=1.0;i<=c11.x;i+=4.0){\n"
+		"float4 f=(i+float4(0.0,1.0,2.0,3.0))/c11.x;float4 sn=stop*f*(f*0.5+0.5),from=float4(s0n,sn.xyz);\n"
+		"float4 q=float4(Q(sn.x),Q(sn.y),Q(sn.z),Q(sn.w)),iw=ia+di*sn,w=1.0/iw;\n"
+		"bool4 under=q>LIM(sn);\n"
+		"bool4 deep=under&&w-1.0/max(q-LIM(sn)+iw,1e-7)>2.0*(w*0.02+abs(w-1.0/(ia+di*from)));\n"
+		"bool4 look=under&&!(deep&&bool4(was,deep.xyz));\n"
+		"hidden=under.w;was=deep.w;s0n=sn.w;\n"
+		"[branch]if(any(look)){[loop]for(int j=0;j<4;j++){\n"
+		"float lo=from[j],hi=sn[j];float4 g=float4(n0+n1*hi,q[j]/c3.z,1.0);\n"
+		"[branch]if(look[j]&&!gun_at(float4(dot(c0,g),dot(c1,g),dot(c2,g),dot(c3,g)))){\n"
+		"[unroll]for(int k=0;k<3;k++){\n"
+		"float3 m=lo+(hi-lo)*float3(0.25,0.5,0.75);bool3 u=float3(Q(m.x),Q(m.y),Q(m.z))>LIM(m);\n"
+		"if(u.y){if(u.x)hi=m.x;else{lo=m.x;hi=m.y;}}\n"
+		"else{if(u.z){lo=m.y;hi=m.z;}else lo=m.z;}}\n"
+		"float mid=(lo+hi)*0.5;if(Q(mid)>LIM(mid))hi=mid;else lo=mid;\n"
 		"float wh=1.0/(ia+di*hi);\n"
-		"if(wh-view_z(ua+du*hi)<wh*0.02+abs(wh-1.0/(ia+di*lo))){at=ua+du*hi;cover=1.0;hidden=false;break;}}\n"
-		"s0n=s1n;}\n"
+		"if(wh-view_z(ua+du*hi)<wh*0.02+abs(wh-1.0/(ia+di*lo))){at=ua+du*hi;cover=1.0;hidden=false;break;}}}\n"
+		"if(cover>0.0)break;}}\n"
 		"if(cover<=0.0&&!hidden&&!back){at=ua+du*stop;cover=1.0;}\n"
 		"float2 b=saturate(min(at,1.0-at)*6.0);\n"
 		"cover*=b.x*b.x*(3.0-2.0*b.x)*b.y*b.y*(3.0-2.0*b.y);\n"
@@ -88,7 +108,7 @@ namespace n_reflections_math
 		"float3 col=(tex2Dlod(s1,float4(at,0,0)).rgb*cover+sky.rgb*up)/max(cover+up,1e-4);cover+=up;\n"
 		"float nv=saturate(1.0+dot(e,n));\n"
 		"float fres=0.04+0.96*pow(nv,5.0);\n"
-		"float a=saturate(c9.x*lerp(1.0,fres,c9.y))*cover*saturate((dot(e,d)+0.6)*1.25)*saturate(2.0-2.0*z/c9.w);\n"
+		"float a=saturate(c9.x*lerp(1.0,fres,c9.y))*cover*facing*saturate(2.0-2.0*z/c9.w);\n"
 		"return float4(col*a,a);}\n";
 
 	inline constexpr char k_blur_shader[] = 

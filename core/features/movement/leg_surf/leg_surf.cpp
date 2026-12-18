@@ -3233,6 +3233,274 @@ namespace MovementInternal
 		}
 	}
 
+	// ---- speed guard: Interium drops every plan that halves the slide speed and looks ahead with the rest (E 2.4, 2.7). The ledge ride's
+	// own picks and the fallbacks had no such rule: at a joint of two blocks flush in the wall (a step inside the 1/32 skin, a post) the box
+	// stopped dead and hung there. So the cmd as written runs once in the game, then AHEAD ticks of coast: a stop on the way = step out of
+	// the wall, as late as it still gets past. A wall nothing gets past (a real corner) changes nothing ----
+	namespace
+	{
+		using namespace LegSurf;
+
+		struct SeamGuard
+		{
+			static constexpr float MIN_SPEED = 60.f, LOST = 48.f, KEEP = 0.85f, PAST = 0.5f;
+			static constexpr int AHEAD = 4;
+			static constexpr double ESCAPE_MS = 1.5;
+
+			const World& W;
+			World Level;         // no gravity: a held ride stays at its height
+			float X, Y, Speed;   // the way, flat
+			Vector3D From;
+			double Until = 0.0;
+			int Sims = 0;
+
+			SeamGuard(const World& w, const Body& b) : W(w), Level(w), From(b.P.Origin)
+			{
+				Level.Rules.Gravity = 0.f;
+				Speed = hypotf(b.P.Velocity.x, b.P.Velocity.y);
+				X = b.P.Velocity.x / Speed;
+				Y = b.P.Velocity.y / Speed;
+			}
+
+			float Along(const Vector3D& o) const { return (o.x - From.x) * X + (o.y - From.y) * Y; }
+			// vz: the fall it had. A slide up a ramp's edge trades flat speed for the climb, that is no stop
+			bool Lost(const Vector3D& v, float vz) const
+			{
+				const float s = hypotf(v.x, v.y);
+				return s < 0.65f * Speed && Speed - s > LOST && !(v.z - vz > 3.f && std::fabs(v.z) > 9.5f);
+			}
+
+			// ticks of coast until the box is stopped (1..AHEAD, 0 = none), where that is and the box a tick before
+			int Stop(Body b, float& at, Body& before)
+			{
+				const float vz = b.P.Velocity.z;
+				const bool held = b.P.Velocity.z > -9.5f && b.P.Velocity.z < 5.f;
+				if (held)
+					b.P.Velocity.z = 0.f;
+				// one sweep first: nothing there, nothing to run
+				CGameTrace tr{};
+				const Vector3D to(b.P.Origin.x + b.P.Velocity.x * TICK * AHEAD, b.P.Origin.y + b.P.Velocity.y * TICK * AHEAD,
+					b.P.Origin.z + (held ? 0.f : (b.P.Velocity.z - W.Rules.Gravity * TICK * AHEAD * 0.5f) * TICK * AHEAD));
+				const Vector3D maxs(W.Rules.Maxs.x, W.Rules.Maxs.y, b.P.Ducked ? 54.f : W.Rules.Maxs.z);
+				if (TraceHull(W, b.P.Origin, to, W.Rules.Mins, maxs, tr) && !TrickCore::StartSolid(tr) && tr.Fraction == 1.f)
+					return 0;
+				const LegSurf::Plan coast;
+				for (int k = 1; k <= AHEAD; ++k)
+				{
+					Body end;
+					++Sims;
+					const TickRec r = SimPlan(held ? Level : W, b, coast, &end);
+					if (!r.Ok || r.Ended)
+						return 0;
+					if (Lost(end.P.Velocity, b.P.Velocity.z))
+					{
+						at = Along(end.P.Origin);
+						before = b;
+						before.P.Velocity.z = held ? vz : b.P.Velocity.z;
+						return k;
+					}
+					b = end;
+				}
+				return 0;
+			}
+
+			// the tick that meets the joint, cut in two: the second sweep starts past the touch the first one ends on, so it gets by AND still
+			// holds where no whole tick does (lab 12-18: 14 % of random cuts, 0 of 40000 whole ticks). Best = one the next coast holds too
+			bool Thread(const Body& b, LegSurf::Plan& out)
+			{
+				if (!(b.P.Velocity.z > -9.5f && b.P.Velocity.z < 5.f))
+					return false;
+				const float way = atan2f(b.P.Velocity.y, b.P.Velocity.x) * 57.29578f;
+				const LegSurf::Plan coast;
+				bool found = false;
+				for (float yaw : { 0.f, 155.f, -155.f, 105.f, -105.f })
+					for (int cut = 8; cut <= 60; cut += 4)
+					{
+						if (AirModel::Clock() > Until)
+							return found;
+						LegSurf::Plan p;
+						p.Type = 2;
+						p.N = cut;
+						p.Yaw0 = p.Yaw1 = way + yaw;
+						p.Fwd1 = true;
+						Body end;
+						++Sims;
+						const TickRec r = SimPlan(W, b, p, &end);
+						if (!r.Ok || r.Ended || !(r.Vz > -9.5f) || r.Vz > 5.f || hypotf(r.Vx, r.Vy) < KEEP * Speed)
+							continue;
+						++Sims;
+						const TickRec q = SimPlan(W, end, coast);
+						const bool on = q.Ok && !q.Ended && q.Vz > -9.5f && hypotf(q.Vx, q.Vy) >= KEEP * Speed;
+						if (on || !found)
+							out = p;
+						found = true;
+						if (on)
+							return true;
+					}
+				return found;
+			}
+
+			// a first tick from which the box gets PAST `at` with its speed: the fewest ticks steered out, the latest start in the tick
+			bool Escape(const Body& b, float at, LegSurf::Plan& out)
+			{
+				const int ticks = (std::max)(1, static_cast<int>(std::ceil((at + PAST - Along(b.P.Origin)) / (KEEP * Speed * TICK)))) + 1;
+				for (int n = 0; n <= ticks; ++n)
+					for (float side : { 1.f, -1.f })
+						for (int cut : { 32, 0 })
+						{
+							if (n == 0 && (side < 0.f || cut == 0))
+								continue;
+							if (AirModel::Clock() > Until)
+								return false;
+							Body s = b;
+							LegSurf::Plan first;
+							for (int k = 0; k < ticks; ++k)
+							{
+								LegSurf::Plan p;
+								if (k < n)
+								{
+									const float yaw = atan2f(s.P.Velocity.y, s.P.Velocity.x) * 57.29578f + 90.f * side;
+									p.Type = k == 0 && cut > 0 ? 2 : 1;
+									p.N = cut;
+									p.Yaw0 = p.Yaw1 = yaw;
+									p.Fwd0 = p.Type == 1;
+									p.Fwd1 = true;
+								}
+								if (k == 0)
+									first = p;
+								Body end;
+								++Sims;
+								const TickRec r = SimPlan(W, s, p, &end);
+								if (!r.Ok || hypotf(end.P.Velocity.x, end.P.Velocity.y) < KEEP * Speed)
+									break;
+								if (Along(end.P.Origin) > at + PAST)
+								{
+									out = first;
+									return true;
+								}
+								if (r.Ended)
+									break;
+								s = end;
+							}
+						}
+				return false;
+			}
+		};
+
+		Vector3D guardCorner;        // where nothing got past
+		uint32_t guardCornerAt = 0;
+		uint32_t guardOutAt = 0;     // last cmd that stepped out of the wall
+	}
+
+	bool LegSurfSeamGuard(CUserCmd* pCommand, const PreState& pre, bool owned)
+	{
+		// a step out under way goes on, whoever has the cmd: the ride or the held keys moved the box straight back in front of the post
+		// (lab 12-18: wall x -384, 237 -> 3 u/s, 3 ticks sooner)
+		const bool goesOn = pCommand && guardOutAt != 0 && guardOutAt + 1 == pCommand->CommandNumber;
+		if (!owned && !goesOn)
+			return false;
+		CBaseUserCmdPB* pBase = pCommand ? pCommand->CSGOUserCmd.BaseUserCmd : nullptr;
+		C_CSPlayerPawn* pPawn = Globals::LocalPlayerPawn;
+		const uintptr_t services = pPawn ? Read<uintptr_t>(reinterpret_cast<uintptr_t>(pPawn), Field("C_BasePlayerPawn", "m_pMovementServices"), 0) : 0;
+		World w;
+		Body body;
+		After at, own;
+		float remainder = 0.f;
+		if (!pBase || !services || !BuildWorld(reinterpret_cast<uintptr_t>(pPawn), services, w) || !BodyFromPre(pre, static_cast<int>(pre.TickBase), body) || !Start(pCommand, at, remainder))
+			return false;
+		const uint32_t command = pCommand->CommandNumber;
+		// a bounce the search took is judged by its own rules
+		if (Last.Valid && Last.Command == command && Last.Type == Kind::Bounce)
+			return false;
+		const auto put = [&](const After& a)
+			{
+				body.P.Origin = a.Origin;
+				body.P.Velocity = NetVelocity(w, a.Velocity);
+				body.P.OnGround = a.Ground;
+				body.P.Ducked = a.Ducked;
+				body.P.ApexPending = a.Apex;
+				body.Walk = a.Walk;
+			};
+		put(at);
+		w.Times = startTimes;
+		w.Times.Shift = startTimes.LiveTick - body.Tick;
+		body.P.Remainder = std::isfinite(remainder) ? remainder : 0.f;
+		if (at.Ground || !at.Walk || hypotf(at.Velocity.x, at.Velocity.y) < SeamGuard::MIN_SPEED || !Trial(pCommand, own) || own.Ground || own.Ducked != at.Ducked)
+			return false;
+
+		const Body from = body;
+		SeamGuard g(w, from);
+		const bool stopped = g.Lost(own.Velocity, from.P.Velocity.z);
+		const bool holds = own.Velocity.z > -9.5f && own.Velocity.z < 5.f;
+		// on the way down the next stop may be the catch (lab 12-18: ramp edges held 51 of 479 with it, 77 without)
+		if (!stopped && !holds && !goesOn)
+			return false;
+		put(own);
+		body.P.Remainder = 0.f;
+		++body.Tick;
+		float stop = 0.f;
+		Body before = from;
+		const int in = stopped ? 0 : g.Stop(body, stop, before);
+		if (stopped)
+			stop = g.Along(own.Origin);
+		else if (in == 0)
+			return false;
+		if (guardCornerAt != 0 && command - guardCornerAt < 64 && hypotf(g.From.x + g.X * stop - guardCorner.x, g.From.y + g.Y * stop - guardCorner.y) < 2.f)
+			return false;
+
+		LegSurf::Plan plan;
+		g.Until = AirModel::Clock() + SeamGuard::ESCAPE_MS;
+		const bool threads = g.Thread(before, plan);
+		bool late = AirModel::Clock() > g.Until;
+		g.Until = AirModel::Clock() + SeamGuard::ESCAPE_MS;
+		// a later cmd can still do it (or there was no time to tell): this one stays the ride's
+		if (!stopped && !goesOn && (threads || late || g.Escape(body, stop, plan) || AirModel::Clock() > g.Until))
+			return false;
+		g.Until = AirModel::Clock() + SeamGuard::ESCAPE_MS;
+		const bool found = threads || g.Escape(from, stop, plan);
+		late = late || AirModel::Clock() > g.Until;
+		if (!found && !late)
+		{
+			guardCorner = g.From + Vector3D(g.X * stop, g.Y * stop, 0.f);
+			guardCornerAt = command;
+		}
+		if (!found)
+			return false;
+
+		const float viewYaw = pBase->ViewAngles ? pBase->ViewAngles->Angle.y : pre.ViewAngles.y;
+		TrickCore::CommandSave save;
+		if (!save.Save(pCommand, viewYaw))
+			return false;
+		const CommandRecord record = Record;
+		plan.Duck = from.P.Ducked && (pCommand->ButtonState.Value & IN_DUCK) != 0;
+		After a;
+		const bool good = WritePlan(pCommand, plan, viewYaw, from.FwdNow, from.LeftNow) && Trial(pCommand, a) && (stopped || !a.Ground) && !g.Lost(a.Velocity, from.P.Velocity.z);
+		static ULONGLONG guardLog = 0;
+		if (TrickCore::Every(guardLog, 100))
+			MESSAGE_INFO("[ps] speed guard: the box stops %s at %.2f %.2f (%.0f u/s, z %.3f), %s past it%s, %d sims", stopped ? "this cmd" : "ahead", g.From.x + g.X * stop, g.From.y + g.Y * stop,
+				g.Speed, from.P.Origin.z, threads ? "a cut tick gets" : plan.Type == 2 ? "half a tick out gets" : plan.Fwd0 ? "a tick out gets" : "coast gets", good ? "" : ", not in the game", g.Sims);
+		if (!good)
+		{
+			save.Restore(pCommand);
+			Record = record;
+			return false;
+		}
+		guardOutAt = threads ? 0 : command;
+		DropSeed();
+		AssistReject();
+		if (!(a.Velocity.z > -9.5f))
+			surfHold.Command = 0;
+		Last.Valid = true;
+		Last.Command = command;
+		Last.Type = Kind::None;
+		Last.Head = Last.Forced = false;
+		Last.P = plan;
+		Last.Forward = from.FwdNow;
+		Last.Left = from.LeftNow;
+		KeepView(pBase, pCommand, viewYaw);
+		return true;
+	}
+
 	bool LegSurfWrite(CUserCmd* pCommand)
 	{
 		using namespace LegSurf;

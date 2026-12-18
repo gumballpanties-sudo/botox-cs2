@@ -27,8 +27,10 @@ namespace CornerStuck
 	// inside corners: { gap to one wall, gap to the other } (lab 12-16: 5 / 256 u and more off both walls hold at 99 % of heights)
 	constexpr float AIMS_INNER[][2] = { { 6.f, 6.f }, { 8.f, 8.f }, { 6.f, 9.f }, { 7.f, 7.f }, { 9.f, 9.f } };
 	constexpr float SNAP = 4.f;       // magnet: hull edge this close to the corner edge -> small steps onto the pocket
-	constexpr int LOOKS = 16;         // ends a tick that get the hold fan
+	constexpr int LOOKS = 64;         // ends a tick that get the hold fan
 	constexpr int LOOK_STRIDE = 2;
+	constexpr int LAST = 4;           // a lock that goes on this many ticks from rest (any yaw each tick) nearly always stays
+	constexpr int CELL_STEP = 2;      // 1/256 u: the places in the pocket a press is solved for besides AIMS, -8 .. 12 off each face
 	constexpr int HOLD_DEPTH = 8;     // hold pick: ticks the same press must keep holding to end the search (deepest wins)
 	constexpr float GLUE_NEAR = 1.f;  // this close presses are solved for AIMS and the steer scores a press by its end + one coast tick after
 	constexpr float RISE_RANGE = 20.f; // rising (a jump): the steer reaches this far whatever the steer range
@@ -92,7 +94,7 @@ namespace CornerStuck
 		int Window = 0;               // hold: yaws in the longest run that hold
 		float WindowLo = 0.f, WindowHi = 0.f;
 		float Dist = 0.f;             // commit: hull edge to corner edge where the press ends (2D)
-		int Look = 0;                 // commit: 1 = a press holds after it
+		int Look = 0;                 // commit: 1 = a press holds after it, 2 = and goes on holding
 		int Ahead = 0;                // commit: ticks of the press before the hold
 		float Range = 0.f;            // steer reach this cmd: range (rising: riseRange if wider) + stop distance of the closing speed
 		int Sims = 0;

@@ -21,6 +21,7 @@ namespace AirModel
 		float AirWishSpeed = 30.f;
 		float AirAccelerate = 12.f;
 		float ApexFloor = -6.25f;     // the jump's apex step splits the move while vz at entry is above this
+		bool HoldOnly = false;        // only "does it stay where it is" is asked: a tick ends at the first sweep that moves the hull (its end is then no end)
 	};
 
 	struct Player

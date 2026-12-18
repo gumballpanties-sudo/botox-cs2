@@ -495,6 +495,9 @@ static bool bind_live( const key_bind_t& bind )
 	case 2: {
 		/* ponytail: polled edge, a press + release between two calls is missed */
 		static std::unordered_map< const key_bind_t*, std::pair< bool, bool > > s_state;
+		/* game thread ( features ) + render thread ( keybind indicators ) */
+		static std::mutex s_mutex;
+		std::scoped_lock lock( s_mutex );
 		auto& [ was_down, on ] = s_state[ &bind ];
 		const bool is_down     = n_practice::key_down( bind.m_key ) && !blocked;
 		if ( was_down && !is_down && !blocked )

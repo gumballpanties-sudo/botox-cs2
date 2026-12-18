@@ -351,6 +351,12 @@
     <ClCompile Include="core\features\chud\mc_hud.cpp">
       <Filter>core\features\chud</Filter>
     </ClCompile>
+    <ClCompile Include="core\features\esp\sound_esp.cpp">
+      <Filter>core\features\esp</Filter>
+    </ClCompile>
+    <ClCompile Include="core\features\materials\shot_ghost.cpp">
+      <Filter>core\features\materials</Filter>
+    </ClCompile>
     <ClCompile Include="core\features\esp\esp.cpp">
       <Filter>core\features\esp</Filter>
     </ClCompile>
@@ -1296,6 +1302,18 @@
     <ClInclude Include="core\features\indicators\shot_stamina_core.h">
       <Filter>core\features\indicators</Filter>
     </ClInclude>
+    <ClInclude Include="core\features\esp\sound_esp.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\esp\sound_math.h">
+      <Filter>core\features\esp</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\materials\shot_ghost.h">
+      <Filter>core\features\materials</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\materials\shot_pick.h">
+      <Filter>core\features\materials</Filter>
+    </ClInclude>
     <ClInclude Include="core\features\materials\chams_order.h">
       <Filter>core\features\materials</Filter>
     </ClInclude>
@@ -1345,6 +1363,9 @@
       <Filter>core\features\movement\fireman</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\ground\ground_common.h">
+      <Filter>core\features\movement\ground</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\movement\ground\block_math.h">
       <Filter>core\features\movement\ground</Filter>
     </ClInclude>
     <ClInclude Include="core\features\movement\head_surf\edgesurf_search.h">
@@ -1531,6 +1552,9 @@
       <Filter>core\features\screen</Filter>
     </ClInclude>
     <ClInclude Include="core\features\screen\fx.h">
+      <Filter>core\features\screen</Filter>
+    </ClInclude>
+    <ClInclude Include="core\features\screen\ambient_occlusion_math.h">
       <Filter>core\features\screen</Filter>
     </ClInclude>
     <ClInclude Include="core\features\screen\motion_blur_math.h">

@@ -17,7 +17,7 @@
 
 namespace
 {
-	constexpr UINT k_constant_rows = 32;
+	constexpr UINT k_constant_rows = 96; /* c0..c31 + cx */
 
 	const char k_prelude[] = "#define COLOR0 SV_Target\n"
 	                         "Texture2D s0:register(t0);Texture2D s1:register(t1);Texture2D s2:register(t2);Texture2D s3:register(t3);"
@@ -27,7 +27,7 @@ namespace
 	                         "#define tex2D(t,uv) t.SampleLevel(fx_linear,(uv),0)\n"
 	                         "#define tex2Dpt(t,uv) t.SampleLevel(fx_point,(uv),0)\n"
 	                         "cbuffer fx_cb:register(b0){float4 c0,c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14,c15,c16,c17,c18,c19,c20,c21,c22,c23,"
-	                         "c24,c25,c26,c27,c28,c29,c30,c31;};\n";
+	                         "c24,c25,c26,c27,c28,c29,c30,c31;float4 cx[64];};\n";
 
 	/* uv first: a pixel shader reading only TEXCOORD0 matches without declaring SV_Position */
 	const char k_vertex[] = "void main(uint id:SV_VertexID,out float2 uv:TEXCOORD0,out float4 pos:SV_Position){"

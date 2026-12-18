@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "shot_ghost.h"
 #include "../../../valve/functions/trace_manager.h"
 #include "../../hooks/client/client_hooks.h"
 
@@ -738,6 +739,7 @@ void f_materials::setup( )
 	                          &o_should_draw, reinterpret_cast< void* >( hk_should_draw ) );
 	n_materials::textures_setup( );
 	n_materials::sheen_setup( );
+	n_shot_ghost::setup( );
 }
 
 /* unload thread: the game thread puts everything back ( on_frame_stage sees m_unloading ), wait for it */
@@ -765,6 +767,8 @@ void f_materials::on_frame_stage( const int stage )
 
 	/* every stage: a death is caught before the stage that builds the ragdoll; the rest once a frame ( stage 7, like f_world fog ) */
 	ragdoll_frame( );
+	if ( stage == 6 )
+		n_shot_ghost::objects( );
 	if ( stage != 7 )
 		return;
 
@@ -793,12 +797,17 @@ void f_materials::on_paint( ) { }
 void f_materials::on_render( ImDrawList* ) { }
 void f_materials::on_create_move( CUserCmd* ) { }
 
-void f_materials::on_event( void*, const char* ) { }
+void f_materials::on_event( void* event, const char* name )
+{
+	if ( !g_ctx.m_unloading && event && name && std::strcmp( name, "player_hurt" ) == 0 )
+		n_shot_ghost::on_hurt( event );
+}
 
 void f_materials::on_level_init( const char* ) { std::fill( std::begin( g_was_alive ), std::end( g_was_alive ), false ); }
 
 void f_materials::on_level_shutdown( )
 {
+	n_shot_ghost::reset( );
 	g_smokes.clear( );
 	std::fill( std::begin( g_was_alive ), std::end( g_was_alive ), false );
 	n_materials::textures_level_shutdown( );

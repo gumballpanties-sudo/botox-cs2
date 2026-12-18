@@ -16,6 +16,9 @@ namespace MovementInternal
 		const bool longKey = GET_VARIABLE(g_variables.m_mv_long_jump, bool) && GET_VARIABLE(g_variables.m_mv_long_jump_edge_jump, bool) && BindActive(g_variables.m_mv_long_jump_key);
 		const bool miniKey = GET_VARIABLE(g_variables.m_mv_mini_jump, bool) && GET_VARIABLE(g_variables.m_mv_mini_jump_edge_jump, bool) && BindActive(g_variables.m_mv_mini_jump_key);
 		const bool ladders = (edgeKey && GET_VARIABLE(g_variables.m_mv_edge_jump_ladder, bool)) || (longKey && GET_VARIABLE(g_variables.m_mv_long_jump_edge_jump_ladder, bool));
+		static ULONGLONG lastOff = 0;
+		if (!ladders && (edgeKey || longKey) && MoveTypeNow() == MOVETYPE_LADDER && LogEvery(lastOff, 1000))
+			MESSAGE_INFO("[ladder] edge jump: key held on a ladder, but \"on ladders\" is off for it (edge jump key %d, long jump key %d)", edgeKey ? 1 : 0, longKey ? 1 : 0);
 		if (LadderEdgeJump(pCommand, pre, ladders))
 			return;
 		if (!edgeKey && !longKey && !miniKey)

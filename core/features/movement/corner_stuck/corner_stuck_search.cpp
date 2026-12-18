@@ -369,6 +369,9 @@ namespace CornerStuck
 		out = Found{};
 		const float toward = std::atan2(-c.By, -c.Bx) * 57.29577951f;
 		const bool duck = b.P.Ducked;
+		// "does it hold" needs no end: most presses fail at their first sweep (1 trace instead of ~4)
+		World probe = w;
+		probe.Rules.HoldOnly = true;
 
 		// the bend's points for both faces, as places of the hull's edge next to the corner's
 		static_assert(std::size(AIMS) == std::size(AIMS_SLOW) && std::size(AIMS) == std::size(AIMS_SHALLOW) && std::size(AIMS) == std::size(AIMS_CONVEX) && std::size(AIMS) == std::size(AIMS_INNER));
@@ -431,7 +434,7 @@ namespace CornerStuck
 				int n = 0;
 				for (; n < HOLD_DEPTH; ++n)
 				{
-					const TickRec r = SimPlan(w, cur, p, &next);
+					const TickRec r = SimPlan(probe, cur, p, &next);
 					++out.Sims;
 					if (!Held(cur, r))
 						break;
@@ -452,6 +455,58 @@ namespace CornerStuck
 				}
 				return n >= HOLD_DEPTH;
 			};
+
+		// a held tick leaves speed 0: from there the place holds on or not, whatever press got it. Ticks it goes on, any yaw each.
+		// Caught rising, the jump's apex step is still to come: the game splits the next tick's move (AirModel::Tick), no press holds in it. Live
+		// 12-18 every catch on the way up let go after 1 cmd (lab: 1619 of 1626). One tick without a key takes it, 0.1 u down, then it is like any other
+		LegSurf::Plan coastPlan = Press(0.f, duck, 0);
+		coastPlan.Fwd0 = false;
+		const auto lasts = [&](Body at, float yaw)
+			{
+				if (at.P.ApexPending)
+				{
+					Body next;
+					const TickRec r = SimPlan(w, at, coastPlan, &next);
+					++out.Sims;
+					if (!r.Ok || r.Ended)
+						return false;
+					at = next;
+				}
+				const auto stays = [&](float y)
+					{
+						Body next;
+						++out.Sims;
+						if (!Held(at, SimPlan(probe, at, Press(y, duck, 0), &next)))
+							return false;
+						at = next;
+						yaw = y;
+						return true;
+					};
+				for (int n = 0; n < LAST; ++n)
+				{
+					bool on = stays(yaw);
+					for (int k = 0; k < YAWS && !on && !Late(untilMs); ++k)
+						on = stays(toward - 90.f + YAW_STEP * k);
+					if (!on)
+						return false;
+				}
+				return true;
+			};
+		const bool rising = b.P.Velocity.z > 0.f;
+		// rising, a lock that does not last costs the rest of the jump (live 12-18: 1 cmd held, then down to the floor): the search does not go for
+		// one. One the fan finds where the hull is anyway is taken, the slow fall after it finds the next
+
+		// caught on the way up last cmd: the tick without a key
+		if (hint.Valid && hint.Held && b.P.ApexPending && !rising && c.Dist < TOUCH && lasts(b, hint.P.Yaw0))
+		{
+			out.Type = Kind::Commit;
+			out.P = coastPlan;
+			out.Pred = SimPlan(w, b, coastPlan);
+			out.Dist = c.Dist;
+			out.Look = 2;
+			out.Ahead = 1;
+			return true;
+		}
 
 		// held last cmd: the same press (HOLD_DEPTH sims while the hull hangs), else the window moved a little with the speed the held
 		// tick left: out from the last yaw half a degree at a time, both press kinds (lab: flickers 381 -> 221, catches 16.5 -> 25.9 %)
@@ -702,6 +757,41 @@ namespace CornerStuck
 			const Body* At;
 		};
 		std::vector<End> cands;
+		// and presses solved for a grid of places in the pocket (one solve each: near is enough, more places = more locks found)
+		std::vector<Body> cells;
+		std::vector<std::pair<float, int>> cellPress;
+		if (c.Dist < GLUE_NEAR && brake > 0.f && !c.Inner && !out.OutOfTime)
+		{
+			const float det = (c.NAx * c.NBy - c.NAy * c.NBx) * 256.f;
+			for (int i = -8; i <= 12; i += CELL_STEP)
+				for (int j = -8; j <= 12; j += CELL_STEP)
+				{
+					if ((i < 0 && j < 0) || Late(untilMs))
+						continue;
+					const float ax = (i * c.NBy - j * c.NAy) / det, ay = (j * c.NAx - i * c.NBx) / det;
+					if (std::hypot(ax, ay) > TOUCH)
+						continue;
+					float dx = 0.f, dy = 0.f, share = 1.f;
+					for (int k = 0; k < 3; ++k)
+					{
+						dx = ((c.P.x - c.Vx + ax - b.P.Origin.x) * 64.f - b.P.Velocity.x) / share;
+						dy = ((c.P.y - c.Vy + ay - b.P.Origin.y) * 64.f - b.P.Velocity.y) / share;
+						share = 1.f - 0.5f * (std::min)(1.f, std::hypot(dx, dy) / brake);
+					}
+					const float len = 64.f * std::hypot(dx, dy) / brake;
+					if (len > 66.f)
+						continue;
+					const int n = std::clamp(static_cast<int>(std::lround(len)), 1, 64) % 64;
+					const float yaw = std::atan2(dy, dx) * 57.29577951f;
+					Body next;
+					const TickRec r = SimPlan(w, b, Press(yaw, duck, n), &next);
+					++out.Sims;
+					if (!r.Ok || r.Ended || pinned(r.Origin) || EdgeDist(r.Origin, c) > TOUCH)
+						continue;
+					cells.push_back(next);
+					cellPress.push_back({ yaw, n });
+				}
+		}
 		for (int t = 1; t <= COMMIT_TICKS && !out.OutOfTime; ++t)
 		{
 			cands.clear();
@@ -734,6 +824,8 @@ namespace CornerStuck
 			for (int i = 0; t == 1 && i < nAimed; ++i)
 				if (EdgeDist(aimed[i].P.Origin, c) <= TOUCH)
 					cands.push_back({ aimDist(aimed[i].P.Origin), aimedYaw[i], aimedN[i], &aimed[i] });
+			for (size_t i = 0; t == 1 && i < cells.size(); ++i)
+				cands.push_back({ aimDist(cells[i].P.Origin), cellPress[i].first, cellPress[i].second, &cells[i] });
 			std::sort(cands.begin(), cands.end(), [](const End& x, const End& y) { return x.D < y.D; });
 
 			int looks = 0;
@@ -744,6 +836,8 @@ namespace CornerStuck
 					continue;
 				++looks;
 				bool holds = false;
+				Body held;
+				float heldYaw = 0.f;
 				for (int k = 0; k < YAWS && !holds; k += LOOK_STRIDE)
 				{
 					if (Late(untilMs))
@@ -752,9 +846,13 @@ namespace CornerStuck
 						break;
 					}
 					++out.Sims;
-					holds = Held(*e.At, SimPlan(w, *e.At, Press(toward - 90.f + YAW_STEP * k, duck, 0)));
+					heldYaw = toward - 90.f + YAW_STEP * k;
+					holds = Held(*e.At, SimPlan(probe, *e.At, Press(heldYaw, duck, 0), &held));
 				}
 				if (!holds)
+					continue;
+				const bool lasting = lasts(held, heldYaw);
+				if (!lasting && (rising || out.Look > 0))
 					continue;
 				const LegSurf::Plan p = Press(e.Yaw, duck, e.Cut);
 				const TickRec first = SimPlan(w, b, p);
@@ -765,9 +863,10 @@ namespace CornerStuck
 				out.P = p;
 				out.Pred = first;
 				out.Dist = EdgeDist(e.At->P.Origin, c);
-				out.Look = 1;
+				out.Look = lasting ? 2 : 1;
 				out.Ahead = t;
-				break;
+				if (lasting)
+					break;
 			}
 
 			// on the corner already (a press ends on its edge) but no fan yaw holds: windows narrower than 3 deg, 1 deg steps. A hold now beats

@@ -703,10 +703,19 @@ namespace n_variables
 		ADD_VARIABLE( float, m_engine_dof_radius_scale, 0.25f );
 		ADD_VARIABLE( float, m_engine_dof_max_blur, 5.f );
 
-		/* strength x game r_ssao_strength + proxy alpha, color alpha 0 = engine ssao only */
+		/* botox csgo names + defaults, color is ours ( black = csgo look ) */
 		ADD_VARIABLE( bool, m_ambient_occlusion, false );
-		ADD_VARIABLE( float, m_ambient_occlusion_strength, 1.f );
-		ADD_VARIABLE( float, m_ambient_occlusion_radius, 32.f );
+		ADD_VARIABLE( float, m_ambient_occlusion_radius, 40.f );
+		ADD_VARIABLE( float, m_ambient_occlusion_intensity, 1.6f );
+		ADD_VARIABLE( int, m_ambient_occlusion_samples, 12 );
+		ADD_VARIABLE( float, m_ambient_occlusion_scale, 0.75f );
+		ADD_VARIABLE( float, m_ambient_occlusion_bias, 0.2f );
+		ADD_VARIABLE( float, m_ambient_occlusion_blur, 1.f );
+		ADD_VARIABLE( float, m_ambient_occlusion_fade_start, 1200.f );
+		ADD_VARIABLE( float, m_ambient_occlusion_fade_end, 3000.f );
+		ADD_VARIABLE( bool, m_ambient_occlusion_fog_fade, true );
+		ADD_VARIABLE( bool, m_ambient_occlusion_smoke_fade, true );
+		ADD_VARIABLE( bool, m_ambient_occlusion_viewmodel, true );
 		ADD_VARIABLE( c_color, m_ambient_occlusion_color, c_color( 0, 0, 0, 255 ) );
 		ADD_VARIABLE( bool, m_ambient_occlusion_debug, false );
 
@@ -918,16 +927,7 @@ namespace n_variables
 		ADD_VARIABLE( float, m_bloom_saturation, 2.f );
 		ADD_VARIABLE( float, m_bloom_aspect, 0.f );
 
-		ADD_VARIABLE( bool, m_motion_blur, false );
-		ADD_VARIABLE( bool, m_motion_blur_forward, false );
-		ADD_VARIABLE( float, m_motion_blur_strength, 2.f );
-		ADD_VARIABLE( float, m_motion_blur_rotation_intensity, 1.f );
-		ADD_VARIABLE( float, m_motion_blur_falling_intensity, 0.f );
-		ADD_VARIABLE( float, m_motion_blur_roll_intensity, 0.3f );
-		ADD_VARIABLE( float, m_motion_blur_falling_min, 5.f );
-		ADD_VARIABLE( float, m_motion_blur_falling_max, 10.f );
 		ADD_VARIABLE( bool, m_motion_blur_test, false );
-
 		ADD_VARIABLE( bool, m_true_motion_blur, false );
 		ADD_VARIABLE( float, m_true_motion_blur_shutter, 8.f );
 		ADD_VARIABLE( float, m_true_motion_blur_camera, 1.f );
@@ -935,11 +935,11 @@ namespace n_variables
 		ADD_VARIABLE( float, m_true_motion_blur_max, 0.06f );
 		ADD_VARIABLE( float, m_true_motion_blur_gamma, 1.f );
 		ADD_VARIABLE( bool, m_true_motion_blur_depth, true );
-		ADD_VARIABLE( float, m_true_motion_blur_gun, 40.f );
 		ADD_VARIABLE( int, m_true_motion_blur_debug, 0 );
 		ADD_VARIABLE( bool, m_true_motion_blur_vm, true );
 		ADD_VARIABLE( float, m_true_motion_blur_vm_trail, 8.f );
 		ADD_VARIABLE( float, m_true_motion_blur_vm_streak, 0.f );
+		ADD_VARIABLE( float, m_true_motion_blur_vm_amount, 1.f );
 
 
 		/* visuals - viewmodel. offset + roll go in override_view, which runs after CalcViewModelView. fov must not:
@@ -1010,6 +1010,7 @@ namespace n_variables
 		ADD_VARIABLE( key_bind_t, m_mv_crouch_bug_key, key_bind_t( 0, 1 ) );
 		ADD_VARIABLE( bool, m_mv_crouch_bug_standing, true );
 		ADD_VARIABLE( bool, m_mv_crouch_bug_crouching, true );
+		ADD_VARIABLE( bool, m_mv_crouch_bug_fall_damage, false );
 		ADD_VARIABLE( bool, m_mv_delay_hop, false );
 		ADD_VARIABLE( key_bind_t, m_mv_delay_hop_key, key_bind_t( 0, 1 ) );
 		ADD_VARIABLE( int, m_mv_delay_hop_ticks, 2 );

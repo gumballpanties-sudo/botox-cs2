@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "../core/features/screen/motion_blur_math.h"
 #include "../core/features/screen/reflections_math.h"
+#include "../core/features/screen/ambient_occlusion_math.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -62,7 +63,7 @@ struct gpu_t {
 		ComPtr< ID3D11PixelShader > ps;
 		dev->CreatePixelShader( code->GetBufferPointer( ), code->GetBufferSize( ), nullptr, &ps );
 
-		float block[ 32 ][ 4 ]{ };
+		float block[ 96 ][ 4 ]{ };
 		if ( rows )
 			std::memcpy( block, rows, sizeof( float ) * 4 * count );
 		D3D11_BUFFER_DESC bd{ sizeof( block ), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER };
@@ -158,25 +159,6 @@ int main( )
 {
 	gpu_t gpu;
 	const image vline = make( []( int x, int ) { return std::abs( x - W / 2 ) <= 1 ? 1.f : 0.f; } );
-	const image hline = make( []( int, int y ) { return std::abs( y - H / 2 ) <= 1 ? 1.f : 0.f; } );
-
-	const auto play = [ & ]( const image& in, float yaw_speed, float fps, const float start_yaw = 10.f ) {
-		classic_t c{ };
-		float v[ 4 ]{ };
-		camera_t cam{ };
-		for ( int i = 0; i < 60; ++i ) {
-			cam.m_angles[ 1 ] = normalize_angle( start_yaw + yaw_speed * i / fps );
-			c.update( cam, { }, 100.0 + i / double( fps ), v );
-		}
-		float b[ k_classic_rows ][ 4 ];
-		classic_constants( v, b );
-		return gpu.run( k_classic_shader, in, b[ 0 ], k_classic_rows );
-	};
-
-	check( diff( play( vline, 0, 200 ), vline ) < 1e-5f, "classic: camera still = picture untouched" );
-	check( smear( play( vline, 300, 200 ), true ) > 8, "classic: yaw smears" );
-	check( smear( play( vline, 300, 200, 179.9f - 300.f * 59 / 200 ), true ) > 8, "classic: +-180 yaw wrap" );
-	check( play( vline, 300, 200 )[ 1000 ].a == 0.25f, "classic: alpha kept" );
 
 	/* frame blend: blend pass -> float history, resolve pass -> screen */
 	const auto frame = [ & ]( const image& now, const image& history, float weight, float gamma, image& next ) {
@@ -238,6 +220,167 @@ int main( )
 		check( hist.pick( now, 0.0 ) == -1, "vp history: clear" );
 	}
 
+	/* ---- viewmodel bone tracker ---- */
+	{
+		{
+			const float yaw90[ 4 ] = { 0.f, 0.f, 0.70710678f, 0.70710678f }, junk[ 4 ]{ };
+			float axis[ 3 ][ 3 ];
+			check( quat_axes( yaw90, axis ) && std::fabs( axis[ 0 ][ 1 ] - 1.f ) < 1e-6f && std::fabs( axis[ 1 ][ 0 ] + 1.f ) < 1e-6f && std::fabs( axis[ 2 ][ 2 ] - 1.f ) < 1e-6f &&
+			           !quat_axes( junk, axis ),
+			       "vm bones: quat yaw 90 = x axis to +y, y to -x; zero quat refused" );
+		}
+
+		float tan_x = 0.f, tan_y = 0.f;
+		fov_tangents( 68.f, 16.f / 9.f, tan_x, tan_y );
+		/* root local ( forward, left, up ): wpn + both hands, rest not ready */
+		const float local[ 3 ][ 3 ] = { { 20.f, -5.f, -5.f }, { 22.f, 3.f, 2.f }, { 18.f, 0.f, -8.f } };
+		static gun_tracker_t tracker{ };
+		gun_sample_t s{ };
+		s.m_model = &s;
+		float bob = 0.f;       /* walk bob: the hook places the arms this far off the camera, other amount every frame */
+		float post_hook = 0.f; /* game lowers the arms this much ( up axis ) after the hook, ironsight style */
+		float spin = 0.f;      /* wpn bone yaw per frame, deg */
+		float pose[ 6 ]{ }, last_pose[ 6 ]{ };
+		/* frame f: camera turns 2 deg + walks 1 u, arms ride it, bones still sit on last frame's pose. slide = bones' own move right per frame */
+		const auto step = [ & ]( const int f, const float slide, const float jump, gun_out_t& out ) {
+			std::memcpy( last_pose, pose, sizeof( pose ) );
+			const float now_pose[ 6 ] = { static_cast< float >( f ), 3.f, 64.f, 0.f, normalize_angle( f * 2.f ), 0.f };
+			std::memcpy( pose, now_pose, sizeof( pose ) );
+			std::memcpy( s.m_camera_origin, pose, 12 );
+			std::memcpy( s.m_camera_angles, pose + 3, 12 );
+			pose[ 1 ] += bob * std::sin( f * 0.7f );
+			pose[ 2 ] += bob * std::cos( f * 0.5f );
+			std::memcpy( s.m_arms_origin, pose, 12 );
+			std::memcpy( s.m_arms_angles, pose + 3, 12 );
+			s.m_have_built = f > 0;
+			std::memcpy( s.m_built_origin, last_pose, 12 );
+			std::memcpy( s.m_built_angles, last_pose + 3, 12 );
+			std::memcpy( s.m_node_angles, f ? last_pose + 3 : pose + 3, 12 );
+			float basis[ 3 ][ 3 ];
+			view_basis( s.m_node_angles, basis );
+			for ( int c = 0; c < 3; ++c )
+				s.m_node_origin[ c ] = ( f ? last_pose[ c ] : pose[ c ] ) - post_hook * basis[ 1 ][ c ];
+			const auto yaw_quat = []( const float deg, float q[ 4 ] ) {
+				q[ 0 ] = q[ 1 ] = 0.f;
+				q[ 2 ] = std::sin( deg * k_pi / 360.f );
+				q[ 3 ] = std::cos( deg * k_pi / 360.f );
+			};
+			s.m_bones[ 0 ].m_ready = true;
+			std::memcpy( s.m_bones[ 0 ].m_pos, s.m_node_origin, 12 );
+			yaw_quat( s.m_node_angles[ 1 ], s.m_bones[ 0 ].m_quat );
+			for ( int b = 0; b < 3; ++b ) {
+				gun_bone_t& bone = s.m_bones[ b + 1 ];
+				bone.m_ready     = true;
+				for ( int c = 0; c < 3; ++c )
+					bone.m_pos[ c ] = s.m_node_origin[ c ] + local[ b ][ 0 ] * basis[ 2 ][ c ] + ( slide * f + jump - local[ b ][ 1 ] ) * basis[ 0 ][ c ] + local[ b ][ 2 ] * basis[ 1 ][ c ];
+				yaw_quat( s.m_node_angles[ 1 ] + ( b ? 0.f : spin * f ), bone.m_quat );
+			}
+			s.m_time = f * 0.0025;
+			return tracker.update( s, 0.01, tan_x, tan_y, out );
+		};
+		/* where proxy i's own centre + a point 10 u along x from it came from */
+		const auto back_of = []( const gun_out_t& out, const int i, const float at[ 3 ], float back[ 3 ] ) {
+			for ( int r = 0; r < 3; ++r )
+				back[ r ] = dot3( out.m_back[ i ][ r ], at ) + out.m_back[ i ][ r ][ 3 ];
+		};
+		const auto widest = [ & ]( const gun_out_t& out ) {
+			float m = 0.f;
+			for ( int i = 0; i < out.m_count; ++i )
+				for ( const float side : { 0.f, 10.f } ) {
+					const float at[ 3 ] = { out.m_center[ i ][ 0 ] + side, out.m_center[ i ][ 1 ], out.m_center[ i ][ 2 ] };
+					float back[ 3 ];
+					back_of( out, i, at, back );
+					m = std::max( m, std::sqrt( dist2( at, back ) ) );
+				}
+			return m;
+		};
+		gun_out_t out{ };
+		const int expected = 7; /* 5 spots on wpn + 2 hands */
+		check( step( 0, 0.f, 0.f, out ) && out.m_count == expected && widest( out ) < 1e-4f, "vm bones: first frame = proxies of the ready bones, no motion" );
+		for ( int f = 1; f < 40; ++f )
+			step( f, 0.f, 0.f, out );
+		std::printf( "     glued gun on a 800 deg/s turn: widest move %.6f u\n", widest( out ) );
+		check( out.m_count == expected && widest( out ) < 2e-3f, "vm bones: gun glued to a turning camera = no motion ( bones a frame late )" );
+
+		post_hook = 2.f;
+		tracker.reset( );
+		for ( int f = 0; f < 40; ++f )
+			step( f, 0.f, 0.f, out );
+		/* hand_L = proxy 5: camera space right, up, forward */
+		const float want[ 3 ] = { -local[ 1 ][ 1 ], local[ 1 ][ 2 ] - post_hook, local[ 1 ][ 0 ] };
+		check( dist2( out.m_center[ 5 ], want ) < 1e-5f && widest( out ) < 2e-3f, "vm bones: post-hook offset carried, gun on its drawn spot, still glued" );
+		post_hook = 0.f;
+
+		bob = 3.f;
+		tracker.reset( );
+		for ( int f = 0; f < 40; ++f )
+			step( f, 0.f, 0.f, out );
+		std::printf( "     walk bob 3 u: widest move %.6f u\n", widest( out ) );
+		check( widest( out ) < 2e-3f, "vm bones: walk bob never blurs the gun" );
+		for ( int f = 40; f < 80; ++f )
+			step( f, 0.2f, 0.f, out );
+		check( widest( out ) > 0.5f, "vm bones: gun anim still blurs while walking" );
+		bob = 0.f;
+
+		/* 10 ms shutter = 4 frames = 0.8 u to the right */
+		tracker.reset( );
+		for ( int f = 0; f < 40; ++f )
+			step( f, 0.2f, 0.f, out );
+		float worst = 0.f;
+		for ( int i = 0; i < out.m_count; ++i ) {
+			float back[ 3 ];
+			back_of( out, i, out.m_center[ i ], back );
+			const float right[ 3 ] = { out.m_center[ i ][ 0 ] - 0.8f, out.m_center[ i ][ 1 ], out.m_center[ i ][ 2 ] };
+			worst                  = std::max( worst, std::sqrt( dist2( back, right ) ) );
+		}
+		std::printf( "     bones slide right: worst error %.6f u\n", worst );
+		check( worst < 2e-3f, "vm bones: own motion over one shutter, right way" );
+		check( out.m_rect[ 0 ] < out.m_rect[ 2 ] && out.m_rect[ 1 ] < out.m_rect[ 3 ], "vm bones: rect spans the proxies" );
+
+		/* gun turns 1 deg left a frame: a point 20 u down the barrel was 4 deg to the right */
+		spin = 1.f;
+		tracker.reset( );
+		for ( int f = 0; f < 8; ++f )
+			step( f, 0.f, 0.f, out );
+		{
+			const float bone[ 3 ] = { 5.f, -5.f, 20.f }, a = 7.f * k_pi / 180.f, b = 3.f * k_pi / 180.f;
+			const float tip[ 3 ]  = { bone[ 0 ] - 20.f * std::sin( a ), bone[ 1 ], bone[ 2 ] + 20.f * std::cos( a ) }, was[ 3 ] = { bone[ 0 ] - 20.f * std::sin( b ), bone[ 1 ], bone[ 2 ] + 20.f * std::cos( b ) };
+			float back[ 3 ];
+			back_of( out, 0, tip, back );
+			std::printf( "     gun turns: barrel tip back at %.3f %.3f %.3f ( %.3f %.3f %.3f )\n", back[ 0 ], back[ 1 ], back[ 2 ], was[ 0 ], was[ 1 ], was[ 2 ] );
+			check( dist2( back, was ) < 1e-4f, "vm bones: rotation swings the barrel" );
+		}
+		spin = 0.f;
+
+		const int resets = tracker.m_resets;
+		step( 8, 0.f, 30.f, out );
+		check( tracker.m_resets == resets + 1 && widest( out ) < 1e-3f, "vm bones: 30 u pop = history dropped" );
+		s.m_model = &tracker;
+		step( 9, 0.f, 0.f, out );
+		check( out.m_count == expected && widest( out ) < 1e-3f, "vm bones: model swap = no motion across it" );
+		for ( int f = 10; f < 20; ++f )
+			step( f, 0.f, 0.f, out );
+		/* other gun in the hands, same arms: its pose ( 4 u off, under the pop limit ) comes with the next call */
+		s.m_gun = 7;
+		step( 20, 0.f, 0.f, out );
+		float swapped = widest( out );
+		for ( int f = 21; f < 30; ++f ) {
+			step( f, 0.f, 4.f, out );
+			swapped = std::max( swapped, widest( out ) );
+		}
+		std::printf( "     weapon swap: widest move %.6f u\n", swapped );
+		check( swapped < 2e-3f, "vm bones: weapon swap = no streak between two guns" );
+		/* one bone not ready for a frame: the rest keeps blurring */
+		for ( int f = 30; f < 40; ++f )
+			step( f, 0.2f, 0.f, out );
+		s.m_bones[ 3 ].m_ready = false;
+		s.m_time += 0.0025;
+		tracker.update( s, 0.01, tan_x, tan_y, out );
+		check( out.m_count == expected - 1 && widest( out ) > 0.3f, "vm bones: one bone dropping out does not stop the blur" );
+		s.m_bones[ 0 ].m_ready = false;
+		check( !tracker.update( s, 0.01, tan_x, tan_y, out ) && out.m_count == 0, "vm bones: no root = nothing" );
+	}
+
 	/* ---- depth streak: camera at origin looking +x. wall at x = 500 below ndc y 0.3, sky above, gun patch at 20 units ---- */
 	{
 		float probe[ 4 ][ 4 ] = { { 2, 0, 0, 1 }, { 0, 3, 1, 0 }, { 0, 0, 1, 4 }, { 1, 0, 0, 1 } }, inv[ 4 ][ 4 ];
@@ -296,7 +439,7 @@ int main( )
 			set.m_scale  = 4.f;
 			set.m_max_px = 60.f;
 			set.m_debug  = debug;
-			check( depth_constants( now, last, zero, W, H, W, H, set, b ), "depth constants" );
+			check( depth_constants( now, last, W, H, W, H, set, b ), "depth constants" );
 			const std::vector< float > d = scene_depth( z );
 			return gpu.run( k_depth_shader, stripes, b[ 0 ], k_depth_rows, nullptr, &d );
 		};
@@ -348,7 +491,7 @@ int main( )
 				set.m_max_px     = 60.f;
 				set.m_debug      = 2;
 				set.m_gun_streak = gun_streak;
-				depth_constants( now, last, zero, W, H, W, H, set, b );
+				depth_constants( now, last, W, H, W, H, set, b );
 				const std::vector< float > d = scene_depth( *z );
 				return at( gpu.run( k_depth_shader, stripes, b[ 0 ], k_depth_rows, nullptr, &d ), gun_u, gun_v ).r * 60.f;
 			};
@@ -367,7 +510,7 @@ int main( )
 				float now[ 4 ][ 4 ], b[ k_blend_rows ][ 4 ]{ };
 				view_proj( zero, zero, *z, now );
 				depth_settings_t set{ };
-				depth_constants( now, now, zero, W, H, W, H, set, b );
+				depth_constants( now, now, W, H, W, H, set, b );
 				blend_constants( world_w, gun_w, 1.f, true, b );
 				const std::vector< float > d = scene_depth( *z );
 				return gpu.run( gun_blend.c_str( ), black, b[ 0 ], k_blend_rows, &history_in, &d );
@@ -382,12 +525,118 @@ int main( )
 			check( std::fabs( at( vm_sharp, 0.3f, 0.8f ).r - 0.5f ) < 1e-4f, "gun blend: world takes world weight" );
 			check( at( vm_sharp, gun_u, gun_v ).r == 0.f && at( vm_sharp, gun_u, gun_v ).a == 1.f, "gun blend: gun 0 = sharp, flagged in history" );
 			check( at( vm_sharp, 0.05f, 0.8f ).r == 0.f && at( vm_sharp, 0.05f, 0.8f ).a == 0.f, "gun blend: no gun ghost left where it was" );
+			{
+				int x = W * 3 / 4;
+				while ( is_gun( x, H * 8 / 10 ) )
+					--x; /* first world pixel left of the gun */
+				const int row = H * 8 / 10 * W;
+				check( vm_sharp[ row + x ].r == 0.f && std::fabs( vm_sharp[ row + x - 1 ].r - 0.5f ) < 1e-4f, "gun blend: 1 px rim beside the gun = gun, next one = world" );
+			}
 			const image vm_trail = blend_gun( 0.f, 0.5f, hist );
 			check( at( vm_trail, 0.3f, 0.8f ).r == 0.f, "gun blend: world 0 = world sharp" );
 			check( std::fabs( at( vm_trail, gun_u, gun_v ).r - 0.5f ) < 1e-4f && std::fabs( at( vm_trail, 0.05f, 0.8f ).r - 0.5f ) < 1e-4f,
 			       "gun blend: gun trail on gun + its old spot" );
 			gpu.compile( std::string( k_prelude ) + "#define GUN 1\n#define MS 1\n" + k_blend_shader, "ps_5_0" );
 			gpu.compile( std::string( k_prelude ) + k_blend_shader, "ps_5_0" );
+
+			/* viewmodel bones, camera still: gun = thin stripes ( 0.1 / 0.9 ), world white. gun sits at 20 in its own depth slice, a wall at 25 hugs it */
+			if ( z->sky == 1.f ) {
+				const image gun_lines = make( [ & ]( int x, int y ) { return is_gun( x, y ) ? ( ( x / 2 ) % 2 ? 0.9f : 0.1f ) : 1.f; } );
+				const float slice = 0.1f, near_z = 1.f, far_z = 100.f;
+				std::vector< float > d( W * H );
+				for ( int y = 0; y < H; ++y )
+					for ( int x = 0; x < W; ++x )
+						d[ y * W + x ] = is_gun( x, y ) ? slice * far_z / ( far_z - near_z ) * ( 1.f - near_z / 20.f ) : 0.95f * ( z->a + z->b / 25.f );
+				const auto bones_run = [ & ]( const gun_out_t* gun, const float amount, const int debug, const float slice_in ) {
+					float now[ 4 ][ 4 ], b[ k_streak_rows ][ 4 ];
+					view_proj( zero, zero, *z, now );
+					fold_depth_range( now, 0.f, 0.95f );
+					depth_settings_t set{ };
+					set.m_scale     = 4.f;
+					set.m_max_px    = 60.f;
+					set.m_debug     = debug;
+					set.m_gun_slice = slice_in;
+					depth_constants( now, now, W, H, W, H, set, b );
+					gun_constants( gun, amount, near_z, far_z, W, H, set.m_max_px, b );
+					return gpu.run( k_depth_shader, gun_lines, b[ 0 ], k_streak_rows, nullptr, &d );
+				};
+				/* one proxy on the gun at 20 units, moved 12 px right over the shutter */
+				const float pu = 0.75f, pv = 0.825f;
+				const auto still = [ & ]( const float u, const float v, const float px_x, const float px_y, gun_out_t& gun ) {
+					const int i        = gun.m_count++;
+					gun.m_tan[ 0 ]     = tan_x;
+					gun.m_tan[ 1 ]     = tan_y;
+					const float at[ 3 ] = { ( u * 2.f - 1.f ) * tan_x * 20.f, ( 1.f - v * 2.f ) * tan_y * 20.f, 20.f };
+					std::memcpy( gun.m_center[ i ], at, sizeof( at ) );
+					for ( int r = 0; r < 3; ++r )
+						gun.m_back[ i ][ r ][ r ] = 1.f;
+					gun.m_back[ i ][ 0 ][ 3 ] = -px_x / W * 2.f * tan_x * 20.f;
+					gun.m_back[ i ][ 1 ][ 3 ] = px_y / H * 2.f * tan_y * 20.f;
+				};
+				gun_out_t one{ };
+				still( pu, pv, 12.f, 0.f, one );
+				const float rect[ 4 ] = { pu - 12.f / W, pv, pu, pv };
+				std::memcpy( one.m_rect, rect, sizeof( rect ) );
+				check( diff( bones_run( &one, 0.f, 0, slice ), gun_lines ) == 0.f && diff( bones_run( nullptr, 1.f, 0, slice ), gun_lines ) == 0.f,
+				       "vm bones: amount 0 / no proxies = picture untouched" );
+				check( at( bones_run( nullptr, 1.f, 2, slice ), 0.3f, 0.8f ).b == 0.f && at( bones_run( nullptr, 1.f, 2, 0.f ), 0.3f, 0.8f ).b == 1.f,
+				       "gun slice: wall 25 u away is world, by distance alone it counted as gun" );
+
+				for ( const float known : { slice, 0.f } ) {
+					const image dbg = bones_run( &one, 1.f, 2, known );
+					const float red = at( dbg, 0.7f, 0.8f ).r * 60.f, green = at( dbg, 0.7f, 0.8f ).g * 60.f;
+					std::printf( "     vm bones: gun motion %.2f %.2f px ( 12 0 ), slice %.1f\n", red, green, known );
+					/* no slice = distance guessed from the bones */
+					check( std::fabs( red - 12.f ) < ( known > 0.f ? 0.5f : 1.f ) && green < 0.1f, "vm bones: one proxy = its motion over the whole gun" );
+					const px dot_now = at( dbg, pu, pv ), dot_then = at( dbg, pu - 12.f / W, pv );
+					check( dot_now.r == 1.f && dot_now.b == 1.f && dot_then.r == 1.f && dot_then.g == 1.f && dot_then.b == 0.f, "vm bones: debug dots now white, back yellow" );
+				}
+				const image moved = bones_run( &one, 1.f, 0, slice );
+				const int edge    = W * 6 / 10 - 2; /* world, 3 px left of the gun */
+				const float cover = moved[ static_cast< int >( pv * H ) * W + edge ].r, far_world = at( moved, 0.3f, 0.8f ).r;
+				std::printf( "     vm bones: gun centre %.3f, world beside gun %.3f, far %.3f\n", at( moved, pu, pv ).r, cover, far_world );
+				check( std::fabs( at( moved, pu, pv ).r - 0.5f ) < 0.15f, "vm bones: gun streaks along its bones" );
+				check( cover < 0.95f && cover > 0.6f, "vm bones: gun smears out over the world beside it" );
+				check( far_world == 1.f, "vm bones: world away from the gun untouched" );
+
+				/* running forward far out on the map, gun smear on turns on: a glued gun must not streak */
+				{
+					const float eye_now[ 3 ] = { 2900.f, -2300.f, 164.f }, eye_last[ 3 ] = { 2897.8f, -2301.f, 164.f }, look[ 3 ] = { 4.f, 25.f, 0.f };
+					float now[ 4 ][ 4 ], last[ 4 ][ 4 ], b[ k_streak_rows ][ 4 ];
+					view_proj( eye_now, look, *z, now );
+					view_proj( eye_last, look, *z, last );
+					fold_depth_range( now, 0.f, 0.95f );
+					depth_settings_t set{ };
+					set.m_scale      = 1.f;
+					set.m_max_px     = 60.f;
+					set.m_debug      = 2;
+					set.m_gun_slice  = slice;
+					set.m_gun_streak = 1.f;
+					depth_constants( now, last, W, H, W, H, set, b );
+					gun_constants( nullptr, 1.f, near_z, far_z, W, H, set.m_max_px, b );
+					const image run = gpu.run( k_depth_shader, gun_lines, b[ 0 ], k_streak_rows, nullptr, &d );
+					float worst     = 0.f;
+					for ( const px& p : run )
+						if ( p.b == 1.f )
+							worst = std::max( { worst, p.r * 60.f, p.g * 60.f } );
+					std::printf( "     gun while running: widest streak %.3f px\n", worst );
+					check( worst < 0.3f, "vm streak: running forward never streaks the gun" );
+				}
+				/* idle drift, 0.8 px at 720p = still */
+				gun_out_t drift{ };
+				still( pu, pv, 0.4f, 0.f, drift );
+				std::memcpy( drift.m_rect, rect, sizeof( rect ) );
+				check( diff( bones_run( &drift, 8.f, 0, slice ), gun_lines ) == 0.f, "vm bones: idle drift never flickers the gun, at any amount" );
+
+				/* two proxies: left one moves down 10 px, right one right 10 px. each spot follows its own proxy */
+				gun_out_t two{ };
+				still( 0.65f, 0.8f, 0.f, 10.f, two );
+				still( 0.85f, 0.8f, 10.f, 0.f, two );
+				const image field = bones_run( &two, 1.f, 2, slice );
+				const px near_a = at( field, 0.66f, 0.83f ), near_c = at( field, 0.84f, 0.83f );
+				std::printf( "     vm bones field: near left %.2f %.2f px, near right %.2f %.2f px\n", near_a.r * 60.f, near_a.g * 60.f, near_c.r * 60.f, near_c.g * 60.f );
+				check( near_a.g * 60.f > 9.f && near_a.r * 60.f < 1.f && near_c.r * 60.f > 9.f && near_c.g * 60.f < 1.f, "vm bones: each spot follows its nearest proxy" );
+			}
 
 			/* ---- colored ao: floor z -64 meets wall x 300 ( up to z 150, sky above ), gun patch at 20 units ---- */
 			{
@@ -433,13 +682,30 @@ int main( )
 					v = 0.5f - c[ 1 ] / c[ 3 ] * 0.5f;
 				};
 				const image grey = make( []( int, int ) { return 0.5f; } );
+				namespace hbao = n_ambient_occlusion_math;
+				const auto ao_with = [ & ]( const hbao::settings_t& set, const hbao::scene_t& scene, const float m[ 4 ][ 4 ], const std::vector< float >& z_buffer ) {
+					float b[ hbao::k_rows ][ 4 ];
+					check( hbao::constants( m, W, H, W, H, W, H, set, scene, b ), "ao constants" );
+					const image normals = gpu.run( n_reflections_math::k_normals_shader, grey, b[ 0 ], hbao::k_rows, nullptr, &z_buffer );
+					/* targets here are all full size: every half texel comes out 2x2, pack them */
+					const image wide = gpu.run( hbao::k_half_shader, grey, b[ 0 ], hbao::k_rows, nullptr, &z_buffer );
+					image half       = wide;
+					for ( int y = 0; y < H / 2; ++y )
+						for ( int x = 0; x < W / 2; ++x )
+							half[ y * W + x ] = wide[ y * 2 * W + x * 2 ];
+					const image raw = gpu.run( hbao::k_occlusion_shader, normals, b[ 0 ], hbao::k_rows, &half, &z_buffer );
+					image out       = gpu.run( hbao::k_composite_shader, raw, b[ 0 ], hbao::k_rows, &normals, &z_buffer );
+					for ( int i = 0; i < W * H; ++i ) { /* e_blend::alpha */
+						const px s = out[ i ], g = grey[ i ];
+						out[ i ]   = { g.r + ( s.r - g.r ) * s.a, g.g + ( s.g - g.g ) * s.a, g.b + ( s.b - g.b ) * s.a, g.a };
+					}
+					return out;
+				};
 				const auto ao = [ & ]( bool debug, const float color[ 4 ] ) {
-					ao_settings_t set{ };
+					hbao::settings_t set{ };
 					set.m_debug = debug;
 					std::memcpy( set.m_color, color, sizeof( set.m_color ) );
-					float b[ k_ao_rows ][ 4 ];
-					check( ao_constants( vp, W, H, W, H, set, b ), "ao constants" );
-					return gpu.run( k_ao_shader, grey, b[ 0 ], k_ao_rows, nullptr, &d );
+					return ao_with( set, { }, vp, d );
 				};
 				const float black4[ 4 ] = { 0.f, 0.f, 0.f, 1.f }, red4[ 4 ] = { 1.f, 0.f, 0.f, 1.f };
 				const image occ = ao( true, black4 );
@@ -458,7 +724,7 @@ int main( )
 				const float o_base12 = 1.f - at( occ, u, v ).r;
 				std::printf( "     ao: wall 4 above floor %.3f, floor 4 before wall %.3f, 12 before %.3f, open floor %.3f, open wall %.3f\n", o_corner, o_base, o_base12, o_floor,
 				             o_wall );
-				check( o_base > 0.3f && o_corner > 0.1f && o_base > o_base12, "ao: floor / wall corner occluded, fades out from it" );
+				check( o_base > 0.2f && o_corner > 0.03f && o_base > o_base12, "ao: floor / wall corner occluded, fades out from it" );
 				check( o_floor < 0.05f && o_wall < 0.05f, "ao: open floor + wall clean" );
 
 				const image tinted = ao( false, red4 );
@@ -467,6 +733,58 @@ int main( )
 				uv_of( p_sky, u, v );
 				check( at( tinted, u, v ).r == 0.5f && at( tinted, u, v ).g == 0.5f, "ao: sky untouched" );
 				check( at( tinted, gun_u, gun_v ).r == 0.5f && at( tinted, gun_u, gun_v ).g == 0.5f, "ao: gun untouched" );
+
+				{
+					uv_of( p_base, u, v );
+					hbao::settings_t set{ };
+					set.m_debug         = true;
+					const auto corner   = [ & ]( const hbao::settings_t& s, const hbao::scene_t& scene ) { return 1.f - at( ao_with( s, scene, vp, d ), u, v ).r; };
+					hbao::settings_t off = set;
+					off.m_intensity     = 0.f;
+					check( corner( off, { } ) < 1e-4f, "ao: strength 0 = nothing" );
+					off = set, off.m_fade_start = 100.f, off.m_fade_end = 200.f;
+					check( corner( off, { } ) == 0.f, "ao: gone past fade to" );
+
+					/* corner at 296: fog half way in, full opacity */
+					hbao::scene_t fog{ };
+					fog.m_fog_start = 196.f, fog.m_fog_end = 396.f, fog.m_fog_opacity = 1.f;
+					const float fogged = corner( set, fog );
+					fog.m_fog_exponent = 2.f;
+					const float fogged2 = corner( set, fog );
+					std::printf( "     ao fog: clear %.3f, half fog %.3f, exponent 2 %.3f\n", o_base, fogged, fogged2 );
+					check( std::fabs( fogged - o_base * 0.5f ) < 0.02f && std::fabs( fogged2 - o_base * 0.75f ) < 0.02f, "ao: fades with the fog" );
+
+					hbao::scene_t smoke{ };
+					smoke.m_smoke_count = 1;
+					const auto place    = [ & ]( float x, float y, float z_at, float radius ) {
+						const float s[ 4 ] = { x, y, z_at, radius };
+						std::memcpy( smoke.m_smoke[ 0 ], s, sizeof( s ) );
+						return corner( set, smoke );
+					};
+					const float between = place( 160.f, 0.f, -34.f, 70.f ), beside = place( 160.f, 200.f, -34.f, 70.f ), behind = place( 500.f, 0.f, -110.f, 70.f ),
+					            back = place( -160.f, 0.f, 34.f, 70.f ), inside = place( 20.f, 0.f, 0.f, 70.f );
+					std::printf( "     ao smoke: between %.3f, beside %.3f, behind the wall %.3f, behind the eye %.3f, eye inside %.3f\n", between, beside, behind, back, inside );
+					check( between < 0.01f && inside == 0.f, "ao: gone under a smoke + inside one" );
+					check( std::fabs( beside - o_base ) < 1e-3f && std::fabs( behind - o_base ) < 1e-3f && std::fabs( back - o_base ) < 1e-3f, "ao: smoke elsewhere changes nothing" );
+
+					/* skip viewmodel off: the gun darkens the world around it ( radius has to reach from 20 to the floor ) */
+					off = set, off.m_radius = 300.f;
+					const image skipped = ao_with( off, { }, vp, d );
+					off.m_gun_range     = 0.f;
+					check( diff( ao_with( off, { }, vp, d ), skipped ) > 0.05f, "ao: skip viewmodel off = gun takes part" );
+
+					if ( z->sky == 1.f ) {
+						std::vector< float > slice = d;
+						for ( float& value : slice )
+							value = value == z->sky ? 1.f : value * 0.95f;
+						float folded[ 4 ][ 4 ];
+						std::memcpy( folded, vp, sizeof( folded ) );
+						fold_depth_range( folded, 0.f, 0.95f );
+						const float got = 1.f - at( ao_with( set, { }, folded, slice ), u, v ).r;
+						std::printf( "     ao: depth slice 0.95 corner %.3f ( %.3f )\n", got, o_base );
+						check( std::fabs( got - o_base ) < 0.05f, "ao: depth slice undone" );
+					}
+				}
 
 				/* ---- reflections, same scene: wall carries its height in red + green 1, floor + gun dark, sky blue ---- */
 				{
@@ -579,7 +897,9 @@ int main( )
 			}
 		}
 	}
-	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + k_ao_shader, "ps_5_0" );
+	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + n_ambient_occlusion_math::k_half_shader, "ps_5_0" );
+	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + n_ambient_occlusion_math::k_occlusion_shader, "ps_5_0" );
+	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + n_ambient_occlusion_math::k_composite_shader, "ps_5_0" );
 	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + n_reflections_math::k_normals_shader, "ps_5_0" );
 	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + n_reflections_math::k_trace_shader, "ps_5_0" );
 	gpu.compile( std::string( k_prelude ) + "#define MS 1\n" + n_reflections_math::k_sky_shader, "ps_5_0" );
