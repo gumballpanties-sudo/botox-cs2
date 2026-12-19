@@ -252,8 +252,7 @@ namespace
 		g_world.m_frame = g_paint_frame;
 		if ( !EntitySystem::pEntitySystem )
 			return;
-		const int highest = std::min( EntitySystem::GetHighestEntityIndex( ), 8192 );
-		for ( int i = 65; i <= highest; ++i ) {
+		for ( int i = EntitySystem::NextEntityIndex( 64 ); i >= 0 && i <= 8192; i = EntitySystem::NextEntityIndex( i ) ) {
 			C_BaseEntity* const e = EntitySystem::GetEntityByIndex( i );
 			if ( !e )
 				continue;

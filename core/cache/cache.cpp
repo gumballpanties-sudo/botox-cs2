@@ -1,10 +1,10 @@
 #include "cache.h"
 
-void Cache::PushToCache(C_BaseEntity* pEntity, C_BaseHandle baseHandle, CCSPlayerController* pController, int entityIndex)
+void Cache::PushToCache(C_BaseEntity* pEntity, C_BaseHandle baseHandle, CCSPlayerController* pController, int entityIndex, const char* className)
 {
 	std::unique_lock lock(sharedMutex);
 
-	EntityMap[pEntity] = { pEntity,baseHandle,pController,entityIndex };
+	EntityMap[pEntity] = { pEntity,baseHandle,pController,entityIndex,className ? className : "" };
 	Dirty = true;
 }
 

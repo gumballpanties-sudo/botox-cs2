@@ -278,7 +278,7 @@ void run( const int kind, C_CSPlayerPawn* pawn )
 	}
 
 	/* mori: dead = effects stay where they are */
-	const Vector3D* view = Interfaces::pCSGOInput ? Interfaces::pCSGOInput->GetViewAngles( ) : nullptr;
+	const Vector3D* view = pawn->ViewAngles( );
 	if ( !pawn->IsEntityAlive( ) || !view )
 		return;
 	Vector3D forward{ }, right{ };

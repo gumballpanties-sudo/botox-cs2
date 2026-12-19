@@ -15,6 +15,13 @@ public:
 		static auto IsConnectedFn = (fnIsConnected)(Utils::Memory::SignatureScan("engine2.dll", "48 8B 05 ? ? ? ? 48 85 C0 74 ? 83 B8 ? ? ? ? ? 0F 9D C0"));
 		return IsConnectedFn(this);
 	}
+	// engine2 0x180074080 (vtable[42]): the demo player's "playing" byte, paused counts too
+	bool IsPlayingDemo()
+	{
+		typedef bool(__thiscall* fnIsPlayingDemo)(CEngineClient*);
+		static auto IsPlayingDemoFn = (fnIsPlayingDemo)(Utils::Memory::SignatureScan("engine2.dll", "48 83 3D ? ? ? ? 00 74 ? 48 8B 0D ? ? ? ? 48 8B 01 48 FF 60 58"));
+		return IsPlayingDemoFn && IsPlayingDemoFn(this);
+	}
 	// "de_nuke"; "" when no map (Mori IVEngineToClient::GetLevelNameShort, unique in engine2 12-14)
 	const char* GetLevelNameShort()
 	{

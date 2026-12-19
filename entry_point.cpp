@@ -44,5 +44,8 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
         if (HANDLE hThread = CreateThread(nullptr, 0, (LPTHREAD_START_ROUTINE)EntryPoint, hinstDLL, 0, nullptr))
             CloseHandle(hThread);
     }
+    // game exit without eject: Windows already killed our threads, the CRT would now destroy joinable std::threads = abort()
+    if (fdwReason == DLL_PROCESS_DETACH && lpvReserved)
+        TerminateProcess(GetCurrentProcess(), 0);
     return TRUE;
 }

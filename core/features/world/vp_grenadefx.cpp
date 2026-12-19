@@ -766,8 +766,7 @@ namespace
 		const float brightness  = std::isfinite( raw ) ? std::clamp( raw, 0.2f, 4.f ) : 1.6f;
 		const Vector3D tint( c[ 0 ] / 255.f * brightness, c[ 1 ] / 255.f * brightness, c[ 2 ] / 255.f * brightness );
 
-		const int highest = EntitySystem::GetHighestEntityIndex( );
-		for ( int index = 65; index <= highest; ++index ) {
+		for ( int index = EntitySystem::NextEntityIndex( 64 ); index >= 0; index = EntitySystem::NextEntityIndex( index ) ) {
 			C_BaseEntity* const entity = EntitySystem::GetEntityByIndex( index );
 			const char* const name     = entity ? n_materials::class_name( entity ) : nullptr;
 			if ( !name || std::strcmp( name, "C_Inferno" ) != 0 )

@@ -12,7 +12,9 @@ void AddEntity::hkAddEntity(EntitySystem* entitySystem, C_BaseEntity* baseEntity
 		pController = (CCSPlayerController*)baseEntity;
 	}
 
-	MESSAGE_INFO("added entity %s with index %d", baseEntity->GetSchemaClassBinding()->szName, entitySystem->GetEntityIndex(baseEntity));
+	const char* const className = baseEntity->GetSchemaClassBinding()->szName;
+	const int index = entitySystem->GetEntityIndex(baseEntity);
+	MESSAGE_INFO("added entity %s with index %d", className, index);
 
-	Cache::PushToCache(baseEntity, handle, pController, entitySystem->GetEntityIndex(baseEntity));
+	Cache::PushToCache(baseEntity, handle, pController, index, className);
 }

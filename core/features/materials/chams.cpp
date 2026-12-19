@@ -1438,8 +1438,7 @@ namespace
 		static const std::uint32_t owner_offset = SchemaManager::GetOffset( "C_BaseEntity", "m_hOwnerEntity" );
 		std::uint32_t bits[ 1024 ]{ };
 		if ( owner_offset && EntitySystem::pEntitySystem && g_chams.m_has_xqz.load( std::memory_order_relaxed ) ) {
-			const int highest = ( std::min )( EntitySystem::GetHighestEntityIndex( ), 0x7fff );
-			for ( int index = 65; index <= highest; index++ ) {
+			for ( int index = EntitySystem::NextEntityIndex( 64 ); index >= 0; index = EntitySystem::NextEntityIndex( index ) ) {
 				const auto* const entity = reinterpret_cast< const std::uint8_t* >( EntitySystem::GetEntityByIndex( index ) );
 				if ( !entity )
 					continue;
@@ -1492,8 +1491,7 @@ namespace
 	{
 		arms = weapons = 0;
 		if ( EntitySystem::pEntitySystem && g_chams.m_local_enable.load( std::memory_order_relaxed ) ) {
-			const int highest = EntitySystem::GetHighestEntityIndex( );
-			for ( int index = 65; index <= highest; index++ ) {
+			for ( int index = EntitySystem::NextEntityIndex( 64 ); index >= 0; index = EntitySystem::NextEntityIndex( index ) ) {
 				C_BaseEntity* entity = EntitySystem::GetEntityByIndex( index );
 				const char* name     = entity ? n_materials::class_name( entity ) : nullptr;
 				if ( !name )

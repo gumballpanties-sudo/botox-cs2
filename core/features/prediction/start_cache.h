@@ -12,6 +12,13 @@ namespace start_cache
 		return high >= 0x10 && high <= 0x7fff;
 	}
 
+	// velocity / view offset tails ( from field + 0x28 ): field + 0x98 bits 3-4 = var is in the game's interpolation list, keep live.
+	// Put back clear = the pawn's destructor leaves its entry, purecall on the next map load ( 12-18 )
+	inline uint64_t LiveBits(size_t i, bool pointersOnly)
+	{
+		return pointersOnly && i == 0x70 / 8 ? 0x18 : 0;
+	}
+
 	// FUN_180789da0, the block restore: 8 bytes at a time, never a pointer (in data or in memory) and never the 3 values after
 	// one unless pointersOnly, never [skipFrom, skipTo). The services own vectors: a pointer written back is freed memory.
 	inline void Write(uint64_t* at, const uint64_t* data, size_t count, size_t skipFrom, size_t skipTo, bool pointersOnly)
@@ -31,8 +38,10 @@ namespace start_cache
 			}
 			if (i * 8 < skipTo && i * 8 + 8 > skipFrom)
 				continue;
-			if (at[i] != data[i])
-				at[i] = data[i];
+			const uint64_t live = LiveBits(i, pointersOnly);
+			const uint64_t value = (data[i] & ~live) | (at[i] & live);
+			if (at[i] != value)
+				at[i] = value;
 		}
 	}
 
@@ -54,7 +63,7 @@ namespace start_cache
 			}
 			if (i * 8 < skipTo && i * 8 + 8 > skipFrom)
 				continue;
-			if (a[i] != b[i])
+			if ((a[i] ^ b[i]) & ~LiveBits(i, pointersOnly))
 				return false;
 		}
 		return true;

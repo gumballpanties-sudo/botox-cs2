@@ -27,6 +27,9 @@ namespace n_fx
 		ID3D11Texture2D* m_back        = nullptr;
 		UINT m_width = 0, m_height = 0;
 		float m_delta = 0.f;
+		/* hud point with aa on: the game's x2 .. x8 target, m_rtv / m_back are our resolved 1x copy then. end_frame writes it back */
+		ID3D11RenderTargetView* m_msaa = nullptr;
+		UINT m_samples                 = 0;
 	};
 
 	struct target_t {
@@ -197,6 +200,12 @@ namespace n_scene_depth
 		ID3D11ShaderResourceView* m_srv = nullptr; /* caller releases */
 		UINT m_width = 0, m_height = 0, m_samples = 0;
 	};
+
+	/* which depth is the world: aa on = the msaa one ( panorama keeps a 1x depth and can out-draw the world ), then most draws */
+	constexpr bool prefer( const UINT samples, const int draws, const UINT best_samples, const int best_draws )
+	{
+		return ( samples > 1 ) != ( best_samples > 1 ) ? samples > 1 : draws > best_draws;
+	}
 
 	/* render thread, lock held. first call hooks */
 	bool install( );

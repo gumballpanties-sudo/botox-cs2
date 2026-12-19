@@ -2,9 +2,31 @@
 #include "perf.h"
 #include <share.h>
 #include <cstring>
+#include <atomic>
+#include <DbgHelp.h>
+#pragma comment( lib, "dbghelp.lib" )
 
 namespace
 {
+	LPTOP_LEVEL_EXCEPTION_FILTER g_prev_filter = nullptr;
+
+	/* crash nobody caught: stack dump next to the log, then whoever was there before ( WER ). no log mutex: the crashed thread may hold it */
+	LONG WINAPI write_crash_dump( EXCEPTION_POINTERS* info )
+	{
+		static std::atomic< bool > s_done{ false };
+		if ( !s_done.exchange( true ) ) {
+			const HANDLE out = CreateFileA( "C:\\botox-cs2\\botox_crash.dmp", GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr );
+			if ( out != INVALID_HANDLE_VALUE ) {
+				MINIDUMP_EXCEPTION_INFORMATION exception{ GetCurrentThreadId( ), info, FALSE };
+				MiniDumpWriteDump( GetCurrentProcess( ), GetCurrentProcessId( ), out,
+				                   static_cast< MINIDUMP_TYPE >( MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithUnloadedModules | MiniDumpWithThreadInfo ),
+				                   &exception, nullptr, nullptr );
+				CloseHandle( out );
+			}
+		}
+		return g_prev_filter ? g_prev_filter( info ) : EXCEPTION_CONTINUE_SEARCH;
+	}
+
 	/* tier0 ILoggingListener ( RE'd 12-06, tier0 dispatcher 0x180127ea0 ): vt[0] Log( ctx, msg ), vt[1] Flush, vt[4] channel flags
 	   changed, 2/3 unseen. called on any thread under tier0's log lock: only touch our file mutex here */
 	struct game_log_listener_t {
@@ -49,6 +71,7 @@ void Utils::Console::Attach()
     freopen_s(&file, "CONOUT$", "w", stdout);
     SetConsoleTitleA("command line");
 #endif
+	g_prev_filter = SetUnhandledExceptionFilter(write_crash_dump);
 	MESSAGE_SUCCESS("console attached");
 	/* game console lines from our panorama js ( $.Msg '[f_*]' ) -> this log */
 	if ( const listener_fn reg = tier0_fn( "LoggingSystem_RegisterLoggingListener" ) ) {
@@ -59,6 +82,7 @@ void Utils::Console::Attach()
 }
 void Utils::Console::Destroy()
 {
+	SetUnhandledExceptionFilter(g_prev_filter);
 	/* before our mutex: unregister waits on tier0's log lock, an in-flight log() under it waits on our mutex */
 	if ( g_game_log_on ) {
 		if ( const listener_fn unreg = tier0_fn( "LoggingSystem_UnregisterLoggingListener" ) )

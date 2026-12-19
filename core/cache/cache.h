@@ -19,9 +19,10 @@ public:
 		C_BaseHandle BaseHandle;
 		CCSPlayerController* pPlayerController;
 		int EntityIndex = 0;
+		const char* ClassName = ""; // schema binding's own string, never null
 	};
 
-	static void PushToCache(C_BaseEntity* pEntity, C_BaseHandle baseHandle, CCSPlayerController* pController, int entityIndex);
+	static void PushToCache(C_BaseEntity* pEntity, C_BaseHandle baseHandle, CCSPlayerController* pController, int entityIndex, const char* className);
 	static void RemoveFromCache(C_BaseEntity* pEntity);
 	static void Cleanup();
 

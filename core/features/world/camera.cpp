@@ -422,7 +422,7 @@ void n_world::camera_override_view( CViewSetup* setup )
 		return;
 
 	const bool wanted = GET_VARIABLE( g_variables.m_third_person, bool ) && bind_active( GET_VARIABLE( g_variables.m_third_person_key, key_bind_t ) ) &&
-	                    alive;
+	                    alive && !C_CSPlayerPawn::DemoWatchMode( );
 	if ( !wanted ) {
 		camera_restore( );
 		return;

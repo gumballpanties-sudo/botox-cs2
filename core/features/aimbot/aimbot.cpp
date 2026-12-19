@@ -694,10 +694,7 @@ static bool run_aim( CUserCmd* cmd, C_CSPlayerPawn* local_pawn, CCSPlayerControl
 
 	const auto entities = Cache::GetEntitiesFromCache( );
 	for ( const auto& entry : entities ) {
-		if ( !entry.pBaseEntity )
-			continue;
-		const CSchemaClassBinding* binding = entry.pBaseEntity->GetSchemaClassBinding( );
-		if ( !binding || !binding->szName || std::strcmp( binding->szName, "CCSPlayerController" ) != 0 )
+		if ( !entry.pBaseEntity || std::strcmp( entry.ClassName, "CCSPlayerController" ) != 0 )
 			continue;
 
 		auto* ctrl = reinterpret_cast< CCSPlayerController* >( entry.pBaseEntity );

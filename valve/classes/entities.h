@@ -21,6 +21,11 @@ public:
         return nIndex & 0x7FFF;
     }
 
+    uint32_t GetRaw() const
+    {
+        return nIndex;
+    }
+
 private:
     uint32_t nIndex;
 };

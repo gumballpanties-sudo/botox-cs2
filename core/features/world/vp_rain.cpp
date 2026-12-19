@@ -210,7 +210,7 @@ namespace
 		if ( g.m_bolt_event != strike.cycle && strike.age < .30 ) {
 			destroy( g.m_bolt );
 			g.m_bolt_event        = strike.cycle;
-			const Vector3D* view  = Interfaces::pCSGOInput ? Interfaces::pCSGOInput->GetViewAngles( ) : nullptr;
+			const Vector3D* view  = pawn->ViewAngles( );
 			const Vector3D camera = pawn->GetEyePosition( );
 			if ( !view || !finite( *view ) || !finite( camera ) )
 				return;

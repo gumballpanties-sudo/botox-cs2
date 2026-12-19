@@ -979,8 +979,7 @@ namespace
 		if ( !on )
 			return;
 
-		const int highest = EntitySystem::GetHighestEntityIndex( );
-		for ( int index = 65; index <= highest; index++ ) {
+		for ( int index = EntitySystem::NextEntityIndex( 64 ); index >= 0; index = EntitySystem::NextEntityIndex( index ) ) {
 			auto* entity     = reinterpret_cast< std::uint8_t* >( EntitySystem::GetEntityByIndex( index ) );
 			const char* name = entity ? name_of( entity ) : nullptr;
 			const bool hud   = is_hud( name );
@@ -1427,8 +1426,35 @@ namespace
 		g_agent = { };
 	}
 
+	/* demo: your own player in the match, by steam id, whoever is on screen */
+	std::uint8_t* own_demo_pawn( )
+	{
+		static const std::uint64_t own_id = [ ]( ) -> std::uint64_t {
+			const HMODULE steam = GetModuleHandleA( "steam_api64.dll" );
+			const auto user     = steam ? reinterpret_cast< void* ( * )( ) >( GetProcAddress( steam, "SteamAPI_SteamUser_v023" ) ) : nullptr;
+			const auto get_id   = steam ? reinterpret_cast< std::uint64_t ( * )( void* ) >( GetProcAddress( steam, "SteamAPI_ISteamUser_GetSteamID" ) ) : nullptr;
+			void* const self    = user && get_id ? user( ) : nullptr;
+			return self ? get_id( self ) : 0;
+		}( );
+		static const std::uint32_t pawn_offset = SchemaManager::FindOffsetIn( "CCSPlayerController", "m_hPlayerPawn" );
+		if ( !own_id || !pawn_offset || !EntitySystem::pEntitySystem )
+			return nullptr;
+		for ( int i = 1; i <= 64; i++ ) {
+			C_BaseEntity* const controller = EntitySystem::GetEntityByIndex( i );
+			if ( controller && controller->IsEntityPlayerController( ) && field< std::uint64_t >( controller, o.steam_id ) == own_id )
+				return by_handle( field< std::uint32_t >( controller, pawn_offset ) );
+		}
+		return nullptr;
+	}
+
 	std::uint8_t* local_pawn( )
 	{
+		if ( Interfaces::pEngineClient && Interfaces::pEngineClient->IsPlayingDemo( ) ) {
+			if ( auto* own = own_demo_pawn( ) )
+				return identity_of( own ) ? own : nullptr;
+			if ( C_CSPlayerPawn::DemoWatchMode( ) )
+				return nullptr;
+		}
 		auto* pawn = reinterpret_cast< std::uint8_t* >( C_CSPlayerPawn::GetLocalPlayer( ) );
 		return valid_ptr( pawn ) && identity_of( pawn ) ? pawn : nullptr;
 	}

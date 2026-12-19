@@ -125,9 +125,7 @@ namespace
 
 	void on_shot( C_CSPlayerPawn* pawn )
 	{
-		if ( !Interfaces::pCSGOInput )
-			return;
-		const Vector3D* view = Interfaces::pCSGOInput->GetViewAngles( );
+		const Vector3D* view = pawn->ViewAngles( );
 		if ( !view )
 			return;
 
@@ -262,6 +260,13 @@ void n_world::bullets_frame( )
 		g_last_shots  = -1;
 		g_trail_valid = false;
 		return;
+	}
+
+	/* demo: other player on screen now, his counter / place is no shot / step of the last one */
+	static C_CSPlayerPawn* s_last_pawn = nullptr;
+	if ( std::exchange( s_last_pawn, pawn ) != pawn ) {
+		g_last_shots  = -1;
+		g_trail_valid = false;
 	}
 
 	const int shots = pawn->GetShotsFired( );

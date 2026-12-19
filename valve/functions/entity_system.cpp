@@ -1,4 +1,5 @@
 #include "entity_system.h"
+#include "entity_slots.h"
 
 C_BaseEntity* EntitySystem::GetEntityByIndex(int index)
 {
@@ -29,7 +30,12 @@ C_BaseEntity* EntitySystem::GetEntityByHandle(C_BaseHandle handle)
 	if (!entity)
 		return nullptr;
 
-	return entity;
+	// CEntityIdentity +0x10 = the slot's whole handle: a reused slot has a new serial, an old handle must not get its new entity
+	static const uint32_t identityOffset = SchemaManager::FindOffsetIn("CEntityInstance", "m_pEntity");
+	if (!identityOffset)
+		return entity;
+	const uintptr_t identity = *reinterpret_cast<const uintptr_t*>(reinterpret_cast<uintptr_t>(entity) + identityOffset);
+	return identity && *reinterpret_cast<const uint32_t*>(identity + 0x10) == handle.GetRaw() ? entity : nullptr;
 }
 
 int EntitySystem::GetHighestEntityIndex()
@@ -53,6 +59,11 @@ int EntitySystem::GetHighestEntityIndex()
 	}
 
 	return highestIndex;
+}
+
+int EntitySystem::NextEntityIndex(int index)
+{
+	return EntitySystem::pEntitySystem ? EntitySlots::Next(reinterpret_cast<const uintptr_t*>((uintptr_t)EntitySystem::pEntitySystem + 0x10), index) : -1;
 }
 
 int EntitySystem::GetEntityIndex(C_BaseEntity* entity)

@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 
 namespace
 {
@@ -86,12 +87,6 @@ namespace
 		}
 	}
 
-	const char* class_name( C_BaseEntity* entity )
-	{
-		const CSchemaClassBinding* const binding = entity ? entity->GetSchemaClassBinding( ) : nullptr;
-		return binding ? binding->szName : nullptr;
-	}
-
 	/* velocity item.overlay / glow / chams get_item_group */
 	int group_of( const char* cls )
 	{
@@ -107,13 +102,14 @@ namespace
 			{ "C_HEGrenade", 5 }, { "C_Flashbang", 5 }, { "C_SmokeGrenade", 5 }, { "C_MolotovGrenade", 5 }, { "C_IncendiaryGrenade", 5 },
 			{ "C_DecoyGrenade", 5 }, { "C_C4", 5 }, { "C_WeaponTaser", 5 }, { "C_Item_Healthshot", 5 }, { "C_Knife", 5 },
 		};
-		if ( !cls )
-			return -1;
-		for ( const auto& e : k_table ) {
-			if ( std::strcmp( cls, e.cls ) == 0 )
-				return e.group;
-		}
-		return -1;
+		/* game thread. keyed by the class's own name string ( lives as long as client.dll ): 40 strcmp per entity per frame otherwise */
+		static std::unordered_map< const char*, int > known;
+		const auto [ it, fresh ] = known.try_emplace( cls, -1 );
+		if ( fresh )
+			for ( const auto& e : k_table )
+				if ( std::strcmp( cls, e.cls ) == 0 )
+					it->second = e.group;
+		return it->second;
 	}
 
 	/* mori CEntityCache GROUND_PICKUP + collect_item names */
@@ -595,8 +591,8 @@ void n_vp_items::collect( C_CSPlayerPawn* local, const std::vector< Cache::Entit
 
 	for ( const auto& entry : entities ) {
 		C_BaseEntity* const e = entry.pBaseEntity;
-		const char* const cls = class_name( e );
-		if ( !cls )
+		const char* const cls = entry.ClassName;
+		if ( !e )
 			continue;
 
 		if ( bomb && !std::strcmp( cls, "C_PlantedC4" ) ) {

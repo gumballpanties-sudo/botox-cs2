@@ -360,6 +360,44 @@ ID3D11DeviceContext* n_fx::context( )
 
 namespace
 {
+	n_fx::target_t g_resolved{ };
+	const std::string k_write_back = "float4 main(float2 uv:TEXCOORD0,float4 pos:SV_Position):COLOR0{return s0.Load(int3(pos.xy,0));}";
+
+	/* aa on: the game's target is msaa, no pass can read or copy it. resolve once, passes run on the 1x copy ( csgo frame_copy.h ).
+	   anything missing = m_rtv stays the msaa one and fill_frame turns the frame down */
+	void resolve_msaa( n_fx::frame_t& frame, ID3D11DeviceContext* context )
+	{
+		ID3D11Resource* resource = nullptr;
+		ID3D11Texture2D* texture = nullptr;
+		frame.m_rtv->GetResource( &resource );
+		if ( resource ) {
+			resource->QueryInterface( __uuidof( ID3D11Texture2D ), reinterpret_cast< void** >( &texture ) );
+			resource->Release( );
+		}
+		if ( !texture )
+			return;
+
+		D3D11_TEXTURE2D_DESC desc{ };
+		texture->GetDesc( &desc );
+		frame.m_samples = desc.SampleDesc.Count;
+
+		if ( desc.SampleDesc.Count > 1 && desc.ArraySize == 1 && n_fx::pixel_shader( k_write_back ) &&
+		     g_resolved.ensure( g_device, desc.Width, desc.Height, desc.Format ) ) {
+			/* raw view: bits go back as they came. made per frame, a kept one would pin the game's texture over a resize */
+			D3D11_RENDER_TARGET_VIEW_DESC view{ };
+			view.Format        = view_format( desc.Format );
+			view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS;
+			if ( SUCCEEDED( g_device->CreateRenderTargetView( texture, &view, &frame.m_msaa ) ) ) {
+				const bool typed = desc.Format != resource_format( desc.Format );
+				context->ResolveSubresource( g_resolved.m_texture, 0, texture, 0, typed ? desc.Format : view.Format );
+				frame.m_rtv->Release( );
+				frame.m_rtv = g_resolved.m_rtv;
+				frame.m_rtv->AddRef( );
+			}
+		}
+		texture->Release( );
+	}
+
 	/* frame.m_rtv holds a ref on entry */
 	bool fill_frame( n_fx::frame_t& frame, ID3D11DeviceContext* context )
 	{
@@ -378,7 +416,7 @@ namespace
 		D3D11_TEXTURE2D_DESC desc{ };
 		frame.m_back->GetDesc( &desc );
 
-		/* flip model swap chains are never msaa; anything else here is not the back buffer */
+		/* swap chains are never msaa ( flip model ), the hud point's msaa target came through resolve_msaa */
 		if ( desc.SampleDesc.Count != 1 ) {
 			n_fx::end_frame( frame );
 			return false;
@@ -418,11 +456,15 @@ bool n_fx::begin_frame( frame_t& frame )
 bool n_fx::begin_frame( frame_t& frame, ID3D11DeviceContext* context, ID3D11RenderTargetView* rtv )
 {
 	frame.m_rtv = rtv;
+	resolve_msaa( frame, context );
 	return fill_frame( frame, context );
 }
 
 void n_fx::end_frame( frame_t& frame )
 {
+	if ( frame.m_msaa && frame.m_width )
+		draw( pixel_shader( k_write_back ), frame.m_msaa, frame.m_width, frame.m_height, { g_resolved.m_srv }, nullptr, 0 );
+	safe_release( frame.m_msaa );
 	safe_release( frame.m_back );
 	safe_release( frame.m_rtv );
 	g_pass_context = nullptr;
@@ -727,6 +769,7 @@ void n_fx::release( )
 	}
 
 	g_copy.release( );
+	g_resolved.release( );
 	release_common( );
 	safe_release( g_context );
 	safe_release( g_device );

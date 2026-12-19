@@ -35,8 +35,7 @@ namespace
 
 	C_BaseEntity* find_light( int& index )
 	{
-		const int highest = EntitySystem::GetHighestEntityIndex( );
-		for ( int i = 1; i <= highest; i++ ) {
+		for ( int i = EntitySystem::NextEntityIndex( 0 ); i >= 0; i = EntitySystem::NextEntityIndex( i ) ) {
 			C_BaseEntity* entity = EntitySystem::GetEntityByIndex( i );
 			if ( !entity )
 				continue;

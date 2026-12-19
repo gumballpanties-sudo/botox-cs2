@@ -508,8 +508,7 @@ namespace
 		remaining = -1.f;
 		defused   = false;
 		CGlobalVars* const globals = Interfaces::GlobalVars( );
-		const int highest          = EntitySystem::GetHighestEntityIndex( );
-		for ( int i = 65; globals && i <= highest; ++i ) {
+		for ( int i = EntitySystem::NextEntityIndex( 64 ); globals && i >= 0; i = EntitySystem::NextEntityIndex( i ) ) {
 			C_BaseEntity* const entity = EntitySystem::GetEntityByIndex( i );
 			if ( !entity )
 				continue;

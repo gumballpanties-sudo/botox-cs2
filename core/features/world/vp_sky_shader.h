@@ -29,10 +29,19 @@ namespace n_vp_sky_shader
 #define live_fx_col c23
 #ifdef MS
 Texture2DMS<float> sky_depth:register(t8);
-float sky_depth_at(float2 uv){return sky_depth.Load(int2(min(uv*c6.xy,c6.xy-1.0)),0);}
+/* share of the pixel that is sky: aa edges stay smooth */
+float sky_cover(float2 uv)
+{
+    uint w, h, n;
+    sky_depth.GetDimensions(w, h, n);
+    int2 p = int2(min(uv * c6.xy, c6.xy - 1.0));
+    float sum = 0.0;
+    for (uint i = 0; i < n; ++i) sum += (sky_depth.Load(p, i) - c6.z) * c6.w < 0.0 ? 0.0 : 1.0;
+    return sum / n;
+}
 #else
 Texture2D<float> sky_depth:register(t8);
-float sky_depth_at(float2 uv){return sky_depth.Load(int3(min(uv*c6.xy,c6.xy-1.0),0));}
+float sky_cover(float2 uv){return (sky_depth.Load(int3(min(uv*c6.xy,c6.xy-1.0),0))-c6.z)*c6.w<0.0?0.0:1.0;}
 #endif
 
 float Hash3(float3 p)
@@ -518,9 +527,10 @@ float4 main(float2 uv:TEXCOORD0, float4 pos:SV_Position):SV_Target
     float4 src = s0.Load(int3(pos.xy, 0));
     float3 d = amphs_view_dir(pos.xy);
     float px = clamp(max(length(ddx(d)), length(ddy(d))), 1e-4, 0.02);
-    if ((sky_depth_at(uv) - c6.z) * c6.w < 0.0) return src;
+    float cover = sky_cover(uv);
+    if (cover <= 0.0) return src;
     float3 hdr = amphs_sanitize(amphs_live_apply(0.0, d, px)) * c7.x;
-    return float4(linear_to_srgb(aces_fitted(hdr)), src.a);
+    return float4(lerp(src.rgb, linear_to_srgb(aces_fitted(hdr)), cover), src.a);
 }
 )";
 }

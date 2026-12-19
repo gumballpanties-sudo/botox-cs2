@@ -459,7 +459,7 @@ namespace
 		int best = -1;
 		for ( const auto& entry : Cache::GetEntitiesFromCache( ) ) {
 			C_BaseEntity* const e = entry.pBaseEntity;
-			if ( !e || e == local || !is_player_pawn( e ) || e->GetHealth( ) <= 0 || !e->GetSceneNode( ) || !is_enemy( e, local ) ||
+			if ( !e || e == local || std::strcmp( entry.ClassName, "C_CSPlayerPawn" ) != 0 || e->GetHealth( ) <= 0 || !e->GetSceneNode( ) || !is_enemy( e, local ) ||
 			     read_field< bool >( e->GetSceneNode( ), "CGameSceneNode", "m_bDormant" ) )
 				continue;
 			const int dmg = mori_he_damage( end, reinterpret_cast< C_CSPlayerPawn* >( e ) );
@@ -541,7 +541,7 @@ namespace
 		               ( g_last_throw >= 0.f && GlobalVars::CurTime( ) - g_last_throw >= 0.f && GlobalVars::CurTime( ) - g_last_throw < 0.75f ) ) )
 			return;
 
-		const Vector3D* const view = Interfaces::pCSGOInput->GetViewAngles( );
+		const Vector3D* const view = local->ViewAngles( );
 		if ( !view )
 			return;
 
@@ -665,8 +665,7 @@ namespace
 	bool in_smoke( const Vector3D& fire, const std::vector< Cache::Entities >& entities )
 	{
 		for ( const auto& entry : entities ) {
-			const char* const cls = class_name( entry.pBaseEntity );
-			if ( !cls || std::strcmp( cls, "C_SmokeGrenadeProjectile" ) != 0 || !entry.pBaseEntity->GetSceneNode( ) ||
+			if ( !entry.pBaseEntity || std::strcmp( entry.ClassName, "C_SmokeGrenadeProjectile" ) != 0 || !entry.pBaseEntity->GetSceneNode( ) ||
 			     !read_field< bool >( entry.pBaseEntity, "C_SmokeGrenadeProjectile", "m_bDidSmokeEffect" ) )
 				continue;
 			const Vector3D smoke = entry.pBaseEntity->GetSceneNode( )->GetAbsOrigin( );
@@ -792,12 +791,13 @@ namespace
 
 		for ( const auto& entry : entities ) {
 			C_BaseEntity* const entity = entry.pBaseEntity;
-			const char* const cls      = class_name( entity );
-			if ( !cls || !entity->GetSceneNode( ) )
+			const char* const cls      = entry.ClassName;
+			const bool inferno         = warning && !std::strcmp( cls, "C_Inferno" );
+			if ( !entity || ( !inferno && kind_of_projectile( cls ) == kind_none ) || !entity->GetSceneNode( ) )
 				continue;
 
 			/* burning molotov: warn by the nearest burning cell */
-			if ( warning && !std::strcmp( cls, "C_Inferno" ) ) {
+			if ( inferno ) {
 				const C_BaseHandle owner_handle = read_field< C_BaseHandle >( entity, "C_BaseEntity", "m_hOwnerEntity" );
 				C_BaseEntity* const owner       = owner_handle.IsValid( ) ? EntitySystem::GetEntityByHandle( owner_handle ) : nullptr;
 				if ( team_scale( owner, local, true ) == 0.f )

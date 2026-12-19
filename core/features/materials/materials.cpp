@@ -297,8 +297,7 @@ namespace
 		}
 
 		const c_color color = GET_VARIABLE( g_variables.m_custom_smoke_color, c_color );
-		const int highest   = EntitySystem::GetHighestEntityIndex( );
-		for ( int index = 65; index <= highest; index++ ) {
+		for ( int index = EntitySystem::NextEntityIndex( 64 ); index >= 0; index = EntitySystem::NextEntityIndex( index ) ) {
 			C_BaseEntity* entity = EntitySystem::GetEntityByIndex( index );
 			if ( !entity )
 				continue;

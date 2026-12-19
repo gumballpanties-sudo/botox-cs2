@@ -13,6 +13,7 @@
 #include "../../menu/menu.h"
 #include "../../menu/menu_deps.h"
 #include "../../utils/utils.h"
+#include "../../utils/perf.h"
 #include "../../../valve/classes/classes.h"
 #include "../../../valve/functions/bone_system.h"
 #include "../../../valve/functions/entity_system.h"
@@ -706,11 +707,7 @@ namespace
 		                         GET_VARIABLE( g_variables.m_inner_glow_bones, bool );
 
 		for ( const auto& entry : entities ) {
-			if ( !entry.pBaseEntity )
-				continue;
-
-			const CSchemaClassBinding* binding = entry.pBaseEntity->GetSchemaClassBinding( );
-			if ( !binding || !binding->szName || std::strcmp( binding->szName, "CCSPlayerController" ) != 0 )
+			if ( !entry.pBaseEntity || std::strcmp( entry.ClassName, "CCSPlayerController" ) != 0 )
 				continue;
 
 			auto* ctrl = reinterpret_cast< CCSPlayerController* >( entry.pBaseEntity );
@@ -893,11 +890,7 @@ namespace
 			if ( !entry.pBaseEntity )
 				continue;
 
-			const CSchemaClassBinding* binding = entry.pBaseEntity->GetSchemaClassBinding( );
-			if ( !binding || !binding->szName )
-				continue;
-
-			const char* cls = binding->szName;
+			const char* cls = entry.ClassName;
 
 			// 1. Planted C4
 			if ( want_bomb && std::strcmp( cls, "C_PlantedC4" ) == 0 ) {
@@ -1391,13 +1384,25 @@ void f_esp::on_paint( )
 
 	std::vector< n_materials::inner_glow_target_t > inner;
 	std::vector< n_inner_glow::capsule_t > inner_capsules;
-	collect_players( local_pawn, local_ctrl, entities, cmds, inner, inner_capsules );
+	{
+		PERF_SCOPE( "  esp players" );
+		collect_players( local_pawn, local_ctrl, entities, cmds, inner, inner_capsules );
+	}
 	n_materials::chams_inner_glow( inner.data( ), static_cast< int >( inner.size( ) ) );
 	const int inner_visible = static_cast< int >( std::count_if( inner.begin( ), inner.end( ), [ ]( const auto& t ) { return t.visible; } ) );
 	n_inner_glow::publish( inner_capsules, inner_visible, static_cast< int >( inner.size( ) ) - inner_visible );
-	collect_edicts( local_pawn, entities, cmds );
-	n_vp_items::collect( local_pawn, entities, cmds );
-	n_esp::collect_grenades( cmds );
+	{
+		PERF_SCOPE( "  esp edicts" );
+		collect_edicts( local_pawn, entities, cmds );
+	}
+	{
+		PERF_SCOPE( "  esp items" );
+		n_vp_items::collect( local_pawn, entities, cmds );
+	}
+	{
+		PERF_SCOPE( "  esp grenades" );
+		n_esp::collect_grenades( cmds );
+	}
 	publish_glow( );
 
 	std::lock_guard lock( g_esp_mutex );

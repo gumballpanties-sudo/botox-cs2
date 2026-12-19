@@ -192,7 +192,7 @@ void n_vp_rain::droplets_react( )
 	if ( !droplets_wanted( ) )
 		g_restart = true;
 	C_CSPlayerPawn* const pawn = n_world::local_pawn( );
-	const Vector3D* view       = Interfaces::pCSGOInput ? Interfaces::pCSGOInput->GetViewAngles( ) : nullptr;
+	const Vector3D* view       = pawn ? pawn->ViewAngles( ) : nullptr;
 	if ( !GET_VARIABLE( g_variables.m_vp_rain_droplets, bool ) || !( GET_VARIABLE( g_variables.m_vp_rain_droplets_react, float ) > 0.f ) || !pawn || !view ) {
 		idle( );
 		return;

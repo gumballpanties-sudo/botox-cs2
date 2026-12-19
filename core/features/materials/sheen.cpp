@@ -311,8 +311,7 @@ namespace
 	{
 		int found = 0;
 		if ( EntitySystem::pEntitySystem ) {
-			const int highest = EntitySystem::GetHighestEntityIndex( );
-			for ( int index = 65; index <= highest && found < k_weapons; index++ ) {
+			for ( int index = EntitySystem::NextEntityIndex( 64 ); index >= 0 && found < k_weapons; index = EntitySystem::NextEntityIndex( index ) ) {
 				C_BaseEntity* entity = EntitySystem::GetEntityByIndex( index );
 				const char* name     = entity ? n_materials::class_name( entity ) : nullptr;
 				if ( name && std::strcmp( name, "C_CS2HudModelWeapon" ) == 0 )
@@ -373,7 +372,7 @@ void n_materials::sheen_frame( const bool restore )
 
 	int hidden = -1;
 	if ( pawn && pawn->IsEntityAlive( ) && GET_VARIABLE( g_variables.m_remove_first_person_legs, bool ) && Interfaces::pCSGOInput &&
-	     !Interfaces::pCSGOInput->IsInThirdPerson( ) )
+	     !Interfaces::pCSGOInput->IsInThirdPerson( ) && C_CSPlayerPawn::DemoWatchMode( ) != 3 )
 		if ( CCSPlayerController* controller = CCSPlayerController::GetLocalPlayer( ) )
 			hidden = controller->GetPawnHandle( ).GetEntryIndex( );
 	seh_hidden_weapons( pawn, hidden >= 0 );

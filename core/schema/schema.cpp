@@ -62,12 +62,12 @@ bool SchemaManager::Setup()
     return true;
 }
 
-uint32_t SchemaManager::GetOffset(const std::string& className, const std::string& fieldName)
+uint32_t SchemaManager::GetOffset(std::string_view className, std::string_view fieldName)
 {
-	return schemaData[className][fieldName];
+	return FindOffsetIn(className, fieldName);
 }
 
-uint32_t SchemaManager::FindOffsetIn(const std::string& className, const std::string& fieldName)
+uint32_t SchemaManager::FindOffsetIn(std::string_view className, std::string_view fieldName)
 {
 	auto classIt = schemaData.find(className);
 	if (classIt == schemaData.end())

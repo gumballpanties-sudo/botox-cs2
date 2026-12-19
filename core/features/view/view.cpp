@@ -457,7 +457,7 @@ void f_view::on_override_view( CViewSetup* setup )
 	}
 
 	/* camera at the input angles = no aim punch / view punch on screen ( csgo removed view punch + punch * scale ) */
-	if ( GET_VARIABLE( g_variables.m_remove_visual_recoil, bool ) && Interfaces::pCSGOInput && local_alive( ) &&
+	if ( GET_VARIABLE( g_variables.m_remove_visual_recoil, bool ) && Interfaces::pCSGOInput && local_alive( ) && !Interfaces::pEngineClient->IsPlayingDemo( ) &&
 	     !Interfaces::pCSGOInput->IsInThirdPerson( ) ) {
 		if ( const Vector3D* const view = Interfaces::pCSGOInput->GetViewAngles( ) ) {
 			static bool logged = false;

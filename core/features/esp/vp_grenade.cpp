@@ -54,12 +54,6 @@ namespace
 		return off && at( reinterpret_cast< std::uintptr_t >( base ) + off, out );
 	}
 
-	const char* class_name( C_BaseEntity* entity )
-	{
-		const CSchemaClassBinding* const binding = entity ? entity->GetSchemaClassBinding( ) : nullptr;
-		return binding ? binding->szName : nullptr;
-	}
-
 	using clock_t_ = std::chrono::steady_clock;
 	float seconds_since( const clock_t_::time_point t ) { return std::chrono::duration< float >( clock_t_::now( ) - t ).count( ); }
 
@@ -451,7 +445,7 @@ namespace
 			std::array< Cached*, 64 > smokes{ };
 			unsigned smoke_count = 0;
 			for ( const auto& e : entities ) {
-				const char* const cls = class_name( e.pBaseEntity );
+				const char* const cls = e.pBaseEntity ? e.ClassName : nullptr;
 				if ( !cls )
 					continue;
 				const bool is_smoke = !std::strcmp( cls, "C_SmokeGrenadeProjectile" );
@@ -970,8 +964,7 @@ void n_vp_grenade::collect( std::vector< n_esp::esp_draw_cmd_t >& out )
 	for ( auto& [ e, s ] : g_infernos )
 		s.touched = false;
 	for ( const auto& entry : entities ) {
-		const char* const cls = class_name( entry.pBaseEntity );
-		if ( cls && !std::strcmp( cls, "C_Inferno" ) )
+		if ( entry.pBaseEntity && !std::strcmp( entry.ClassName, "C_Inferno" ) )
 			add_inferno( out, entry.pBaseEntity, dt, hull, indicator );
 	}
 	std::erase_if( g_infernos, [ ]( const auto& kv ) { return !kv.second.touched; } );

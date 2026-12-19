@@ -587,9 +587,12 @@ void n_scene_depth::on_present( const UINT width, const UINT height )
 			list[ i ]                    = g_candidates[ i ];
 			const candidate_t& candidate = g_candidates[ i ];
 			if ( candidate.m_resource && candidate.m_desc.ArraySize == 1 ) {
-				if ( fits( candidate.m_desc, true ) && candidate.m_draws > best.m_draws )
+				const auto beats = [ & ]( const candidate_t& other ) {
+					return n_scene_depth::prefer( candidate.m_desc.SampleDesc.Count, candidate.m_draws, other.m_desc.SampleDesc.Count, other.m_draws );
+				};
+				if ( fits( candidate.m_desc, true ) && beats( best ) )
 					best = candidate;
-				else if ( fits( candidate.m_desc, false ) && candidate.m_draws > scaled.m_draws )
+				else if ( fits( candidate.m_desc, false ) && beats( scaled ) )
 					scaled = candidate;
 			}
 			g_candidates[ i ] = { };
@@ -598,7 +601,7 @@ void n_scene_depth::on_present( const UINT width, const UINT height )
 		g_dropped = 0;
 	}
 
-	g_main_scaled = !best.m_resource && scaled.m_resource;
+	g_main_scaled = scaled.m_resource && ( !best.m_resource || ( scaled.m_desc.SampleDesc.Count > 1 && best.m_desc.SampleDesc.Count == 1 ) );
 	if ( g_main_scaled )
 		best = scaled;
 	if ( best.m_resource ) {

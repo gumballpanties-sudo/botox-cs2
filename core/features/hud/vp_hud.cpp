@@ -920,8 +920,7 @@ namespace
 
 		std::vector< owned_item_t > items{ };
 		static const std::uint32_t owner_off = SchemaManager::FindOffsetIn( "C_BaseEntity", "m_hOwnerEntity" );
-		const int highest = EntitySystem::GetHighestEntityIndex( );
-		for ( int i = 65; owner_off && i <= highest; ++i ) {
+		for ( int i = EntitySystem::NextEntityIndex( 64 ); owner_off && i >= 0; i = EntitySystem::NextEntityIndex( i ) ) {
 			C_BaseEntity* const entity = EntitySystem::GetEntityByIndex( i );
 			CSchemaClassBinding* const binding = entity ? entity->GetSchemaClassBinding( ) : nullptr;
 			if ( !binding || !is_item_class( binding->szName ) )

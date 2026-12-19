@@ -453,7 +453,8 @@ namespace
 
 void n_misc_impl::names_frame( )
 {
-	CCSPlayerController* const local = CCSPlayerController::GetLocalPlayer( );
+	/* demo: never your custom name on the player you watch */
+	CCSPlayerController* const local = C_CSPlayerPawn::DemoWatchMode( ) ? nullptr : CCSPlayerController::GetLocalPlayer( );
 	int local_index                  = 0;
 
 	const bool bot_names = GET_VARIABLE( g_variables.m_bot_names, bool );

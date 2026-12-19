@@ -77,7 +77,7 @@ namespace
 
 	/* render thread */
 	bool g_done = false, g_flipped = false;
-	int g_presents = 0, g_seen = 0, g_drawn = 0;
+	int g_presents = 0, g_seen = 0, g_drawn = 0, g_refused = 0;
 	D3D11_TEXTURE2D_DESC g_desc{ };
 	double g_last_log = 0.0;
 
@@ -159,9 +159,12 @@ namespace
 
 		const n_fx::state_guard_t guard( context );
 		n_fx::frame_t frame{ };
-		if ( !n_fx::begin_frame( frame, context, rtv ) )
+		if ( !n_fx::begin_frame( frame, context, rtv ) ) {
+			++g_refused;
 			return;
+		}
 		frame.m_back->GetDesc( &g_desc );
+		g_desc.SampleDesc.Count = frame.m_samples; /* m_back is the 1x copy with aa on, log the game's */
 
 		n_fx::gpu_mark( "scene" );
 		n_scene_depth::own( true );
@@ -246,10 +249,10 @@ void n_hud_point::on_present( )
 	if ( now - g_last_log < 5.0 )
 		return;
 	g_last_log = now;
-	MESSAGE_INFO( "[f_screen] hud point: %d presents | engine asked %d, no target %d, recorded %d, reached d3d %d, blur drawn %d | target %ux%u fmt %d x%u | blend weight %.2f",
-	              g_presents, g_asked.exchange( 0 ), g_no_target.exchange( 0 ), g_recorded.exchange( 0 ), g_seen, g_drawn, g_desc.Width, g_desc.Height, static_cast< int >( g_desc.Format ),
+	MESSAGE_INFO( "[f_screen] hud point: %d presents | engine asked %d, no target %d, recorded %d, reached d3d %d, refused %d, blur drawn %d | target %ux%u fmt %d x%u | blend weight %.2f",
+	              g_presents, g_asked.exchange( 0 ), g_no_target.exchange( 0 ), g_recorded.exchange( 0 ), g_seen, g_refused, g_drawn, g_desc.Width, g_desc.Height, static_cast< int >( g_desc.Format ),
 	              g_desc.SampleDesc.Count, n_motion_blur::last_weight( ) );
-	g_presents = g_seen = g_drawn = 0;
+	g_presents = g_seen = g_drawn = g_refused = 0;
 }
 
 /* game thread = the one that walks the callback list */

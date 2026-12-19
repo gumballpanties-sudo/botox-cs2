@@ -40,10 +40,7 @@ namespace
 
 		for (const auto& entry : Cache::GetEntitiesFromCache())
 		{
-			if (!entry.pBaseEntity)
-				continue;
-			const CSchemaClassBinding* binding = entry.pBaseEntity->GetSchemaClassBinding();
-			if (!binding || !binding->szName || std::strcmp(binding->szName, "CCSPlayerController") != 0)
+			if (!entry.pBaseEntity || std::strcmp(entry.ClassName, "CCSPlayerController") != 0)
 				continue;
 
 			auto* ctrl = reinterpret_cast<CCSPlayerController*>(entry.pBaseEntity);

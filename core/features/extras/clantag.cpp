@@ -313,7 +313,8 @@ void n_extras_clantag::on_override_view( CViewSetup* ) { }
 
 void n_extras_clantag::on_paint( )
 {
-	const bool in_game = Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( ) && local_controller( );
+	const bool in_game = Interfaces::pEngineClient && Interfaces::pEngineClient->IsInGame( ) && !Interfaces::pEngineClient->IsPlayingDemo( ) &&
+	                     local_controller( );
 
 	if ( g_ctx.m_unloading ) {
 		if ( !s_restore_done ) {

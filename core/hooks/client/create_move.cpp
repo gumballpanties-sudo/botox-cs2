@@ -124,6 +124,16 @@ void FixCmdButtons(CUserCmd* pCmd, bool shouldCorrect)
 // CCSGOInput vtable[5]; the cmd is final once the original returns (buttons already copied into the pb)
 void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 {
+	// demo: no command goes anywhere, and GetLocalPlayer is whoever you watch: no prediction / trials on him
+	if (Interfaces::pEngineClient && Interfaces::pEngineClient->IsPlayingDemo())
+	{
+		Globals::LocalPlayerPawn = nullptr;
+		Globals::LocalPlayerController = nullptr;
+		Globals::ActiveWeapon = nullptr;
+		oCreateMove(a1, a2, a3);
+		return;
+	}
+
 	// v1 engine prediction, before the game's CreateMove: online the client leaves every command since the last server
 	// snapshot unpredicted (at 250 ms ~32 of them) and each trial start below would replay them through RunCommand. This
 	// runs the engine's own ClientSidePredict on the command the last pass left, so the pawn the new command is planned
@@ -147,8 +157,8 @@ void CreateMove::hkCreateMove(CCSGOInput* a1, int a2, char a3)
 		if (!Globals::LocalPlayerPawn || !Globals::LocalPlayerController)
 			return;
 
-		if (Globals::LocalPlayerPawn->IsEntityAlive() && Globals::LocalPlayerPawn->GetWeaponServices())
-			Globals::ActiveWeapon = (C_CSWeapon*)EntitySystem::GetEntityByHandle(Globals::LocalPlayerPawn->GetWeaponServices()->GetWeaponHandle());
+		CPlayer_WeaponServices* const pServices = Globals::LocalPlayerPawn->IsEntityAlive() ? Globals::LocalPlayerPawn->GetWeaponServices() : nullptr;
+		Globals::ActiveWeapon = pServices ? (C_CSWeapon*)EntitySystem::GetEntityByHandle(pServices->GetWeaponHandle()) : nullptr;
 
 		pUserCmd = CUserCmd::GetUserCmd(Globals::LocalPlayerController);
 		if (!pUserCmd || !pUserCmd->Base())

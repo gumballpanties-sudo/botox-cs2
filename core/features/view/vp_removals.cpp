@@ -120,6 +120,8 @@ namespace
 	using set_alpha_fn = void( __fastcall* )( void*, std::uint8_t );
 	set_alpha_fn g_set_alpha = nullptr;
 	bool g_alpha_changed     = false;
+	C_CSPlayerPawn* g_alpha_pawn = nullptr;
+	int g_alpha_index            = -1;
 
 	void seh_set_alpha( void* entity, const std::uint8_t alpha )
 	{
@@ -178,6 +180,13 @@ namespace
 			return;
 		}
 
+		/* demo: other player on screen now, last one back to solid ( if he still exists ) */
+		if ( g_alpha_changed && pawn != g_alpha_pawn ) {
+			if ( EntitySystem::GetEntityByIndex( g_alpha_index ) == g_alpha_pawn )
+				g_set_alpha( g_alpha_pawn, 255 );
+			g_alpha_changed = false;
+		}
+
 		const bool alive = pawn->GetHealth( ) > 0;
 		const bool want  = !off && alive && GET_VARIABLE( g_variables.m_local_alpha, bool ) &&
 		                  ( !GET_VARIABLE( g_variables.m_local_alpha_only_scoped, bool ) || scoped( pawn ) );
@@ -187,6 +196,8 @@ namespace
 				MESSAGE_INFO( "[vp_removals] local alpha %u on pawn %p", alpha, static_cast< void* >( pawn ) );
 			g_set_alpha( pawn, alpha );
 			g_alpha_changed = true;
+			g_alpha_pawn    = pawn;
+			g_alpha_index   = EntitySystem::GetEntityIndex( pawn );
 			return;
 		}
 		if ( g_alpha_changed ) {
